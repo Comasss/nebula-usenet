@@ -2,7 +2,8 @@
   import Select from '../components/Select.svelte';
   import { t, tn, num } from '../lib/i18n.svelte.js';
   import { invoke } from '../lib/transport.js';
-  import { pickFolder, openUrl } from '../lib/platform.js';
+  import { pickFolder, openUrl, isMobile } from '../lib/platform.js';
+  import { portal } from '../lib/portal.js';
   import { fly, fade, scale, slide } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
   import Icon from '../components/Icon.svelte';
@@ -56,6 +57,25 @@
     try {
       localStorage.setItem(STORE, JSON.stringify(prefs));
     } catch {}
+  });
+
+  // Móvil: categorías como fila de chips (un toque) e indexadores en una hoja desde abajo.
+  let ixSheet = $state(false);
+  let chipsEl;
+  function pickCategory(id) {
+    if (id === category) return;
+    haptic('tick');
+    category = id;
+    // Con resultados en pantalla, cambiar de categoría vuelve a buscar con ella.
+    if (S.searched && active.length) search();
+  }
+  $effect(() => {
+    category;
+    // Deja a la vista el chip elegido (al volver a la pestaña puede estar fuera, a la derecha).
+    const el = chipsEl?.querySelector('.fchip.on');
+    if (!el || !chipsEl) return;
+    const l = el.offsetLeft - chipsEl.scrollLeft;
+    if (l < 16 || l + el.offsetWidth > chipsEl.clientWidth - 24) chipsEl.scrollTo({ left: el.offsetLeft - (chipsEl.clientWidth - el.offsetWidth) / 2, behavior: 'smooth' });
   });
 
   function toggleIndexer(id) {
@@ -298,6 +318,51 @@
       <button class="btn primary" onclick={() => (ui.view = 'indexers')}><Icon name="plus" size={16} /> {t('indexers.add')}</button>
     </div>
   {:else}
+    {#if isMobile}
+      <form class="bar m" onsubmit={search}>
+        <Icon name="search" size={18} />
+        <input class="q" placeholder={t('search.placeholder')} bind:value={S.query} spellcheck="false" enterkeyhint="search" />
+        {#if S.query}
+          <button type="button" class="clear" onclick={() => (S.query = '')} aria-label={t('common.clear')}><Icon name="x" size={15} /></button>
+        {/if}
+        <button class="go" type="submit" disabled={loading && !S.searched} aria-label={t('nav.search')}>
+          {#if loading}<Icon name="loader" size={18} class="spin" />{:else}<Icon name="arrow-right" size={19} stroke={2.4} />{/if}
+        </button>
+      </form>
+      <div class="filters" bind:this={chipsEl} role="toolbar" aria-label={t('search.category')}>
+        <button type="button" class="fchip ix" class:partial={selected} onclick={() => { haptic('tap'); ixSheet = true; }}>
+          <Icon name="layers" size={15} /> <span>{pickerLabel}</span> <Icon name="chevron-down" size={13} />
+        </button>
+        <span class="fsep" aria-hidden="true"></span>
+        {#each CATEGORIES as c (c.id)}
+          <button type="button" class="fchip" class:on={category === c.id} aria-pressed={category === c.id} onclick={() => pickCategory(c.id)}>
+            <Icon name={c.icon} size={15} /> <span>{c.label}</span>
+          </button>
+        {/each}
+      </div>
+      <div class="layer" use:portal>
+        {#if ixSheet}
+          <div class="backdrop" transition:fade={{ duration: d(160) }} onclick={() => (ixSheet = false)} role="presentation"></div>
+          <div class="sheet" role="dialog" aria-label={t('search.searchIn')} transition:fly={{ y: 320, duration: d(280), easing: cubicOut }}>
+            <div class="grip"></div>
+            <div class="s-head">
+              <span>{t('search.searchIn')}</span>
+              <button type="button" class="link" onclick={() => (selected = null)}>{t('search.all')}</button>
+            </div>
+            <div class="s-items">
+              {#each indexers as ix (ix.id)}
+                {@const on = !selected || selected.includes(ix.id)}
+                <button type="button" class="s-item" class:on onclick={() => { haptic('tick'); toggleIndexer(ix.id); }}>
+                  <span class="check" class:on>{#if on}<Icon name="check" size={13} stroke={3} />{/if}</span>
+                  <span class="truncate">{ix.name || ix.url}</span>
+                </button>
+              {/each}
+            </div>
+            <button class="btn primary s-done" onclick={() => { ixSheet = false; if (S.searched && active.length) search(); }}>{t('common.ok')}</button>
+          </div>
+        {/if}
+      </div>
+    {:else}
     <form class="bar" onsubmit={search}>
       <Icon name="search" size={18} />
       <input class="q" placeholder={t('search.placeholder')} bind:value={S.query} spellcheck="false" />
@@ -326,6 +391,7 @@
         {#if loading}<Icon name="loader" size={15} class="spin" />{:else}<Icon name="search" size={15} />{/if} {t('nav.search')}
       </button>
     </form>
+    {/if}
 
     {#if S.searched}
       <div class="status" in:fade={{ duration: d(200) }}>
@@ -497,6 +563,72 @@
   .check { width: 18px; height: 18px; border-radius: 5px; border: 1.5px solid var(--border-2); display: grid; place-items: center; flex-shrink: 0; transition: all 0.15s; }
   .check.on { background: var(--grad-diag); border-color: transparent; color: #fff; }
 
+  /* Móvil: barra de búsqueda con botón redondo y chips de categoría que se desplazan en horizontal. */
+  .bar.m { flex-wrap: nowrap; height: 52px; padding: 0 6px 0 16px; gap: 10px; margin-top: 14px; border-radius: 16px; }
+  .bar.m .q { height: 100%; font-size: 16px; flex: 1 1 auto; }
+  .clear { width: 30px; height: 30px; border: none; border-radius: 50%; display: grid; place-items: center; background: var(--panel-3); color: var(--text-2); flex-shrink: 0; }
+  .go {
+    width: 40px; height: 40px; flex-shrink: 0;
+    border: none; border-radius: 12px;
+    display: grid; place-items: center;
+    color: #fff; background: var(--grad-diag);
+    box-shadow: 0 6px 16px -6px rgba(var(--accent-rgb), 0.9);
+    transition: transform 0.15s var(--ease), opacity 0.2s;
+  }
+  .go:active { transform: scale(0.92); }
+  .go:disabled { opacity: 0.6; }
+  .filters {
+    position: relative;
+    display: flex; align-items: center; gap: 8px;
+    margin: 10px -14px 0; padding: 2px 14px 4px;
+    overflow-x: auto; scrollbar-width: none;
+    scroll-snap-type: x proximity;
+    -webkit-mask: linear-gradient(90deg, transparent, #000 14px, #000 calc(100% - 22px), transparent);
+    mask: linear-gradient(90deg, transparent, #000 14px, #000 calc(100% - 22px), transparent);
+  }
+  .filters::-webkit-scrollbar { display: none; }
+  .fchip {
+    flex-shrink: 0; scroll-snap-align: center;
+    display: inline-flex; align-items: center; gap: 7px;
+    height: 36px; padding: 0 14px;
+    border-radius: 999px;
+    border: 1px solid var(--border-2);
+    background: var(--panel);
+    color: var(--text-2);
+    font-size: 13.5px; font-weight: 600; white-space: nowrap;
+    -webkit-tap-highlight-color: transparent;
+    transition: background 0.2s, color 0.2s, border-color 0.2s, transform 0.15s var(--ease), box-shadow 0.25s;
+  }
+  .fchip:active { transform: scale(0.94); }
+  .fchip.on {
+    color: #fff; border-color: transparent;
+    background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.95), rgba(var(--accent-rgb), 0.65));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 6px 16px -8px rgba(var(--accent-rgb), 0.9);
+  }
+  .fchip.ix { color: var(--text); background: var(--panel-2); }
+  .fchip.ix.partial { border-color: rgba(var(--accent-rgb), 0.55); }
+  .fsep { width: 1px; height: 22px; background: var(--border-2); flex-shrink: 0; }
+  .layer { display: contents; }
+  .backdrop { position: fixed; inset: 0; z-index: 250; background: rgba(5, 6, 10, 0.62); backdrop-filter: blur(4px); }
+  .sheet {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 251;
+    max-height: 75vh; display: flex; flex-direction: column;
+    padding: 8px 12px calc(14px + env(safe-area-inset-bottom, 0px));
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.025), transparent 120px), var(--panel);
+    border: 1px solid var(--border-2); border-bottom: none;
+    border-radius: 22px 22px 0 0;
+    box-shadow: var(--shadow);
+  }
+  .grip { width: 38px; height: 4px; border-radius: 4px; background: var(--panel-4); margin: 2px auto 10px; flex-shrink: 0; }
+  .s-head { display: flex; justify-content: space-between; align-items: center; padding: 0 10px 8px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 650; }
+  .s-head .link { font-size: 14px; }
+  .s-items { overflow-y: auto; }
+  .s-item { width: 100%; min-height: 50px; display: flex; align-items: center; gap: 14px; padding: 0 12px; border: none; border-radius: 12px; background: transparent; color: var(--text-2); font-size: 15px; text-align: left; }
+  .s-item.on { color: var(--text); }
+  .s-item:active { background: var(--panel-3); }
+  .s-item .check { width: 22px; height: 22px; border-radius: 7px; }
+  .s-done { margin-top: 10px; height: 46px; border-radius: 14px; font-size: 15px; }
+
   .status { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
   .ist { display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 11px; border-radius: 99px; background: var(--panel); border: 1px solid var(--border); font-size: 12.5px; max-width: 420px; }
   .ist.error { border-color: rgba(248, 113, 113, 0.35); color: #fca5a5; }
@@ -568,7 +700,7 @@
     .bar .btn.primary { flex: 1 0 100%; }
     .popover { left: 0; right: auto; transform-origin: top left; width: min(280px, calc(100vw - 48px)); }
     .toolbar { flex-wrap: wrap; gap: 8px; }
-    :global(.select.sort) { width: 150px; }
+    :global(.select.sort) { width: auto; min-width: 150px; max-width: 60%; }
     .res { padding: 12px; }
     .r-row { flex-wrap: wrap; gap: 10px; }
     .r-main { flex-basis: 100%; }

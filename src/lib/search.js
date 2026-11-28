@@ -3,15 +3,15 @@ import { t } from './i18n.svelte.js';
 // Lógica de búsqueda en indexadores: categorías, presets, agrupación de duplicados y orden.
 
 export const CATEGORIES = [
-  { id: '', get label() { return t('category.all'); } },
-  { id: '2000', get label() { return t('category.movies'); } },
-  { id: '5000', get label() { return t('category.tv'); } },
-  { id: '3000', get label() { return t('category.music'); } },
-  { id: '7000', get label() { return t('category.books'); } },
-  { id: '4000', get label() { return t('category.pc'); } },
-  { id: '1000', get label() { return t('category.console'); } },
-  { id: '8000', get label() { return t('category.other'); } },
-  { id: '6000', get label() { return t('category.xxx'); } },
+  { id: '', icon: 'grid', get label() { return t('category.all'); } },
+  { id: '2000', icon: 'film', get label() { return t('category.movies'); } },
+  { id: '5000', icon: 'tv', get label() { return t('category.tv'); } },
+  { id: '3000', icon: 'music', get label() { return t('category.music'); } },
+  { id: '7000', icon: 'book', get label() { return t('category.books'); } },
+  { id: '4000', icon: 'monitor', get label() { return t('category.pc'); } },
+  { id: '1000', icon: 'gamepad', get label() { return t('category.console'); } },
+  { id: '8000', icon: 'package', get label() { return t('category.other'); } },
+  { id: '6000', icon: 'lock', get label() { return t('category.xxx'); } },
 ];
 
 const PARENT = { 1000: 'console', 2000: 'movies', 3000: 'music', 4000: 'pcShort', 5000: 'tv', 6000: 'xxx', 7000: 'books', 8000: 'other' };

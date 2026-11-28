@@ -6,6 +6,7 @@
   import Icon from './Icon.svelte';
   import { d } from '../lib/state.svelte.js';
   import { isMobile } from '../lib/platform.js';
+  import { portal } from '../lib/portal.js';
 
   let { value = $bindable(), options = [], onchange = null, class: cls = '', title = '', id = undefined, label = '' } = $props();
 
@@ -46,6 +47,7 @@
   <span class="truncate">{current?.label ?? ''}</span>
 </button>
 
+<div class="layer" use:portal>
 {#if open}
   {#if sheet}
     <div class="backdrop" transition:fade={{ duration: d(160) }} onclick={() => (open = false)} role="presentation"></div>
@@ -78,8 +80,10 @@
     </div>
   {/if}
 {/if}
+</div>
 
 <style>
+  .layer { display: contents; }
   .sel-btn { display: flex; align-items: center; text-align: left; min-width: 0; }
   .sel-btn.open { border-color: rgba(var(--accent-rgb), 0.85); box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.18); }
   .catcher { position: fixed; inset: 0; z-index: 250; }
