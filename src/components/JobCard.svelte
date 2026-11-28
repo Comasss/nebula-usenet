@@ -7,7 +7,7 @@
   import ProgressBar from './ProgressBar.svelte';
   import { ui, ask, toast, d } from '../lib/state.svelte.js';
   import * as f from '../lib/format.js';
-  import { isMobile, isServer } from '../lib/platform.js';
+  import { isAndroid, isMobile, isServer } from '../lib/platform.js';
   import { haptic, longpress, actionSheet } from '../lib/feedback.js';
   import Select from './Select.svelte';
   import { catLabel, isDefault, categoryOptions, priorityOptions, priorityLabel, PRIORITIES } from '../lib/categories.js';
@@ -58,10 +58,28 @@
       } catch {}
     };
     load();
-    const timer = setInterval(load, 1500);
+    if (!isAndroid) {
+      const timer = setInterval(load, 1500);
+      return () => {
+        alive = false;
+        clearInterval(timer);
+      };
+    }
+    // Android: cada 3 s y en pausa mientras la app está en segundo plano.
+    let timer = document.visibilityState === 'hidden' ? null : setInterval(load, 3000);
+    const onVisibility = () => {
+      clearInterval(timer);
+      timer = null;
+      if (document.visibilityState === 'visible') {
+        load();
+        timer = setInterval(load, 3000);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       alive = false;
       clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   });
 

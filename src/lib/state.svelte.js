@@ -142,6 +142,37 @@ async function resumed() {
   }
 }
 
+const same = (a, b) => a === b || (typeof a === 'object' && typeof b === 'object' && a !== null && b !== null && JSON.stringify(a) === JSON.stringify(b));
+
+/** Android: aplica una cola nueva sobre la actual tocando solo lo que cambia. Los trabajos se
+ *  emparejan por id: se actualizan los campos distintos, se quitan los que ya no están y se
+ *  añaden o recolocan los demás, así Svelte no vuelve a pintar las tarjetas que siguen igual. */
+function mergeQueue(next) {
+  const q = ui.queue;
+  for (const k of Object.keys(next)) {
+    if (k !== 'jobs' && !same(q[k], next[k])) q[k] = next[k];
+  }
+  const jobs = q.jobs;
+  const incoming = next.jobs || [];
+  const keep = new Set(incoming.map((j) => j.id));
+  for (let i = jobs.length - 1; i >= 0; i--) if (!keep.has(jobs[i].id)) jobs.splice(i, 1);
+  const byId = new Map(jobs.map((j) => [j.id, j]));
+  incoming.forEach((nj, i) => {
+    const old = byId.get(nj.id);
+    if (!old) {
+      jobs.splice(i, 0, nj);
+      return;
+    }
+    for (const k of Object.keys(nj)) if (!same(old[k], nj[k])) old[k] = nj[k];
+    for (const k of Object.keys(old)) if (!(k in nj)) delete old[k];
+    if (jobs[i] !== old) {
+      jobs.splice(jobs.indexOf(old), 1);
+      jobs.splice(i, 0, old);
+    }
+  });
+  if (jobs.length > incoming.length) jobs.splice(incoming.length);
+}
+
 export async function init() {
   const [settings, queue, history, logs, info] = await Promise.all([
     invoke('get_settings'),
@@ -159,7 +190,9 @@ export async function init() {
 
   // Mientras el móvil controla un PC, la cola y el historial que se ven son los del PC.
   await listen('queue', (e) => {
-    if (!remote.active) ui.queue = e.payload;
+    if (remote.active) return;
+    if (isAndroid) mergeQueue(e.payload);
+    else ui.queue = e.payload;
   });
   await listen('history', () => {
     if (!remote.active) refreshHistory();

@@ -1,11 +1,13 @@
 <script>
+  import { isAndroid } from '../lib/platform.js';
   // indeterminate: sin progreso conocido (un tramo que va y viene).
   let { value = 0, kind = 'accent', active = false, height = 8, indeterminate = false } = $props();
   const pct = $derived(Math.max(0, Math.min(100, value || 0)));
 </script>
 
 <div class="pbar {kind}" class:active class:indeterminate style="height:{height}px" role="progressbar" aria-valuenow={indeterminate ? undefined : pct} aria-valuemin="0" aria-valuemax="100">
-  <div class="fill" style="width:{pct}%"></div>
+  <!-- En Android el avance se anima con transform (scaleX) en vez de width: no recalcula el diseño. -->
+  <div class="fill" style={isAndroid ? `--p:${pct / 100}` : `width:${pct}%`}></div>
 </div>
 
 <style>
@@ -40,6 +42,13 @@
   .teal .fill { background: linear-gradient(90deg, #14b8a6, #34d399); box-shadow: 0 0 14px -3px rgba(45, 212, 191, 0.7); }
   .ok .fill { background: linear-gradient(90deg, #10b981, #34d399); }
   .err .fill { background: linear-gradient(90deg, #ef4444, #f87171); }
+  /* Android: la barra ocupa todo el ancho y se escala desde la izquierda; se ve igual. */
+  :global(html.android) .pbar:not(.indeterminate) .fill {
+    width: 100%;
+    transform: scaleX(var(--p, 0));
+    transform-origin: left;
+    transition: transform 0.7s var(--ease), background 0.4s;
+  }
   .indeterminate .fill { width: 35% !important; animation: slide 1.6s ease-in-out infinite; transition: none; }
   .indeterminate .fill::after { display: none; }
   @keyframes slide {

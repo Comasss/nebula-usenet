@@ -3,11 +3,13 @@ import { mount } from 'svelte';
 import App from './App.svelte';
 import PowerCountdown from './components/PowerCountdown.svelte';
 import ServerLogin from './components/ServerLogin.svelte';
-import { isMobile, isServer } from './lib/platform.js';
+import { isAndroid, isMobile, isServer } from './lib/platform.js';
 import { session } from './lib/transport.js';
 
 if (isMobile) document.documentElement.classList.add('mobile');
 if (isServer) document.documentElement.classList.add('web');
+// Solo la app de Android: ajustes de fluidez (desenfoques más ligeros, animaciones más baratas).
+if (isAndroid) document.documentElement.classList.add('android');
 
 // Menú contextual del navegador desactivado salvo en campos de texto (en la app).
 if (!isServer) {

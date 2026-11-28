@@ -339,6 +339,16 @@
   .badge.small { min-width: 9px; width: 9px; height: 9px; padding: 0; top: 0; left: 17px; background: var(--err); }
   @keyframes pop { from { transform: scale(0.3); } }
 
+  /* Android: menos desenfoque y sin saturate()/brightness(), que cuestan mucho en el WebView;
+     se compensa con un fondo algo más opaco para que el cristal se lea igual. */
+  :global(html.android) .mnav {
+    background:
+      linear-gradient(180deg, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.025) 48%, rgba(255, 255, 255, 0.05)),
+      rgba(20, 22, 34, 0.6);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+  }
+
   /* Sin desenfoque (WebView antiguo): un cristal más opaco para que se lea bien. */
   @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
     .mnav { background: linear-gradient(180deg, rgba(58, 62, 88, 0.92), rgba(22, 24, 36, 0.96)); }
