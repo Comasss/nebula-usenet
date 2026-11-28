@@ -71,7 +71,9 @@
     return {
       duration: d(380),
       easing: cubicOut,
-      css: (t, u) => `transform: translate3d(${u * dx}px, 0, 0) scale(${0.98 + 0.02 * t}); opacity: ${t};`,
+      css: isAndroid
+        ? (t, u) => `transform: translate3d(${u * dx}px, 0, 0); opacity: ${t};`
+        : (t, u) => `transform: translate3d(${u * dx}px, 0, 0) scale(${0.98 + 0.02 * t}); opacity: ${t};`,
     };
   }
   function pageOut(node) {
@@ -80,7 +82,9 @@
     return {
       duration: d(220),
       easing: cubicOut,
-      css: (t, u) => `transform: translate3d(${u * dx}px, 0, 0) scale(${0.97 + 0.03 * t}); opacity: ${t}; pointer-events: none;`,
+      css: isAndroid
+        ? (t, u) => `transform: translate3d(${u * dx}px, 0, 0); opacity: ${t}; pointer-events: none;`
+        : (t, u) => `transform: translate3d(${u * dx}px, 0, 0) scale(${0.97 + 0.03 * t}); opacity: ${t}; pointer-events: none;`,
     };
   }
 

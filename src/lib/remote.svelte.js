@@ -4,7 +4,7 @@
 //   Historial y Estadísticas enseñan las suyas y las acciones de esas pantallas van a él.
 import { invoke, listen } from './transport.js';
 import { t } from './i18n.svelte.js';
-import { ui, ask, closeDialog, toast, queueAdd } from './state.svelte.js';
+import { ui, ask, closeDialog, toast, queueAdd, mergeQueue } from './state.svelte.js';
 import { actionSheet, haptic } from './feedback.js';
 import { viaOptions } from './debrid.js';
 
@@ -272,7 +272,9 @@ export async function initRemote() {
       }
     });
     await listen('remote-queue', (e) => {
-      if (remote.active) ui.queue = e.payload;
+      if (!remote.active) return;
+      if (isAndroid) mergeQueue(e.payload);
+      else ui.queue = e.payload;
     });
     await listen('remote-history', (e) => {
       if (remote.active) ui.history = e.payload;

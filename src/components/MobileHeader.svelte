@@ -71,6 +71,8 @@
     cursor: pointer;
     transition: all 0.2s var(--ease);
   }
+  /* Android: solo lo que cambia de verdad (pulsar y pausar), en vez de transition: all. */
+  :global(html.android) .pause-btn { transition: transform 0.2s var(--ease), background 0.2s var(--ease), border-color 0.2s var(--ease), box-shadow 0.2s var(--ease); }
   .pause-btn:active { transform: scale(0.92); }
   .pause-btn.paused { background: var(--grad-diag); border-color: transparent; box-shadow: 0 4px 16px -4px rgba(var(--accent-rgb), 0.9); }
 </style>

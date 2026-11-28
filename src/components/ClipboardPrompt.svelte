@@ -153,6 +153,8 @@
     box-shadow: var(--shadow), 0 0 40px -12px rgba(var(--accent-rgb), 0.55);
     backdrop-filter: blur(12px);
   }
+  /* Android: desenfoque más ligero (el fondo ya es casi opaco). */
+  :global(html.android) .clip { backdrop-filter: blur(10px); }
   .clip.bad { border-color: rgba(251, 191, 36, 0.35); background: linear-gradient(90deg, rgba(251, 191, 36, 0.08), transparent 60%), rgba(20, 23, 32, 0.97); box-shadow: var(--shadow); }
   .c-icon {
     width: 42px; height: 42px;

@@ -302,6 +302,11 @@ html.mobile textarea.input { height: auto; }
   --glass-blur: blur(14px);
   --nav-space: 0px;
 }
+/* Android: desenfoque más ligero y un fondo algo más opaco para compensar. */
+html.android {
+  --glass-blur: blur(10px);
+  --glass-bg: linear-gradient(180deg, rgba(58, 62, 88, 0.68), rgba(22, 24, 36, 0.82));
+}
 html.mobile { --nav-space: calc(96px + env(safe-area-inset-bottom, 0px)); }
 .glass {
   background: var(--glass-bg);
