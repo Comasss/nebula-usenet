@@ -42,7 +42,9 @@
   .teal .fill { background: linear-gradient(90deg, #14b8a6, #34d399); box-shadow: 0 0 14px -3px rgba(45, 212, 191, 0.7); }
   .ok .fill { background: linear-gradient(90deg, #10b981, #34d399); }
   .err .fill { background: linear-gradient(90deg, #ef4444, #f87171); }
-  /* Android: la barra ocupa todo el ancho y se escala desde la izquierda; se ve igual. */
+  /* Android: la barra ocupa todo el ancho y se escala desde la izquierda. Se ve casi igual,
+     pero con porcentajes bajos el resplandor (box-shadow) y la esquina redondeada de la
+     derecha se aplanan, porque el escalado también los estrecha. */
   :global(html.android) .pbar:not(.indeterminate) .fill {
     width: 100%;
     transform: scaleX(var(--p, 0));

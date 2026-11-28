@@ -147,7 +147,7 @@ const same = (a, b) => a === b || (typeof a === 'object' && typeof b === 'object
 /** Android: aplica una cola nueva sobre la actual tocando solo lo que cambia. Los trabajos se
  *  emparejan por id: se actualizan los campos distintos, se quitan los que ya no están y se
  *  añaden o recolocan los demás, así Svelte no vuelve a pintar las tarjetas que siguen igual. */
-function mergeQueue(next) {
+export function mergeQueue(next) {
   const q = ui.queue;
   for (const k of Object.keys(next)) {
     if (k !== 'jobs' && !same(q[k], next[k])) q[k] = next[k];
