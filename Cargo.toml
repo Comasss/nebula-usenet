@@ -9,7 +9,7 @@ resolver = "2"
 members = ["crates/nebula-core", "crates/nebula-server", "crates/nebula-cli", "src-tauri", "dev/nntp-bench"]
 
 [workspace.package]
-version = "1.12.0"
+version = "1.12.1"
 authors = ["Genis"]
 license = "PolyForm-Noncommercial-1.0.0"
 repository = "https://github.com/Comasss/nebula-usenet"
