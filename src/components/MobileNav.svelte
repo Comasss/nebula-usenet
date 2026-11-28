@@ -1,7 +1,10 @@
 <script>
-  // Navegación de la versión móvil: barra flotante de cristal con las vistas principales. Una
-  // "lente" marca la pestaña activa; se puede arrastrar el dedo por la barra para cambiar de
-  // pestaña. Indexadores, servidores, debrid y el registro están dentro de Configuración.
+  // Navegación de la versión móvil: barra flotante de cristal líquido con las vistas principales.
+  // Una "lente" de cristal marca la pestaña activa y se desliza con un muelle; se puede arrastrar
+  // el dedo por la barra para cambiar de pestaña. Indexadores, servidores, debrid y el registro
+  // están dentro de Configuración.
+  // Rendimiento: el desenfoque vive en la propia barra y no cambia; la lente es una capa aparte
+  // que solo se mueve con transform, y las pestañas crecen con la misma curva que la lente.
   import { t } from '../lib/i18n.svelte.js';
   import Icon from './Icon.svelte';
   import { ui } from '../lib/state.svelte.js';
@@ -52,12 +55,16 @@
   let press = null;
   let squish = $state(false);
   let lastActive = -1;
+  let squishTimer;
 
   $effect(() => {
     const a = active;
     if (lastActive >= 0 && a !== lastActive) {
-      squish = true;
-      setTimeout(() => (squish = false), 260);
+      squish = false;
+      // Un frame sin la clase para que la animación vuelva a empezar si se cambia muy rápido.
+      requestAnimationFrame(() => (squish = true));
+      clearTimeout(squishTimer);
+      squishTimer = setTimeout(() => (squish = false), 620);
     }
     lastActive = a;
   });
@@ -122,9 +129,10 @@
 
 <div class="fade" aria-hidden="true"></div>
 <nav
-  class="mnav glass"
+  class="mnav"
   class:shown
   class:compact={ui.navCompact && !drag}
+  class:dragging={!!drag}
   bind:this={bar}
   bind:clientWidth={width}
   onpointerdown={down}
@@ -132,8 +140,12 @@
   onpointerup={up}
   onpointercancel={up}
 >
+  <span class="rim" aria-hidden="true"></span>
+  <span class="sheen" aria-hidden="true"></span>
   {#if unit}
-    <div class="lens" class:dragging={!!drag} class:squish style="transform: translateX({lens.x}px); width: {lens.w}px"></div>
+    <div class="lens-track" class:dragging={!!drag} style="transform: translate3d({lens.x}px, 0, 0); width: {lens.w}px" aria-hidden="true">
+      <div class="lens" class:squish class:dragging={!!drag}></div>
+    </div>
   {/if}
   {#each items as it, i (it.id)}
     <button
@@ -143,7 +155,8 @@
       data-nav={it.id}
       data-no-ripple
       onclick={() => go(it.id)}
-      aria-label={t(`nav.${it.id}`)}>
+      aria-label={t(`nav.${it.id}`)}
+      aria-current={i === active ? 'page' : undefined}>
       <span class="ic"><Icon name={it.icon} size={21} stroke={i === active ? 2.3 : 2} />{@render badge(it.id)}</span>
       <span class="label">{t(`nav.${it.id}`)}</span>
     </button>
@@ -155,11 +168,14 @@
     position: fixed;
     left: 0; right: 0; bottom: 0;
     height: calc(110px + env(safe-area-inset-bottom, 0px));
-    background: linear-gradient(180deg, transparent, rgba(9, 10, 15, 0.7) 55%, rgba(9, 10, 15, 0.92));
+    background: linear-gradient(180deg, transparent, rgba(9, 10, 15, 0.55) 55%, rgba(9, 10, 15, 0.85));
     pointer-events: none;
     z-index: 58;
   }
   .mnav {
+    /* Muelle con un rebote corto (curva de un muelle amortiguado); sin linear(), una cúbica parecida. */
+    --spring: cubic-bezier(0.32, 1.28, 0.52, 1);
+    --spring-dur: 0.55s;
     position: fixed;
     left: 14px; right: 14px;
     bottom: calc(12px + env(safe-area-inset-bottom, 0px));
@@ -169,48 +185,95 @@
     padding: 0 6px;
     border-radius: 999px;
     touch-action: pan-y;
-    /* Capa propia y solo transform/opacity: el desenfoque no se recalcula con cada cambio. */
-    contain: layout style;
-    will-change: transform;
-    opacity: 0;
-    transform: translateY(calc(100% + 24px));
-    transition: transform 0.45s var(--ease), opacity 0.3s;
+    isolation: isolate;
+    /* Cristal: casi transparente, muy desenfocado y saturado, para que lo de detrás se vea pasar. */
+    background:
+      linear-gradient(180deg, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.025) 48%, rgba(255, 255, 255, 0.05)),
+      rgba(20, 22, 34, 0.38);
+    -webkit-backdrop-filter: blur(22px) saturate(190%) brightness(1.08);
+    backdrop-filter: blur(22px) saturate(190%) brightness(1.08);
+    box-shadow:
+      inset 0 1px 0.5px rgba(255, 255, 255, 0.32),
+      inset 0 -1px 0.5px rgba(255, 255, 255, 0.10),
+      inset 0 0 0 0.5px rgba(255, 255, 255, 0.06),
+      inset 0 -10px 22px -12px rgba(var(--accent-rgb), 0.35),
+      0 1px 2px rgba(0, 0, 0, 0.35),
+      0 18px 38px -12px rgba(0, 0, 0, 0.7);
+    transform: translate3d(0, calc(100% + 28px), 0) scale(0.96);
+    transition: transform 0.6s var(--spring);
   }
-  .mnav.shown { opacity: 1; transform: none; }
-  .mnav.shown.compact { transform: translateY(6px) scale(0.88); }
-  /* Brillo del borde superior, como el canto de un cristal. */
-  .mnav::before {
-    content: '';
+  .mnav.shown { transform: none; }
+  .mnav.shown.compact { transform: translate3d(0, 6px, 0) scale(0.9); }
+  /* El borde: más brillante arriba a la izquierda y abajo a la derecha, como el canto de un cristal. */
+  .rim {
+    position: absolute; inset: 0;
+    border-radius: inherit;
+    padding: 1px;
+    pointer-events: none;
+    background: linear-gradient(135deg, rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0.08) 30%, rgba(255, 255, 255, 0.02) 55%, rgba(255, 255, 255, 0.10) 80%, rgba(255, 255, 255, 0.38));
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  }
+  /* Reflejo especular en la mitad de arriba. */
+  .sheen {
     position: absolute; inset: 0;
     border-radius: inherit;
     pointer-events: none;
-    background: linear-gradient(115deg, rgba(255, 255, 255, 0.14), transparent 28%, transparent 70%, rgba(255, 255, 255, 0.06));
+    background:
+      radial-gradient(60% 120% at 22% -30%, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0) 70%),
+      linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0) 50%);
   }
-  .lens {
+
+  /* La lente: una gota de cristal que se desliza con un muelle. El contenedor solo se mueve
+     (transform) y la gota se deforma (scale), así nada provoca recalcular el diseño. */
+  .lens-track {
     position: absolute;
     top: 5px; bottom: 5px; left: 0;
+    z-index: 0;
+    pointer-events: none;
+    will-change: transform;
+    transition: transform var(--spring-dur) var(--spring), width 0.32s var(--ease);
+  }
+  .lens-track.dragging { transition: transform 0.12s cubic-bezier(0.2, 0.8, 0.3, 1), width 0.25s var(--ease); }
+  .lens {
+    position: absolute; inset: 0;
     border-radius: 999px;
     background:
-      radial-gradient(120% 90% at 50% 0%, rgba(255, 255, 255, 0.16), transparent 60%),
-      linear-gradient(135deg, rgba(var(--accent-rgb), 0.38), rgba(var(--accent-rgb), 0.16));
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), inset 0 0 0 1px rgba(var(--accent-rgb), 0.35), 0 6px 18px -6px rgba(var(--accent-rgb), 0.8);
-    transition: transform 0.45s cubic-bezier(0.34, 1.36, 0.64, 1), width 0.35s var(--ease), scale 0.25s var(--ease);
+      radial-gradient(90% 70% at 50% 0%, rgba(255, 255, 255, 0.30), rgba(255, 255, 255, 0) 62%),
+      radial-gradient(70% 60% at 50% 110%, rgba(var(--accent-rgb), 0.55), rgba(var(--accent-rgb), 0) 70%),
+      linear-gradient(180deg, rgba(var(--accent-rgb), 0.30), rgba(var(--accent-rgb), 0.14));
+    box-shadow:
+      inset 0 1px 1px rgba(255, 255, 255, 0.45),
+      inset 0 -1px 1px rgba(255, 255, 255, 0.12),
+      inset 0 0 0 1px rgba(255, 255, 255, 0.10),
+      inset 0 0 14px rgba(var(--accent-rgb), 0.35),
+      0 8px 22px -8px rgba(var(--accent-rgb), 0.9);
+    transition: scale 0.35s var(--spring), background 0.3s, box-shadow 0.3s;
     will-change: transform;
-    pointer-events: none;
   }
-  .lens.squish { animation: squish 0.42s var(--ease); }
+  /* Arrastrando, la lente se hincha y se vuelve más clara, como una lupa. */
   .lens.dragging {
-    transition: transform 0.08s linear, width 0.2s var(--ease), scale 0.25s var(--ease);
-    scale: 1.14 1.1;
+    scale: 1.16 1.12;
     background:
-      radial-gradient(120% 90% at 50% 0%, rgba(255, 255, 255, 0.24), transparent 60%),
-      linear-gradient(135deg, rgba(var(--accent-rgb), 0.3), rgba(255, 255, 255, 0.06));
+      radial-gradient(90% 70% at 50% 0%, rgba(255, 255, 255, 0.34), rgba(255, 255, 255, 0) 62%),
+      linear-gradient(180deg, rgba(255, 255, 255, 0.10), rgba(var(--accent-rgb), 0.12));
+    box-shadow:
+      inset 0 1px 1px rgba(255, 255, 255, 0.55),
+      inset 0 -1px 1px rgba(255, 255, 255, 0.18),
+      inset 0 0 0 1px rgba(255, 255, 255, 0.16),
+      0 10px 26px -10px rgba(0, 0, 0, 0.6);
   }
+  /* Al cambiar de pestaña la gota se estira y rebota como un líquido. */
+  .lens.squish { animation: squish 0.6s var(--ease); }
   @keyframes squish {
     0% { scale: 1 1; }
-    40% { scale: 1.22 0.86; }
+    28% { scale: 1.18 0.84; }
+    55% { scale: 0.96 1.05; }
+    78% { scale: 1.02 0.99; }
     100% { scale: 1 1; }
   }
+
   .tab {
     position: relative;
     z-index: 1;
@@ -223,24 +286,31 @@
     gap: 2px;
     border: none;
     background: transparent;
-    color: var(--muted);
+    color: rgba(232, 234, 241, 0.58);
     font-size: 11px;
     font-weight: 650;
     letter-spacing: -0.01em;
     cursor: pointer;
-    transition: color 0.25s;
+    /* Crece con la misma duración que la lente para que icono y lente lleguen a la vez. */
+    transition: flex-grow var(--spring-dur) var(--ease), color 0.25s;
     -webkit-tap-highlight-color: transparent;
   }
   .tab.wide { flex-grow: 2; }
   .tab.active { color: var(--text); }
-  .tab.active .ic { color: var(--accent-2); transform: translateY(-1px) scale(1.06); }
+  .tab.active .ic { color: #fff; transform: translate3d(0, -1px, 0); filter: drop-shadow(0 0 6px rgba(var(--accent-rgb), 0.8)); }
+  .tab.wide .ic :global(svg) { animation: icon-pop 0.5s var(--spring); }
   .tab:active .ic { transform: scale(0.86); }
   .ic {
     position: relative;
     display: grid;
     place-items: center;
     height: 26px;
-    transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1), color 0.25s;
+    transition: transform 0.4s var(--spring), color 0.25s, filter 0.3s;
+  }
+  @keyframes icon-pop {
+    0% { transform: scale(0.82); }
+    60% { transform: scale(1.1); }
+    100% { transform: scale(1); }
   }
   .label {
     max-width: 100%;
@@ -249,10 +319,11 @@
     white-space: nowrap;
     max-height: 0;
     opacity: 0;
-    transform: translateY(4px);
-    transition: opacity 0.25s, max-height 0.3s var(--ease), transform 0.3s var(--ease);
+    transform: translate3d(0, 5px, 0) scale(0.9);
+    transition: opacity 0.2s, max-height 0.35s var(--ease), transform 0.4s var(--spring);
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
   }
-  .tab.wide .label { max-height: 16px; opacity: 1; transform: none; }
+  .tab.wide .label { max-height: 16px; opacity: 1; transform: none; transition-delay: 0.06s; }
   .badge {
     position: absolute; top: -4px; left: 13px;
     min-width: 17px; height: 17px; padding: 0 5px;
@@ -267,4 +338,9 @@
   .badge.small.upd { background: var(--accent-2); }
   .badge.small { min-width: 9px; width: 9px; height: 9px; padding: 0; top: 0; left: 17px; background: var(--err); }
   @keyframes pop { from { transform: scale(0.3); } }
+
+  /* Sin desenfoque (WebView antiguo): un cristal más opaco para que se lea bien. */
+  @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .mnav { background: linear-gradient(180deg, rgba(58, 62, 88, 0.92), rgba(22, 24, 36, 0.96)); }
+  }
 </style>

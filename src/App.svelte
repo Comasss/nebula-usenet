@@ -53,14 +53,36 @@
     if (remote.active && (ui.view === 'downloads' || ui.view === 'history')) return;
     if (need && !s[need]) ui.view = s.featureIndexers ? 'search' : 'downloads';
   });
+  // Sentido del cambio de vista (1 = hacia la derecha en la barra): se calcula al cambiar la vista,
+  // antes de que empiecen las transiciones de la página que entra y la que sale.
   let prevIndex = 0;
-  let direction = $state(1);
-
-  $effect(() => {
+  const direction = $derived.by(() => {
     const i = ORDER.indexOf(ui.view);
-    direction = i >= prevIndex ? 1 : -1;
+    const dir = i >= prevIndex ? 1 : -1;
     prevIndex = i;
+    return dir;
   });
+
+  // En el móvil, la página nueva entra deslizándose desde el lado de su pestaña y la anterior se
+  // va hacia el otro, un poco más pequeña; las dos a la vez, en la misma celda.
+  function pageIn(node) {
+    if (!isMobile) return fly(node, { y: 14 * direction, duration: d(320), easing: cubicOut, opacity: 0 });
+    const dx = 48 * direction;
+    return {
+      duration: d(380),
+      easing: cubicOut,
+      css: (t, u) => `transform: translate3d(${u * dx}px, 0, 0) scale(${0.98 + 0.02 * t}); opacity: ${t};`,
+    };
+  }
+  function pageOut(node) {
+    if (!isMobile) return { duration: 0 };
+    const dx = -32 * direction;
+    return {
+      duration: d(220),
+      easing: cubicOut,
+      css: (t, u) => `transform: translate3d(${u * dx}px, 0, 0) scale(${0.97 + 0.03 * t}); opacity: ${t}; pointer-events: none;`,
+    };
+  }
 
   $effect(() => {
     if (!ui.settings) return;
@@ -221,7 +243,7 @@
       {/if}
       {#if ui.ready}
         {#key ui.view}
-          <div class="page" onscrollcapture={onPageScroll} in:fly={{ y: 14 * direction, duration: d(320), easing: cubicOut, opacity: 0 }}>
+          <div class="page" onscrollcapture={onPageScroll} in:pageIn out:pageOut>
             <View />
           </div>
         {/key}
