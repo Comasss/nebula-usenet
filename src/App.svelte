@@ -1,6 +1,6 @@
 <script>
   import { t } from './lib/i18n.svelte.js';
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { fly } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
   import { getCurrentWebview } from '@tauri-apps/api/webview';
@@ -219,6 +219,44 @@
   });
 
   const View = $derived(isMobile && ui.view === 'settings' ? MobileSettings : (VIEWS[ui.view] ?? Downloads));
+
+  // Android: las pestañas de la barra se montan la primera vez que se visitan y ya no se desmontan;
+  // la inactiva se oculta con content-visibility (sin pintarla) y conserva su estado y su scroll.
+  // Solo entra la pestaña nueva, con una animación corta; no hay animación de salida.
+  const TABS = { search: Search, downloads: Downloads, history: History, stats: Stats, settings: MobileSettings };
+  const TAB_ORDER = Object.keys(TABS);
+  const activeTab = $derived(TABS[ui.view] ? ui.view : IN_SETTINGS.includes(ui.view) ? 'settings' : 'downloads');
+  const visited = new Set();
+  const mountedTabs = $derived.by(() => {
+    visited.add(activeTab);
+    return TAB_ORDER.filter((id) => visited.has(id));
+  });
+  let mainEl = $state();
+  let prevTab = null;
+  let tabAnim = null;
+  $effect(() => {
+    if (!isAndroid) return;
+    const id = activeTab;
+    const from = prevTab;
+    prevTab = id;
+    if (from === null || from === id) return;
+    const dir = TAB_ORDER.indexOf(id) >= TAB_ORDER.indexOf(from) ? 1 : -1;
+    tick().then(() => {
+      if (prevTab !== id) return;
+      const el = mainEl?.querySelector(`.page[data-tab="${id}"]`);
+      tabAnim?.cancel();
+      tabAnim = null;
+      const duration = d(200);
+      if (!el || !duration) return;
+      tabAnim = el.animate(
+        [
+          { opacity: 0, transform: `translate3d(${20 * dir}px, 0, 0)` },
+          { opacity: 1, transform: 'none' },
+        ],
+        { duration, easing: 'cubic-bezier(0.33, 1, 0.68, 1)' }
+      );
+    });
+  });
 </script>
 
 <div class="app">
@@ -229,7 +267,7 @@
   {/if}
   <div class="body">
     {#if !isMobile}<Sidebar />{/if}
-    <main>
+    <main bind:this={mainEl}>
       {#if isAndroid && ui.ready && remote.active && ['downloads', 'history', 'stats'].includes(ui.view)}
         <RemoteBanner />
       {:else if isAndroid && ui.ready && !ui.storage && !storageLater}
@@ -245,7 +283,14 @@
           </div>
         </div>
       {/if}
-      {#if ui.ready}
+      {#if ui.ready && isAndroid}
+        {#each mountedTabs as id (id)}
+          {@const Tab = TABS[id]}
+          <div class="page" class:off={id !== activeTab} data-tab={id} onscrollcapture={onPageScroll}>
+            <Tab />
+          </div>
+        {/each}
+      {:else if ui.ready}
         {#key ui.view}
           <div class="page" onscrollcapture={onPageScroll} in:pageIn out:pageOut>
             <View />
@@ -293,6 +338,10 @@
     overflow: hidden;
   }
   .page { grid-area: 2 / 1; overflow-y: auto; min-height: 0; height: 100%; }
+  /* Android: todas las pestañas visitadas comparten la celda; la visible queda encima para recibir
+     los toques y las demás no se pintan. */
+  :global(html.android) .page { position: relative; z-index: 1; }
+  :global(html.android) .page.off { z-index: 0; content-visibility: hidden; }
   :global(html.mobile) .page { padding-bottom: var(--nav-space); scroll-padding-bottom: var(--nav-space); }
   main { grid-template-rows: auto minmax(0, 1fr); }
   .boot { grid-area: 2 / 1; }

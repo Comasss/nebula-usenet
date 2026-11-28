@@ -14,6 +14,7 @@
   import { ui, d } from '../lib/state.svelte.js';
   import { debridLabel } from '../lib/debrid.js';
   import * as f from '../lib/format.js';
+  import { isAndroid } from '../lib/platform.js';
 
   const DAY = 86400;
   const RANGES = [
@@ -42,11 +43,15 @@
 
   // Se recargan cuando termina una descarga (el historial cambia a la vez) y cada poco
   // mientras la vista está abierta, para incluir las búsquedas nuevas.
+  // En Android la vista sigue montada al cambiar de pestaña: solo se recarga mientras está a la
+  // vista, y al volver a ella se recarga en el acto.
+  const shown = $derived(!isAndroid || ui.view === 'stats');
   $effect(() => {
     ui.history;
-    load();
+    if (shown) load();
   });
   $effect(() => {
+    if (!shown) return;
     const id = setInterval(load, 15000);
     return () => clearInterval(id);
   });

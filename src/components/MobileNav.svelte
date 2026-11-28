@@ -352,6 +352,12 @@
     }
   }
 
+  /* Android: solo se animan transform y opacity (sin flex-grow, max-height, color ni filter),
+     que el compositor mueve sin recalcular el diseño ni repintar. */
+  :global(html.android) .tab { transition: transform var(--spring-dur) var(--ease), opacity 0.25s; }
+  :global(html.android) .ic { transition: transform 0.4s var(--spring), opacity 0.25s; }
+  :global(html.android) .label { transition: opacity 0.2s, transform 0.4s var(--spring); }
+
   /* Sin desenfoque (WebView antiguo): un cristal más opaco para que se lea bien. */
   @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
     .mnav { background: linear-gradient(180deg, rgba(58, 62, 88, 0.92), rgba(22, 24, 36, 0.96)); }
