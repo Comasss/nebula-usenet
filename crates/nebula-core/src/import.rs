@@ -5,7 +5,7 @@
 //! [`apply`] añade a los ajustes actuales lo elegido. Los servidores y categorías que ya existen
 //! no se duplican.
 use crate::categories::{Category, PP_GLOBAL, PRIO_FORCE, PRIO_HIGH, PRIO_LOW, PRIO_NORMAL};
-use crate::config::{IndexerConfig, ScheduleRule, ServerConfig, Settings};
+use crate::config::{DebridConfig, IndexerConfig, ScheduleRule, ServerConfig, Settings};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
@@ -481,8 +481,39 @@ pub fn parse_nzbget(text: &str) -> Imported {
 // Aplicar
 // ---------------------------------------------------------------------------
 
-fn same_server(a: &ServerConfig, b: &ServerConfig) -> bool {
-    a.host.trim().eq_ignore_ascii_case(b.host.trim()) && a.port == b.port && a.username.trim() == b.username.trim()
+/// Mismo servidor: mismo host, puerto y usuario.
+pub(crate) fn same_server(a: &ServerConfig, b: &ServerConfig) -> bool {
+    a.host.trim().eq_ignore_ascii_case(b.host.trim())
+        && a.port == b.port
+        && a.username.trim() == b.username.trim()
+}
+
+/// URL de un indexador sin esquema, barras finales ni mayúsculas, para compararla.
+fn indexer_url(u: &str) -> String {
+    let u = u.trim().to_ascii_lowercase();
+    let u = u
+        .strip_prefix("https://")
+        .or_else(|| u.strip_prefix("http://"))
+        .unwrap_or(&u)
+        .to_string();
+    u.trim_end_matches('/').to_string()
+}
+
+/// Mismo indexador: misma URL (sin contar el esquema ni la barra final) y misma ruta de la API.
+pub(crate) fn same_indexer(a: &IndexerConfig, b: &IndexerConfig) -> bool {
+    !a.url.trim().is_empty()
+        && indexer_url(&a.url) == indexer_url(&b.url)
+        && a.api_path.trim().trim_end_matches('/') == b.api_path.trim().trim_end_matches('/')
+}
+
+/// Mismo servicio debrid: mismo tipo y misma API key (o, sin key, el mismo nombre).
+pub(crate) fn same_debrid(a: &DebridConfig, b: &DebridConfig) -> bool {
+    a.kind == b.kind
+        && if a.api_key.trim().is_empty() && b.api_key.trim().is_empty() {
+            a.name.trim().eq_ignore_ascii_case(b.name.trim())
+        } else {
+            a.api_key.trim() == b.api_key.trim()
+        }
 }
 
 /// Ajustes con lo elegido de `imp` añadido.

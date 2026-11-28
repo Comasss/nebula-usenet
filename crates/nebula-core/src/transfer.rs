@@ -192,6 +192,7 @@ pub fn merge(current: &Settings, code: &str) -> Result<Settings, String> {
         }
     }
     let mut s: Settings = serde_json::from_value(Value::Object(cur)).map_err(|_| t!("transfer.invalid"))?;
+    keep_existing(current, &mut s);
     // Las reglas RSS que ya existían aquí conservan su carpeta de destino.
     for r in &mut s.rss_rules {
         r.dest_dir = current.rss_rules.iter().find(|x| x.id == r.id).map(|x| x.dest_dir.clone()).unwrap_or_default();
@@ -214,6 +215,116 @@ pub fn merge(current: &Settings, code: &str) -> Result<Settings, String> {
         s.feature_nntp = true;
     }
     Ok(s)
+}
+
+/// Une los servidores, indexadores y servicios debrid de este dispositivo con los que llegan.
+/// Si uno que llega ya existe aquí (mismo id, o el mismo servidor/indexador/servicio con otro id)
+/// se queda el de aquí tal cual, con su id, para que las estadísticas lo sigan reconociendo; solo
+/// se añaden los nuevos. Las referencias a los ids que llegan (feeds RSS de indexador, "vía" de
+/// reglas y categorías) pasan a apuntar a los de aquí.
+fn keep_existing(current: &Settings, s: &mut Settings) {
+    use crate::import::{same_debrid, same_indexer, same_server};
+    use std::collections::HashMap;
+
+    fn union<T: Clone>(
+        cur: &[T],
+        incoming: &mut Vec<T>,
+        id: impl Fn(&T) -> &str,
+        same: impl Fn(&T, &T) -> bool,
+        map: &mut HashMap<String, String>,
+    ) {
+        let mut out: Vec<T> = cur.to_vec();
+        for it in incoming.drain(..) {
+            match cur
+                .iter()
+                .find(|c| id(c) == id(&it))
+                .or_else(|| cur.iter().find(|c| same(c, &it)))
+            {
+                Some(c) => {
+                    if id(c) != id(&it) {
+                        map.insert(id(&it).to_string(), id(c).to_string());
+                    }
+                }
+                None => {
+                    // Dos iguales en el código: se añade solo el primero.
+                    if let Some(dup) = out.iter().find(|o| same(o, &it)) {
+                        map.insert(id(&it).to_string(), id(dup).to_string());
+                    } else {
+                        out.push(it);
+                    }
+                }
+            }
+        }
+        *incoming = out;
+    }
+
+    let (mut srv, mut ix, mut deb) = (HashMap::new(), HashMap::new(), HashMap::new());
+    union(
+        &current.servers,
+        &mut s.servers,
+        |x| &x.id,
+        same_server,
+        &mut srv,
+    );
+    union(
+        &current.indexers,
+        &mut s.indexers,
+        |x| &x.id,
+        same_indexer,
+        &mut ix,
+    );
+    union(
+        &current.debrid,
+        &mut s.debrid,
+        |x| &x.id,
+        same_debrid,
+        &mut deb,
+    );
+
+    let feed = |f: &str| -> Option<String> {
+        ix.get(f.strip_prefix("ix-")?)
+            .map(|id| format!("ix-{}", id))
+    };
+    let via = |v: &str| -> Option<String> {
+        if let Some(id) = v.strip_prefix("nntp:") {
+            return srv.get(id).map(|id| format!("nntp:{}", id));
+        }
+        deb.get(v).cloned()
+    };
+    for f in &mut s.rss_feeds {
+        if let Some(id) = ix.get(&f.indexer) {
+            f.indexer = id.clone();
+        }
+        if let Some(id) = feed(&f.id) {
+            f.id = id;
+        }
+    }
+    // Los feeds de este dispositivo que no llegan (los de sus indexadores, sobre todo) se quedan.
+    let mut feeds = current.rss_feeds.clone();
+    for f in std::mem::take(&mut s.rss_feeds) {
+        if !feeds
+            .iter()
+            .any(|o| o.id == f.id || (!f.url.trim().is_empty() && o.url.trim() == f.url.trim()))
+        {
+            feeds.push(f);
+        }
+    }
+    s.rss_feeds = feeds;
+    for r in &mut s.rss_rules {
+        for f in &mut r.feeds {
+            if let Some(id) = feed(f) {
+                *f = id;
+            }
+        }
+        if let Some(v) = via(&r.via) {
+            r.via = v;
+        }
+    }
+    for c in &mut s.categories {
+        if let Some(v) = via(&c.via) {
+            c.via = v;
+        }
+    }
 }
 
 /// QR en SVG. Con nivel de corrección bajo caben unos 2,9 KB: de sobra en una pantalla.
@@ -541,6 +652,106 @@ mod tests {
         assert_eq!(
             preview(&code).unwrap(),
             Preview::Settings { from: platform().into(), servers: 3, indexers: 6, debrid: 2, rss: 1, api: true }
+        );
+    }
+
+    #[test]
+    fn existing_sources_keep_their_ids() {
+        let mut src = sample();
+        src.rss_feeds.push(RssFeed {
+            id: format!("ix-{}", src.indexers[0].id),
+            indexer: src.indexers[0].id.clone(),
+            interval_min: 60,
+            ..Default::default()
+        });
+        src.rss_rules[0].feeds = vec![format!("ix-{}", src.indexers[0].id)];
+        src.rss_rules[0].via = src.debrid[0].id.clone();
+        src.categories[0].via = format!("nntp:{}", src.servers[0].id);
+        let code = export(&src).unwrap();
+
+        // Este dispositivo ya tiene el indexador 0 (con otra URL de esquema), el servidor 0 y el
+        // primer debrid, con otros ids, y además uno propio que no está en el código.
+        let mut dst = Settings::default();
+        dst.indexers.push(IndexerConfig {
+            id: "ix-local".into(),
+            name: "Mío".into(),
+            url: "http://API.indexador0.info/".into(),
+            api_key: "otra".into(),
+            ..Default::default()
+        });
+        dst.indexers.push(IndexerConfig {
+            id: "solo-aqui".into(),
+            url: "https://otro.example".into(),
+            ..Default::default()
+        });
+        dst.servers.push(ServerConfig {
+            id: "srv-local".into(),
+            host: "NEWS0.proveedor-usenet.com".into(),
+            username: "usuario_largo_123".into(),
+            connections: 8,
+            ..Default::default()
+        });
+        dst.debrid.push(DebridConfig {
+            id: "tb-local".into(),
+            api_key: src.debrid[0].api_key.clone(),
+            ..Default::default()
+        });
+        dst.rss_feeds.push(RssFeed {
+            id: "ix-ix-local".into(),
+            indexer: "ix-local".into(),
+            interval_min: 15,
+            ..Default::default()
+        });
+        let out = merge(&dst, &code).unwrap();
+
+        // Los que ya existían se quedan tal cual, delante; los nuevos se añaden.
+        assert_eq!(out.indexers.len(), 7);
+        assert_eq!(
+            (
+                out.indexers[0].id.as_str(),
+                out.indexers[0].name.as_str(),
+                out.indexers[0].api_key.as_str()
+            ),
+            ("ix-local", "Mío", "otra")
+        );
+        assert_eq!(out.indexers[1].id, "solo-aqui");
+        assert!(!out.indexers.iter().any(|i| i.id == src.indexers[0].id));
+        assert_eq!(out.servers.len(), 3);
+        assert_eq!(
+            (out.servers[0].id.as_str(), out.servers[0].connections),
+            ("srv-local", 8)
+        );
+        assert_eq!(out.debrid.len(), 2);
+        assert_eq!(out.debrid[0].id, "tb-local");
+        assert_eq!(out.debrid[1].id, src.debrid[1].id);
+        // Las referencias a los ids que llegan apuntan a los de aquí.
+        assert_eq!(out.rss_rules[0].feeds, ["ix-ix-local"]);
+        assert_eq!(out.rss_rules[0].via, "tb-local");
+        assert_eq!(out.categories[0].via, "nntp:srv-local");
+        let ix_feeds: Vec<_> = out
+            .rss_feeds
+            .iter()
+            .filter(|f| !f.indexer.is_empty())
+            .collect();
+        assert_eq!(ix_feeds.len(), 1);
+        assert_eq!(
+            (ix_feeds[0].id.as_str(), ix_feeds[0].interval_min),
+            ("ix-ix-local", 15)
+        );
+
+        // Importar dos veces lo mismo no duplica nada.
+        let again = merge(&out, &code).unwrap();
+        assert_eq!(
+            serde_json::to_value(&again.indexers).unwrap(),
+            serde_json::to_value(&out.indexers).unwrap()
+        );
+        assert_eq!(
+            serde_json::to_value(&again.servers).unwrap(),
+            serde_json::to_value(&out.servers).unwrap()
+        );
+        assert_eq!(
+            serde_json::to_value(&again.debrid).unwrap(),
+            serde_json::to_value(&out.debrid).unwrap()
         );
     }
 

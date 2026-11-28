@@ -17,7 +17,7 @@
   let found = $state(null);
   let picked = $state({});
 
-  const norm = (u) => u.trim().replace(/\/+$/, '').toLowerCase();
+  const norm = (u) => u.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/+$/, '');
   const exists = (ix) => (ui.settings.indexers ?? []).some((x) => norm(x.url) === norm(ix.url));
   const count = $derived(Object.values(picked).filter(Boolean).length);
 
