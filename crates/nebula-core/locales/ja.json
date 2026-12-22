@@ -158,6 +158,7 @@
   "err.unwanted": "不要なファイルが含まれています（{files}）。必要なら 設定 › 後処理 で動作を変更してください。",
   "err.writeFile": "{path} に書き込めませんでした：{error}",
   "err.encrypt": "パスワードを暗号化できなかったため、何も保存されませんでした。",
+  "err.unknownSetting": "設定「{name}」はありません。",
   "fetch.badUrl": "URL が無効です。",
   "fetch.connect": "リンク先のサーバーに接続できませんでした。インターネット接続または URL を確認してください。",
   "fetch.denied": "アクセスが拒否されました（HTTP {status}）。このリンクにはログインまたは有効な API キーが必要です。",

@@ -37,6 +37,7 @@
       priority: servers.length ? Math.max(...servers.map((s) => s.priority)) + 1 : 0,
       enabled: true,
       retentionDays: 0,
+      pipelining: 2,
     };
   }
 

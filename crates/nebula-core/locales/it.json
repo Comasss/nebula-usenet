@@ -158,6 +158,7 @@
   "err.unwanted": "Contiene file indesiderati ({files}). Cambia l'azione in Impostazioni › Post-elaborazione se li vuoi.",
   "err.writeFile": "Impossibile scrivere {path}: {error}",
   "err.encrypt": "Impossibile cifrare le password, quindi non è stato salvato nulla.",
+  "err.unknownSetting": "L'impostazione «{name}» non esiste.",
   "fetch.badUrl": "L'URL non è valido.",
   "fetch.connect": "Impossibile connettersi al server del link. Controlla la connessione o l'URL.",
   "fetch.denied": "Accesso negato (HTTP {status}): il link richiede l'accesso o una chiave API valida.",

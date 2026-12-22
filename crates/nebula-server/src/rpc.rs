@@ -30,6 +30,7 @@ pub async fn call(e: &Arc<Engine>, cmd: &str, a: &Value) -> Result<Value, String
         // ---- Ajustes y aplicación ----
         "get_settings" => ok(e.settings.read().clone()),
         "save_settings" => ok(e.save_settings(arg::<Settings>(a, "settings")?)?),
+        "patch_settings" => ok(e.patch_settings(arg(a, "patch")?)?),
         "set_language" => ok(e.set_language(&arg::<String>(a, "lang")?)),
         "app_info" => ok(e.app_info()),
         "app_ready" => {

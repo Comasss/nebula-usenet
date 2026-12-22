@@ -391,7 +391,9 @@
       "never": "しない"
     },
     "quotaResetDay": "日付",
-    "quotaResetWeekday": "曜日"
+    "quotaResetWeekday": "曜日",
+    "pipelining": "リクエストあたりの記事数",
+    "pipeliningHint": "各接続が待たずにまとめて要求する数です。遠いサーバーほど速くなります。1 = 1 件ずつ。"
   },
   "servers": {
     "add": "サーバーを追加",

@@ -405,7 +405,9 @@
       "never": "nunca"
     },
     "quotaResetDay": "Día del mes",
-    "quotaResetWeekday": "Día de la semana"
+    "quotaResetWeekday": "Día de la semana",
+    "pipelining": "Artículos por petición",
+    "pipeliningHint": "Los que pide cada conexión de una vez, sin esperar entre uno y otro. Con un servidor lejano, sube la velocidad. 1 = de uno en uno."
   },
   "servers": {
     "add": "Añadir servidor",

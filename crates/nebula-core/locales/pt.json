@@ -158,6 +158,7 @@
   "err.unwanted": "Contém arquivos indesejados ({files}). Altere a ação em Configurações › Pós-processamento se quiser mantê-los.",
   "err.writeFile": "Não foi possível gravar {path}: {error}",
   "err.encrypt": "Não foi possível cifrar as palavras-passe, por isso não foi guardado nada.",
+  "err.unknownSetting": "A configuração «{name}» não existe.",
   "fetch.badUrl": "A URL não é válida.",
   "fetch.connect": "Não foi possível conectar ao servidor do link. Verifique sua conexão ou a URL.",
   "fetch.denied": "Acesso negado (HTTP {status}): o link exige login ou uma chave de API válida.",

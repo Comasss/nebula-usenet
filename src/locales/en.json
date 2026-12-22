@@ -405,7 +405,9 @@
       "never": "never"
     },
     "quotaResetDay": "Day of the month",
-    "quotaResetWeekday": "Day of the week"
+    "quotaResetWeekday": "Day of the week",
+    "pipelining": "Articles per request",
+    "pipeliningHint": "How many each connection asks for at once, without waiting in between. Faster with a distant server. 1 = one at a time."
   },
   "servers": {
     "add": "Add server",

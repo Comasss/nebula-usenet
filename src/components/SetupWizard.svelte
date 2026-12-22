@@ -28,7 +28,7 @@
       : {
           id: crypto.randomUUID().replaceAll('-', ''),
           name: '', host: '', port: 563, ssl: true, verifyCert: true, username: '', password: '', passwordEnc: '',
-          connections: 20, priority: 0, enabled: true, retentionDays: 0,
+          connections: 20, priority: 0, enabled: true, retentionDays: 0, pipelining: 2,
         }
   );
   let indexer = $state(s0.indexers[0] ? structuredClone(s0.indexers[0]) : blankIndexer());

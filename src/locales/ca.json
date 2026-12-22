@@ -405,7 +405,9 @@
       "never": "mai"
     },
     "quotaResetDay": "Dia del mes",
-    "quotaResetWeekday": "Dia de la setmana"
+    "quotaResetWeekday": "Dia de la setmana",
+    "pipelining": "Articles per petició",
+    "pipeliningHint": "Quants en demana cada connexió de cop, sense esperar entre l'un i l'altre. Més ràpid amb un servidor llunyà. 1 = d'un en un."
   },
   "servers": {
     "add": "Afegeix un servidor",

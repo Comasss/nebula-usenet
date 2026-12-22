@@ -391,7 +391,9 @@
       "never": "从不"
     },
     "quotaResetDay": "每月日期",
-    "quotaResetWeekday": "星期几"
+    "quotaResetWeekday": "星期几",
+    "pipelining": "每次请求的文章数",
+    "pipeliningHint": "每个连接一次请求的数量，中间无需等待。服务器较远时速度更快。1 = 逐篇请求。"
   },
   "servers": {
     "add": "添加服务器",

@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-/// `nntps://usuario:contraseña@host:563?conns=20&verify=0` → servidor. `nntp://` sin cifrar.
+/// `nntps://usuario:contraseña@host:563?conns=20&pipeline=4&verify=0` → servidor. `nntp://` sin cifrar.
 pub fn parse_server(s: &str, priority: u32) -> Result<ServerConfig, String> {
     let bad = || t!("cli.badServer", value = s);
     let s = if s.contains("://") { s.to_string() } else { format!("nntps://{}", s) };
@@ -36,6 +36,7 @@ pub fn parse_server(s: &str, priority: u32) -> Result<ServerConfig, String> {
     for (k, v) in u.query_pairs() {
         match k.as_ref() {
             "conns" | "connections" => srv.connections = v.parse().map_err(|_| bad())?,
+            "pipeline" => srv.pipelining = v.parse().map_err(|_| bad())?,
             "verify" => srv.verify_cert = !matches!(v.as_ref(), "0" | "false" | "no"),
             "name" => srv.name = v.to_string(),
             _ => {}

@@ -158,6 +158,7 @@
   "err.unwanted": "Contient des fichiers indésirables ({files}). Modifiez l'action dans Réglages › Post-traitement si vous les voulez.",
   "err.writeFile": "Impossible d'écrire {path} : {error}",
   "err.encrypt": "Impossible de chiffrer les mots de passe : rien n'a été enregistré.",
+  "err.unknownSetting": "Le réglage « {name} » n'existe pas.",
   "fetch.badUrl": "L'URL n'est pas valide.",
   "fetch.connect": "Impossible de se connecter au serveur du lien. Vérifiez votre connexion ou l'URL.",
   "fetch.denied": "Accès refusé (HTTP {status}) : le lien nécessite une connexion ou une clé API valide.",

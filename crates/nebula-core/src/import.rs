@@ -191,6 +191,7 @@ pub fn parse_sabnzbd(text: &str) -> Imported {
                     username: f("username"),
                     password: f("password"),
                     connections: f("connections").parse::<u32>().unwrap_or(8).clamp(1, 200),
+                    pipelining: f("pipelining_requests").parse::<u32>().unwrap_or(2).clamp(1, 20),
                     priority: f("priority").parse().unwrap_or(0),
                     enabled: m.get("enable").map_or(true, |v| truthy(v)),
                     retention_days: f("retention").parse().unwrap_or(0),
@@ -649,6 +650,7 @@ port = 563
 username = "user"
 password = "p@ss = word"
 connections = 30
+pipelining_requests = 5
 ssl = 1
 ssl_verify = 0
 enable = 1
@@ -686,7 +688,7 @@ priority = -100
         let imp = parse("", SAB).unwrap();
         assert_eq!(imp.servers.len(), 2);
         let s = &imp.servers[0];
-        assert_eq!((s.host.as_str(), s.port, s.ssl, s.verify_cert, s.connections), ("news.example.com", 563, true, false, 30));
+        assert_eq!((s.host.as_str(), s.port, s.ssl, s.verify_cert, s.connections, s.pipelining), ("news.example.com", 563, true, false, 30, 5));
         assert_eq!((s.name.as_str(), s.username.as_str(), s.password.as_str(), s.retention_days), ("Example", "user", "p@ss = word", 4000));
         assert_eq!((s.quota_gb, s.quota_period.as_str()), (500.0, "never"));
         assert!(!imp.servers[1].enabled);

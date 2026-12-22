@@ -1100,6 +1100,7 @@ pub struct Engine {
     /// Una escritura de la cola (y del historial) cada vez, en el orden en que se piden.
     queue_io: Mutex<()>,
     history_io: Mutex<()>,
+    settings_io: Mutex<()>,
     pub ui_ready: AtomicBool,
     pub pending_open: Mutex<Vec<OpenItem>>,
     pub stats: Mutex<Vec<StatRecord>>,
@@ -1225,6 +1226,7 @@ impl Engine {
             dirty: AtomicBool::new(false),
             queue_io: Mutex::new(()),
             history_io: Mutex::new(()),
+            settings_io: Mutex::new(()),
             ui_ready: AtomicBool::new(false),
             pending_open: Mutex::new(Vec::new()),
             stats: Mutex::new(Vec::new()),
@@ -1728,7 +1730,7 @@ impl Engine {
     }
 
     /// Al arrancar: el estado que dejaron las últimas tareas del programador.
-    fn apply_schedule_state(&self) {
+    fn apply_schedule_state(self: &Arc<Self>) {
         let rules = self.settings.read().schedule.clone();
         if rules.is_empty() {
             return;
@@ -1747,7 +1749,7 @@ impl Engine {
     }
 
     /// Cada minuto: las tareas del programador que tocan ahora.
-    fn run_schedule(&self) {
+    fn run_schedule(self: &Arc<Self>) {
         let now = chrono::Local::now().naive_local();
         let minute = now.and_utc().timestamp() / 60;
         {
@@ -3187,7 +3189,30 @@ impl Engine {
         }
     }
 
-    pub fn apply_settings(self: &Arc<Self>, mut new: Settings) -> Result<(), String> {
+    /// Cambia los ajustes a partir de los que hay, los guarda, los aplica y avisa a todas las
+    /// ventanas. De uno en uno: si dos cambian cosas a la vez (el PC y el navegador, el motor y la
+    /// interfaz), el segundo parte de lo que dejó el primero y ninguno pisa al otro.
+    pub fn update_settings(self: &Arc<Self>, change: impl FnOnce(&mut Settings) -> Result<(), String>) -> Result<Settings, String> {
+        let _one = self.settings_io.lock();
+        let mut next = self.settings.read().clone();
+        change(&mut next)?;
+        self.apply(next)?;
+        let now = self.settings.read().clone();
+        bus::emit(Event::Settings(Box::new(now.clone())));
+        self.platform.refresh_power();
+        Ok(now)
+    }
+
+    /// Cambia todos los ajustes por `new`.
+    pub fn apply_settings(self: &Arc<Self>, new: Settings) -> Result<(), String> {
+        self.update_settings(|s| {
+            *s = new;
+            Ok(())
+        })
+        .map(|_| ())
+    }
+
+    fn apply(self: &Arc<Self>, mut new: Settings) -> Result<(), String> {
         crate::categories::validate(&mut new.categories)?;
         for s in &new.servers {
             if s.enabled && s.host.trim().is_empty() {
@@ -3207,7 +3232,9 @@ impl Engine {
                 lerror!("{}", t!("err.autostart", error = e));
             }
         }
-        self.limiter.set(new.speed_limit_kbps * 1024);
+        if old.speed_limit_kbps != new.speed_limit_kbps {
+            self.limiter.set(new.speed_limit_kbps * 1024);
+        }
         let servers_changed = serde_json::to_string(&old.servers).ok() != serde_json::to_string(&new.servers).ok()
             || old.timeout_secs != new.timeout_secs;
         let api_changed = old.api_enabled != new.api_enabled || old.api_port != new.api_port || old.api_lan != new.api_lan;
@@ -3226,13 +3253,12 @@ impl Engine {
         Ok(())
     }
 
-    pub fn set_speed_limit(&self, kbps: u64) -> Result<(), String> {
-        let mut s = self.settings.read().clone();
-        s.speed_limit_kbps = kbps;
-        s.save(&self.paths)?;
-        *self.settings.write() = s;
-        self.limiter.set(kbps * 1024);
-        Ok(())
+    pub fn set_speed_limit(self: &Arc<Self>, kbps: u64) -> Result<(), String> {
+        self.update_settings(|s| {
+            s.speed_limit_kbps = kbps;
+            Ok(())
+        })
+        .map(|_| ())
     }
 }
 

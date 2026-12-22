@@ -158,6 +158,7 @@
   "err.unwanted": "Contains unwanted files ({files}). Change the action in Settings › Post-processing if you want them.",
   "err.writeFile": "Couldn't write {path}: {error}",
   "err.encrypt": "The passwords couldn't be encrypted, so nothing was saved.",
+  "err.unknownSetting": "There's no setting called \"{name}\".",
   "fetch.badUrl": "The URL isn't valid.",
   "fetch.connect": "Couldn't connect to the link's server. Check your connection or the URL.",
   "fetch.denied": "Access denied (HTTP {status}): the link requires signing in or a valid API key.",

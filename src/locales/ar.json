@@ -461,7 +461,9 @@
       "never": "أبدًا"
     },
     "quotaResetDay": "يوم الشهر",
-    "quotaResetWeekday": "يوم الأسبوع"
+    "quotaResetWeekday": "يوم الأسبوع",
+    "pipelining": "مقالات لكل طلب",
+    "pipeliningHint": "كم يطلب كل اتصال دفعة واحدة دون انتظار بينها. أسرع مع خادم بعيد. 1 = واحدة تلو الأخرى."
   },
   "servers": {
     "add": "إضافة خادم",

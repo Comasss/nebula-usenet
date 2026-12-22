@@ -158,6 +158,7 @@
   "err.unwanted": "Contiene archivos no deseados ({files}). Cambia la acción en Ajustes › Post-procesado si los quieres.",
   "err.writeFile": "No se pudo escribir {path}: {error}",
   "err.encrypt": "No se pudieron cifrar las contraseñas, así que no se ha guardado nada.",
+  "err.unknownSetting": "No existe el ajuste «{name}».",
   "fetch.badUrl": "La URL no es válida.",
   "fetch.connect": "No se pudo conectar con el servidor del enlace. Comprueba tu conexión o la URL.",
   "fetch.denied": "Acceso denegado (HTTP {status}): el enlace requiere iniciar sesión o una API key válida.",

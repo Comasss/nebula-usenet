@@ -190,19 +190,22 @@ fn dispatch(e: &Engine, ev: Event, trigger: Trigger) {
 
 /// "Solo esta vez": la acción se desactiva al dispararse.
 fn disarm_once(e: &Engine, id: &str) {
-    let mut s = e.settings.read().clone();
-    let Some(a) = s.finish_actions.iter_mut().find(|a| a.id == id) else { return };
-    a.enabled = false;
-    save(e, s);
+    change(e, |s| {
+        if let Some(a) = s.finish_actions.iter_mut().find(|a| a.id == id) {
+            a.enabled = false;
+        }
+    });
 }
 
-fn save(e: &Engine, s: Settings) {
-    if let Err(err) = s.save(&e.paths) {
+fn change(e: &Engine, f: impl FnOnce(&mut Settings)) {
+    let Some(e) = e.arc() else { return };
+    let done = e.update_settings(|s| {
+        f(s);
+        Ok(())
+    });
+    if let Err(err) = done {
         lerror!("{}", err);
     }
-    *e.settings.write() = s.clone();
-    bus::emit(bus::Event::Settings(Box::new(s)));
-    e.platform.refresh_power();
 }
 
 /// Nombre de la acción para el Log y la interfaz.
@@ -640,9 +643,7 @@ pub fn set_quick_power(s: &mut Settings, mode: Option<&str>) {
 
 /// Cambia el apagado rápido y lo guarda.
 pub fn quick_power(e: &Engine, mode: Option<&str>) {
-    let mut s = e.settings.read().clone();
-    set_quick_power(&mut s, mode);
-    save(e, s);
+    change(e, |s| set_quick_power(s, mode));
 }
 
 #[cfg(test)]

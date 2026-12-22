@@ -610,6 +610,19 @@ impl Settings {
         store::peek::<Settings>(&paths.config_file()).map(Settings::revealed)
     }
 
+    /// Cambia solo los campos de `patch`, con los nombres del JSON.
+    pub fn patch(&mut self, patch: serde_json::Map<String, serde_json::Value>) -> Result<(), String> {
+        let mut all = serde_json::to_value(&*self).map_err(|e| e.to_string())?;
+        for (name, value) in patch {
+            match all.get_mut(&name) {
+                Some(field) => *field = value,
+                None => return Err(t!("err.unknownSetting", name = name)),
+            }
+        }
+        *self = serde_json::from_value(all).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
     /// Los campos con contraseñas y claves: (en claro, cifrado).
     fn secrets(&mut self) -> Vec<(&mut String, &mut String)> {
         let mut v = vec![(&mut self.api_key, &mut self.api_key_enc)];

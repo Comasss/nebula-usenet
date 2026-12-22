@@ -158,6 +158,7 @@
   "err.unwanted": "Enthält unerwünschte Dateien ({files}). Ändere die Aktion unter Einstellungen › Nachbearbeitung, wenn du sie willst.",
   "err.writeFile": "{path} konnte nicht geschrieben werden: {error}",
   "err.encrypt": "Die Passwörter konnten nicht verschlüsselt werden, daher wurde nichts gespeichert.",
+  "err.unknownSetting": "Die Einstellung „{name}“ gibt es nicht.",
   "fetch.badUrl": "Die URL ist ungültig.",
   "fetch.connect": "Keine Verbindung zum Server des Links möglich. Prüfe deine Verbindung oder die URL.",
   "fetch.denied": "Zugriff verweigert (HTTP {status}): Der Link erfordert eine Anmeldung oder einen gültigen API-Schlüssel.",

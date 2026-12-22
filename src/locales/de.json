@@ -405,7 +405,9 @@
       "never": "nie"
     },
     "quotaResetDay": "Tag im Monat",
-    "quotaResetWeekday": "Wochentag"
+    "quotaResetWeekday": "Wochentag",
+    "pipelining": "Artikel pro Anfrage",
+    "pipeliningHint": "Wie viele jede Verbindung auf einmal anfordert, ohne dazwischen zu warten. Schneller bei weit entfernten Servern. 1 = einzeln."
   },
   "servers": {
     "add": "Server hinzufügen",

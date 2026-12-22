@@ -28,9 +28,15 @@ pub fn set_language(app: AppHandle, e: Eng, lang: String) {
     }
 }
 
-#[tauri::command]
-pub fn save_settings(e: Eng, settings: Settings) -> Result<(), String> {
+#[tauri::command(async)]
+pub fn save_settings(e: Eng<'_>, settings: Settings) -> Result<(), String> {
     e.save_settings(settings)
+}
+
+/// Cambia solo los ajustes de `patch` y devuelve cómo quedan todos.
+#[tauri::command(async)]
+pub fn patch_settings(e: Eng<'_>, patch: serde_json::Map<String, serde_json::Value>) -> Result<Settings, String> {
+    e.patch_settings(patch)
 }
 
 #[tauri::command]
@@ -428,8 +434,8 @@ pub fn transfer_preview(code: String) -> Result<crate::transfer::Preview, String
 }
 
 /// Importa un código de ajustes y devuelve los ajustes resultantes.
-#[tauri::command]
-pub fn transfer_import(e: Eng, code: String) -> Result<Settings, String> {
+#[tauri::command(async)]
+pub fn transfer_import(e: Eng<'_>, code: String) -> Result<Settings, String> {
     e.transfer_import(&code)
 }
 

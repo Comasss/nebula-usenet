@@ -158,6 +158,7 @@
   "err.unwanted": "Conté fitxers no desitjats ({files}). Canvia l'acció a Configuració › Postprocessament si els vols.",
   "err.writeFile": "No s'ha pogut escriure {path}: {error}",
   "err.encrypt": "No s'han pogut xifrar les contrasenyes, així que no s'ha desat res.",
+  "err.unknownSetting": "No existeix l'ajust «{name}».",
   "fetch.badUrl": "L'URL no és vàlid.",
   "fetch.connect": "No s'ha pogut connectar amb el servidor de l'enllaç. Comprova la connexió o l'URL.",
   "fetch.denied": "Accés denegat (HTTP {status}): l'enllaç requereix iniciar la sessió o una clau d'API vàlida.",

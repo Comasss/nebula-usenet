@@ -336,6 +336,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::get_settings,
             commands::save_settings,
+            commands::patch_settings,
             commands::test_server,
             commands::inspect_nzb_file,
             commands::inspect_nzb_url,
