@@ -228,6 +228,11 @@ fn token_of(b64token: &str) -> Option<[u8; 32]> {
 
 /// Lee un mensaje. No se puede cancelar a medias (en un `select!`, por ejemplo): lo leído se perdería.
 async fn read_frame<R: AsyncRead + Unpin>(r: &mut R, max: usize) -> std::io::Result<Vec<u8>> {
+    read_frame_with(r, max, || {}).await
+}
+
+/// `progress` se llama con cada trozo que llega.
+async fn read_frame_with<R: AsyncRead + Unpin>(r: &mut R, max: usize, progress: impl Fn()) -> std::io::Result<Vec<u8>> {
     let mut len = [0u8; 4];
     r.read_exact(&mut len).await?;
     let n = u32::from_be_bytes(len) as usize;
@@ -245,6 +250,7 @@ async fn read_frame<R: AsyncRead + Unpin>(r: &mut R, max: usize) -> std::io::Res
             return Err(std::io::ErrorKind::UnexpectedEof.into());
         }
         buf.truncate(at + got);
+        progress();
     }
     Ok(buf)
 }
@@ -740,11 +746,14 @@ async fn serve_session(e: Arc<Engine>, mut sock: TcpStream, hello: &Value, mut s
     let _guard = OnlineGuard(device.clone());
     emit_devices();
 
+    // Última vez que ha llegado o salido algo, aunque sea un trozo de un mensaje.
+    let alive = Arc::new(Mutex::new(Instant::now()));
     let (out_tx, mut out_rx) = mpsc::channel::<String>(64);
+    let sent = alive.clone();
     let writer = tokio::spawn(async move {
         while let Some(msg) = out_rx.recv().await {
             let sealed = tx_cipher.seal(msg.as_bytes());
-            if write_frame(&mut wr, &sealed).await.is_err() {
+            if write_frame_with(&mut wr, &sealed, || *sent.lock() = Instant::now()).await.is_err() {
                 break;
             }
         }
@@ -753,15 +762,15 @@ async fn serve_session(e: Arc<Engine>, mut sock: TcpStream, hello: &Value, mut s
     // Lectura en una tarea aparte: con un NZB a medio llegar, cada cambio de la cola cortaba la
     // lectura y perdía lo que llevaba.
     let (frames_tx, mut frames) = mpsc::channel::<Vec<u8>>(8);
+    let received = alive.clone();
     let reader = tokio::spawn(async move {
-        while let Ok(f) = read_frame(&mut rd, MAX_FRAME).await {
+        while let Ok(f) = read_frame_with(&mut rd, MAX_FRAME, || *received.lock() = Instant::now()).await {
             if frames_tx.send(f).await.is_err() {
                 break;
             }
         }
     });
     let mut events = EVENTS.subscribe();
-    let mut last_frame = Instant::now();
     let mut check = tokio::time::interval(Duration::from_secs(5));
     // Estado inicial: la cola y el historial.
     let _ = out_tx.send(format!("{{\"ev\":\"queue\",\"data\":{}}}", serde_json::to_string(&e.snapshot()).unwrap_or_default())).await;
@@ -790,13 +799,12 @@ async fn serve_session(e: Arc<Engine>, mut sock: TcpStream, hello: &Value, mut s
             f = frames.recv() => {
                 let Some(f) = f else { break };
                 let Some(plain) = rx_cipher.open(&f) else { break };
-                last_frame = Instant::now();
                 spawn_request(&e, &dev_name, plain, &out_tx);
             }
             _ = check.tick() => {
-                // El móvil manda un ping cada pocos segundos. Si está subiendo algo grande no puede,
-                // y de eso se encarga el plazo de `read_frame`.
-                if last_frame.elapsed() > MAX_UPLOAD {
+                // Si no se le manda nada, el móvil hace un ping cada pocos segundos: tanto silencio
+                // es que se ha ido sin despedirse.
+                if alive.lock().elapsed() > QUIET {
                     break;
                 }
             }
