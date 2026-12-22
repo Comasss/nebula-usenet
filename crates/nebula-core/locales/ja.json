@@ -497,6 +497,8 @@
   "update.replaceFailed": "実行ファイルを置き換えられませんでした: {error}",
   "update.timeout": "GitHub の応答に時間がかかりすぎました。",
   "update.unsupported": "このシステムではアプリからの更新に対応していません。リリースページからダウンロードしてください。",
+  "update.noChecksum": "バージョン {version} にはチェックサムがないため、自動ではインストールされません。リリースページからダウンロードしてください。",
+  "update.badSignature": "バージョン {version} の署名が正しくないため、破棄しました。インストールする前に GitHub で報告してください。",
   "warn.duplicate": "重複の可能性: {name}。",
   "warn.retention": "{age} 日前の投稿ですが、サーバーの保持期間は {days} 日です。アーティクルが欠落している可能性があります。",
   "warn.unwanted": "危険なことが多いファイルが含まれています: {files}。",

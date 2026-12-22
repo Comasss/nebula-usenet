@@ -51,7 +51,7 @@ More about the SABnzbd API in [SABNZBD.md](SABNZBD.md).
 
 | Volume | What it holds |
 |---|---|
-| `/config` | `config.json`, the queue, the history, statistics, logs, `auth.json` (the web user) and `secret.key` (the key that encrypts passwords in `config.json`). Back it up as a whole. |
+| `/config` | `config.json`, the queue, the history, statistics, logs, `auth.json` (the web user and the admin key) and `secret.key` (the key that encrypts passwords in `config.json`). Back it up as a whole. |
 | `/downloads` | Downloads. On first start only the folder itself is given to `PUID:PGID`, never its contents. |
 
 On start, `/config` is given to `PUID:PGID` if it belongs to someone else. Nebula then drops root and runs as that user. Running the container with `--user` also works; then `PUID`/`PGID` are ignored and the folders must already be writable by that user.

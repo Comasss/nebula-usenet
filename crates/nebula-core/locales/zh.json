@@ -497,6 +497,8 @@
   "update.replaceFailed": "无法替换可执行文件：{error}",
   "update.timeout": "GitHub 响应超时。",
   "update.unsupported": "此系统不支持在应用内更新。请从发布页面下载。",
+  "update.noChecksum": "版本 {version} 未附带校验和，因此不会自动安装。请从发布页面下载。",
+  "update.badSignature": "版本 {version} 的签名无效，已被丢弃。安装前请在 GitHub 上报告。",
   "warn.duplicate": "似乎重复：{name}。",
   "warn.retention": "发布于 {age} 天前，而你的服务器保留期为 {days} 天：很可能缺少文章。",
   "warn.unwanted": "包含通常有危险的文件：{files}。",

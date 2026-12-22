@@ -19,11 +19,14 @@ It depends on tokio, reqwest and the like, never on Tauri; CI checks that `cargo
 | Module | What it is |
 |---|---|
 | `engine.rs` | `Engine`: the queue, the history and the workers. Created with `Engine::new(platform, paths, settings)` and started with `start()`. |
+| `conns.rs` | How many connections each server may open and when: one until it lets us in, fewer if it refuses some, and none until the old ones close after changing a server. |
 | `facade.rs` | What the interfaces ask for that isn't a plain queue call (preview an NZB, search an indexer, save an NZB, test an action…). The app's commands are one-line wrappers around it, and the server and the CLI will use the same methods. |
 | `bus.rs` | The event bus (below). |
 | `platform.rs` | The `Platform` trait (below) and `Headless`, the host with no interface. |
 | `rt.rs` | `rt::spawn`: launches a task on the host's tokio runtime (`rt::set_handle`) or on one of its own if there is none. |
 | `secrets.rs` | How passwords and API keys are stored in `config.json`: DPAPI on Windows, base64 on Android (the file lives in the app's private folder), ChaCha20-Poly1305 elsewhere with the key in `<data>/secret.key` (600). |
+| `store.rs` | The files in the data folder: written whole or not at all, with a `.bak` of the ones that can't be rebuilt (settings, web user, pairings), and never treating a file that can't be read as one that doesn't exist. |
+| `transfer.rs` | Moving the settings to another device: over the local network with a short QR code (address and one-time key), or whole inside a QR code or a text. Importing updates and adds, never deletes. |
 | `tools.rs` | Where par2 and 7-Zip are: bundled in the `tools` folder on Windows, inside the APK on Android, and elsewhere the paths in the settings (`par2Path`, `sevenZipPath`) or the system ones (`par2`, `7zz`/`7z`/`7za`) found in `PATH`. |
 | `sys.rs` | Free disk space on each system. |
 
@@ -43,11 +46,11 @@ The engine announces changes with `bus::emit(Event::…)`; whoever shows them su
 | `toast` | `{kind, message}` for a notice in the interface. |
 | `open-items` | `.nzb` files or links to open in the add window. |
 | `clipboard-nzb` | NZB links found in the clipboard. |
-| `settings` | The whole settings, when the engine changes them (quick power off, a one-time action). |
+| `settings` | The whole settings, every time they change, from wherever it is. |
 | `rss` | — (the RSS state changed). |
 | `api-status` | Whether the API is listening and on which addresses. |
 | `power-countdown`, `power-cancelled` | The power-off countdown. |
-| `transfer-received`, `transfer-closed` | Settings arriving from another device. |
+| `transfer-received`, `transfer-delivered`, `transfer-closed` | Settings arriving from another device, or taken by one, and the end of the wait. |
 | `remote-status`, `remote-devices`, `remote-pair-request`, `remote-pair-closed` | The PC side of remote control. |
 | `remote-pair-code`, `remote-state`, `remote-queue`, `remote-history` | The phone side of remote control. |
 
@@ -85,7 +88,7 @@ A binary with axum on top of nebula-core, with `Headless` as its platform. See [
 | File | What it is |
 |---|---|
 | `main.rs` | Options (clap), the data folder, starting the engine, and stopping cleanly on SIGTERM/Ctrl+C. |
-| `auth.rs` | The web user: argon2 hash and HMAC-signed session cookies in `auth.json`. |
+| `auth.rs` | The web user (argon2 hash and HMAC-signed session cookies) and the admin key, in `auth.json`. |
 | `rpc.rs` | `POST /api/v1/invoke/<command>`: the app's command names mapped to the same engine and facade calls. |
 | `http.rs` | The routes: sign in, commands, events over WebSocket and SSE, the Newznab/SABnzbd APIs (`api::handle_http`, the same handler as the app's API port) and the interface embedded with rust-embed. |
 
@@ -93,8 +96,10 @@ A binary with axum on top of nebula-core, with `Headless` as its platform. See [
 
 Components talk to the engine only through `src/lib/transport.js`: `invoke(command, args)` and `listen(event, handler)`. Inside the app it's Tauri's IPC; in a browser (nebula-server) it's `fetch` to `/api/v1/invoke/…` and one shared WebSocket for the events, which reconnects by itself and then sends a `reconnected` event so the interface reloads the queue and the settings.
 
+Settings are changed with `saveSettings({name: value})` (`patch_settings`), which sends only what changes. The engine applies one change at a time over the current settings and announces the result with the `settings` event, so two windows or devices never undo each other's changes. `save_settings`, which replaces everything, stays for scripts.
+
 `src/lib/platform.js` says where the interface runs (`isDesktopApp`, `isAndroid`, `isServer`, `isMobile`), and components use it to hide what doesn't apply: window controls, tray, clipboard, updater and opening files exist only in the app; the phone layout is used on Android and in a narrow browser.
 
 ## Data
 
-Splitting the engine out of the app didn't change any file: `config.json`, `queue.json`, `history.json` and the rest are read and written exactly as before, in the same folder (`%APPDATA%\Nebula` on Windows, the app's private folder on Android, or `NEBULA_DATA_DIR`). nebula-server uses the same files in its own data folder, plus `auth.json` and, outside Windows, `secret.key`.
+Splitting the engine out of the app didn't change any file: `config.json`, `queue.json`, `history.json` and the rest are read and written exactly as before, in the same folder (`%APPDATA%\Nebula` on Windows, the app's private folder on Android, or `NEBULA_DATA_DIR`). nebula-server uses the same files in its own data folder, plus `auth.json` and, outside Windows, `secret.key`. Next to `config.json`, `auth.json` and `remote.json` there is a `.bak` with the previous version; a file that turned out to be damaged is kept as `<name>.damaged-<date>`.

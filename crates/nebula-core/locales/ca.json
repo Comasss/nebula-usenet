@@ -497,6 +497,8 @@
   "update.replaceFailed": "No s'ha pogut substituir l'executable: {error}",
   "update.timeout": "GitHub ha trigat massa a respondre.",
   "update.unsupported": "Aquest sistema no permet actualitzar des de l'app. Descarrega-la des de la pàgina de la versió.",
+  "update.noChecksum": "La versió {version} no porta la suma de verificació, així que no s'instal·la sola. Descarrega-la des de la pàgina de la versió.",
+  "update.badSignature": "La signatura de la versió {version} no és vàlida, així que s'ha descartat. Avisa'n a GitHub abans d'instal·lar-la.",
   "warn.duplicate": "Sembla repetit: {name}.",
   "warn.retention": "Publicat fa {age} dies i el teu servidor en conserva {days}: és probable que faltin articles.",
   "warn.unwanted": "Conté fitxers que solen ser perillosos: {files}.",

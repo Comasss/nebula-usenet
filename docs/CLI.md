@@ -10,19 +10,19 @@ cargo build --release -p nebula-cli    # target/release/nebula-cli
 
 ## Connecting to the server
 
-The commands that talk to a server need its address and Nebula's API key (**Settings → API**). The first value found wins:
+The commands that talk to a server need its address and its admin key (**Settings → Web account**; the API key for Sonarr and Radarr doesn't work here). The first value found wins:
 
 1. `--url` and `--api-key`, or the variables `NEBULA_URL` and `NEBULA_API_KEY`.
 2. `cli.toml` in the configuration folder (`~/.config/nebula/cli.toml`; `%APPDATA%\nebula\cli.toml` on Windows):
 
    ```toml
    url = "http://nas:5080"
-   api_key = "0123456789abcdef0123456789abcdef"
+   api_key = "the admin key"
    ```
 
-3. Without a key, the settings of a nebula-server on the same machine: `NEBULA_DATA_DIR`, `/config` (Docker) or `~/.config/nebula`. That's why `docker exec nebula nebula …` works with no setup. The address defaults to `http://localhost:5080` (or the port in `NEBULA_PORT`).
+3. Without a key, the one of a nebula-server on the same machine, read from its `auth.json`: `NEBULA_DATA_DIR`, `/config` (Docker) or `~/.config/nebula`. That's why `docker exec nebula nebula …` works with no setup. The address defaults to `http://localhost:5080` (or the port in `NEBULA_PORT`).
 
-nebula-server creates an API key on first start, so there's always one even while the API for Sonarr/Radarr is off.
+nebula-server creates the admin key on first start, before there is a web user. Up to 1.12 the command line used the API key; if you had it in `cli.toml` or `NEBULA_API_KEY`, replace it with the admin key.
 
 ## Commands
 
@@ -65,7 +65,7 @@ nebula get release.nzb -o ~/Downloads --server nntps://user:password@news.exampl
 
 It starts the engine inside the command with a temporary data folder, downloads the NZB into `<folder>/<name>`, verifies, repairs and extracts it, shows a progress bar and exits when it's done. Nothing stays behind except the download.
 
-- `--server` (repeatable; the first one is the main one, the rest are backups): `nntps://` with TLS (port 563 by default) or `nntp://` without it (119). In the query: `conns=` connections, `verify=0` to accept any certificate, `name=`. Escape `@` and `:` in the user name or password as `%40` and `%3A`.
+- `--server` (repeatable; the first one is the main one, the rest are backups): `nntps://` with TLS (port 563 by default) or `nntp://` without it (119). In the query: `conns=` connections, `pipeline=` articles per request (2 by default), `verify=0` to accept any certificate, `name=`. Escape `@` and `:` in the user name or password as `%40` and `%3A`.
 - Without `--server`, the servers of the Nebula on this machine are used (the desktop app or nebula-server, from the same folders as above).
 - `--password` for the archives, `--no-pp` to skip verifying, repairing and extracting, `--verbose` to print the log, `--json` for a summary in JSON at the end.
 - par2 and 7-Zip are the ones set in that Nebula's settings, the desktop app's, or the system's (`PATH`).

@@ -21,7 +21,7 @@ Search all your indexers, download over NNTP or debrid, repair and extract autom
 
 ## Features
 
-- **Rust engine** (Tauri 2 + tokio): NNTP with TLS, multiple connections, backup servers by priority, yEnc decoding with CRC checks, direct-to-disk writes and resuming after the app is closed.
+- **Rust engine** (Tauri 2 + tokio): NNTP with TLS, multiple connections and pipelining (several articles per request), backup servers by priority, yEnc decoding with CRC checks, direct-to-disk writes and resuming after the app is closed.
 - **Built-in post-processing**: PAR2 verification and repair (par2cmdline-turbo) that downloads only the recovery blocks it needs, and RAR/7z/ZIP extraction (7-Zip), with a progress bar, percentage and speed. Both tools ship **inside the .exe**.
 - **Smarter downloading**: an optional `STAT` pre-check that cancels a download before it starts if it can't be completed, real names for obfuscated files (from the PAR2 and the download's name), extracting each archive as soon as it's complete, fallback passwords, a filter for unwanted files such as `.exe`, duplicate detection, a scheduler that pauses, resumes or limits the speed at set times, and a download quota per server. See [docs/DOWNLOADING.md](docs/DOWNLOADING.md).
 - **Newznab indexer search** (NZBGeek, NZBFinder, DrunkenSlug…): several at once or only the ones you pick, with category filter, sorting and optional grouping of duplicates (the same release reposted to several indexers shows up once and, if one indexer fails to download, the next one is used). Download with one click or save the `.nzb` to your PC.
@@ -34,7 +34,7 @@ Search all your indexers, download over NNTP or debrid, repair and extract autom
 - **SABnzbd-compatible API**: on the same port and key, Sonarr, Radarr, Lidarr, Readarr and Prowlarr can add Nebula as a **SABnzbd** download client. They send NZBs with their category and priority, follow the queue, and import automatically when History says it's completed. **Settings → API** shows the values to fill in. See [docs/SABNZBD.md](docs/SABNZBD.md).
 - **nebula-server for Linux, NAS and headless machines**: the same engine without a window, with the interface in the browser (a user and password are created on first start, and it works on a phone too) and the Newznab and SABnzbd APIs on the same port, for running next to Sonarr and Radarr. See [docs/SERVER.md](docs/SERVER.md).
 - **`nebula` command line**: add NZBs, check the queue and history, pause, limit the speed and search your indexers on a nebula-server from the terminal (with `--json` for scripts and a live `nebula tui`), or download an NZB with `nebula get` without any server, with documented exit codes. See [docs/CLI.md](docs/CLI.md).
-- **Move your settings between devices with a QR code**: in **Settings → Move to another device** the PC shows a QR code that you scan with Nebula on your phone. To go the other way, the PC shows a QR code with its address on your Wi-Fi and a one-time key; the phone scans it and sends its settings encrypted over the local network. Servers, indexers, debrid services, RSS feeds and rules, the API and preferences travel; folders, history and system-specific options (tray, start with Windows, vibration…) stay as they are. If you can't scan, copy the code and paste it on the other device.
+- **Move your settings between devices with a QR code**: in **Settings → Move to another device** the PC shows a QR code that you scan with Nebula on your phone, which gets the settings encrypted over your Wi-Fi. To go the other way, the phone scans the QR code of **Receive settings** on the PC and sends its own. Servers, indexers, debrid services, RSS feeds and rules, categories and preferences travel: what you already have is updated, what's new is added and nothing is deleted. Folders, history and system-specific options (tray, start with Windows, vibration…) stay as they are. Without a network there's a bigger QR code with the settings inside, or a text to copy and paste.
 - **Control your PC from your phone**: the Android app finds Nebula on your PC over the Wi-Fi, pairs with a 6-digit code you approve on the PC, and then shows the PC's downloads, history and statistics live. From the phone you can add NZBs, pause, resume, move and delete jobs and change the speed limit (never settings or passwords). See [Remote control](#remote-control-from-your-phone).
 - **On finish actions** (**Settings → On finish**): when a download completes, when it fails or when the queue becomes empty (nothing paused or waiting left), Nebula can send a notification to **Discord** (webhook URL), **Telegram** (bot token + chat id), **ntfy** (server + topic) or any **webhook** (JSON POST), run a **script or program** with a time limit, or **shut down, sleep or hibernate** the computer (Windows, Linux or macOS) after a 60 s countdown you can cancel from a small window, the notification or the tray. Each action picks which of the three cases trigger it and has a **Test** button. Shutdown can be armed "just this once" from the speed panel or the tray menu. Actions never hold up downloads and their errors go to the Log; tokens and webhook URLs are stored encrypted, and only notifications travel with "Move to another device" (on Android only notifications exist).
 - **Pick your features** on first launch (at least one): indexers only (save `.nzb` files), indexers + NNTP, or NNTP only.
@@ -94,7 +94,7 @@ The Android app can show and manage the downloads of Nebula on a Windows PC. Eve
 1. On the PC, open **Settings → Remote control** and turn on **Remote control** (it's off by default).
 2. **The first time, Windows Defender Firewall asks whether Nebula may use the network.** Allow it on **private networks**. If you dismissed the prompt, allow Nebula in *Windows Security → Firewall & network protection → Allow an app through firewall* (TCP 5078 for commands and UDP 5078 so the phone can find the PC). Your Wi-Fi must be set as a *private* network in Windows.
 3. On the phone, open **Settings → Control a PC**. Nebula searches the network and lists the PCs it finds. Tap **Pair**.
-4. The PC shows a window with the phone's name and a 6-digit code, and the phone shows a code too. If both are the same, press **Accept** on the PC. Both devices keep a key, so this only happens once.
+4. The PC shows a window with the phone's name and a 6-digit code, and the phone shows a code too. If both are the same, press **Accept** on the PC. Both devices keep a key, so this only happens once. Pairing needs Nebula 1.13 or later on both.
 5. Tap **Control**. Downloads, History and Statistics now show the PC's, with a bar on top saying **Controlling &lt;name&gt;** and a **Back to phone** button.
 
 While you control a PC, the add button and the link bar send NZBs to the PC. When you share an `.nzb` or a link to Nebula and you have a paired PC, Nebula asks whether to download it on the phone or on the PC. If the PC goes to sleep or is turned off, the bar says so and the phone keeps retrying; it reconnects by itself (also when the PC's IP changes on the same network).
@@ -103,7 +103,7 @@ If the PC doesn't show up in the list (some routers block broadcasts), type its 
 
 On the PC, **Settings → Remote control** lists the paired phones; **Revoke** disconnects a phone and makes it pair again before it can control the PC.
 
-Security: pairing uses an X25519 key exchange and the 6-digit code is derived from it, so a device in the middle would produce a different code. After pairing, every message is encrypted and authenticated (ChaCha20-Poly1305 with a key derived from the token each device stored). The phone can only see the queue, history and statistics, add NZBs, pause, resume, move and delete jobs and change the speed limit.
+Security: pairing uses an X25519 key exchange, and both screens show a 6-digit code derived from it. The phone commits to its key before seeing the PC's, so a device in the middle can't try keys until the codes match: it gets one guess in a million. After pairing, every message is encrypted and authenticated (ChaCha20-Poly1305 with a key derived from the token each device stored). The phone can only see the queue, history and statistics, add NZBs, pause, resume, move and delete jobs and change the speed limit.
 
 ### Control from outside your home network
 
@@ -153,24 +153,21 @@ From the terminal, the `nebula` command line controls it (`nebula add file.nzb -
 
 Nebula checks the latest [Release](../../releases) on GitHub when it opens and every 6 hours (**Settings → Updates** turns this off). When there's a newer version a window shows what's new; you can update right away, close it ("Not now", it comes back on the next launch) or skip that version. **Settings → Updates** always lets you check by hand and install the version found.
 
-- The file is downloaded inside the app and checked against `SHA256SUMS.txt` before installing.
+- The file is downloaded inside the app and checked against `SHA256SUMS.txt` before installing. Without its checksum, an update isn't installed.
 - Windows installer: the new `-setup.exe` runs silently, closes Nebula and reopens it updated. Portable exe: the running `.exe` is swapped for the new one and Nebula restarts.
 - Linux AppImage: the new AppImage replaces the running one and Nebula restarts. `.deb` and macOS: the window shows what's new and opens the Release page to download it (the `.deb` is installed with `apt`, and on macOS the app is replaced from the `.dmg`).
 - Android: the new APK is downloaded and the system installer opens. The first time, Android asks to allow Nebula to install apps.
-- Only a higher version number counts as an update, so a rebuild published under the same version isn't offered.
+- Only a higher version number counts as an update, and a published version never changes.
 
 ## Automatic builds (GitHub Actions)
 
 `.github/workflows/build.yml` builds Nebula on `windows-latest` (the AppImage and `.deb` on `ubuntu-22.04`, the universal `.dmg` on `macos-latest`, the Android APK on `ubuntu-latest`, and nebula-server with its Docker image on an amd64 and an arm64 Linux runner) on every push and pull request:
 
-- Runs the tests of the whole workspace (`cargo test --workspace`), checks that `nebula-core` builds without Tauri and builds the interface.
+- Runs the tests of the whole workspace (`cargo test --workspace`) on Windows and on Linux, checks that `nebula-core` builds without Tauri and builds the interface.
 - Produces the installer and the portable exe and uploads them as a run artifact (**Actions** tab → the run → **Artifacts**).
-- On every push to `main` it publishes the **Release** `vX.Y.Z` for the version in `src-tauri/tauri.conf.json` with `Nebula_<version>_x64-setup.exe`, `Nebula_<version>_x64_portable.exe`, `Nebula_<version>_linux_x86_64.AppImage`, `Nebula_<version>_linux_amd64.deb`, `Nebula_<version>_macos_universal.dmg`, `Nebula_<version>_android_arm64.apk`, `nebula-server_<version>_linux_x64`, `nebula-server_<version>_linux_arm64`, `nebula_<version>_linux_x64`, `nebula_<version>_linux_arm64` (the command line) and `SHA256SUMS.txt`, and pushes the image `ghcr.io/<owner>/nebula` with the tags `latest` and `vX.Y.Z`:
-  - If that version has no Release yet, it creates it.
-  - If this same workflow created it, it updates it with the new build (and moves the tag to the latest commit).
-  - If you published it by hand, it leaves it alone.
+- On a push to `main` with a version number that isn't published yet, it publishes the **Release** `vX.Y.Z` with `Nebula_<version>_x64-setup.exe`, `Nebula_<version>_x64_portable.exe`, `Nebula_<version>_linux_x86_64.AppImage`, `Nebula_<version>_linux_amd64.deb`, `Nebula_<version>_macos_universal.dmg`, `Nebula_<version>_android_arm64.apk`, `nebula-server_<version>_linux_x64`, `nebula-server_<version>_linux_arm64`, `nebula_<version>_linux_x64`, `nebula_<version>_linux_arm64` (the command line) and `SHA256SUMS.txt`, and then the image `ghcr.io/<owner>/nebula` with the tags `latest` and `vX.Y.Z`. A version that is already out is never modified.
 
-  To publish a new version, bump the number in `src-tauri/tauri.conf.json`, `Cargo.toml` (the workspace's `version`) and `package.json` (for example, `npm version 1.3.0 --no-git-tag-version` for `package.json`). You can also publish by pushing a `vX.Y.Z` tag with that same version.
+How to publish a version, check where a file came from and sign the updates: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## Building
 
@@ -217,6 +214,8 @@ cargo build --release -p nebula-server   # target/release/nebula-server
 ```bash
 cargo test --workspace
 ```
+
+`crates/nebula-core/tests/download.rs` downloads for real, from the NZB to the finished file, against `dev/nntp-bench`: an NNTP server that can cut connections, refuse them, reject the password, lose articles or ignore requests on purpose. With `par2` and `7z` in the `PATH` it also repairs and extracts.
 
 `dev/mock_nntp.py` is a mock NNTP server that publishes a folder as yEnc articles, generates the `.nzb` and serves it over HTTP. It can simulate missing articles (`--missing`), a connection limit (`--max-conns`) and speed (`--kbps`):
 

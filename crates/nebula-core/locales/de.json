@@ -497,6 +497,8 @@
   "update.replaceFailed": "Die ausführbare Datei konnte nicht ersetzt werden: {error}",
   "update.timeout": "GitHub hat zu lange gebraucht, um zu antworten.",
   "update.unsupported": "Aktualisieren aus der App wird auf diesem System nicht unterstützt. Lade es von der Release-Seite herunter.",
+  "update.noChecksum": "Version {version} enthält keine Prüfsumme und wird daher nicht automatisch installiert. Lade sie von der Release-Seite herunter.",
+  "update.badSignature": "Die Signatur von Version {version} ist ungültig, daher wurde sie verworfen. Melde das auf GitHub, bevor du sie installierst.",
   "warn.duplicate": "Scheint ein Duplikat zu sein: {name}.",
   "warn.retention": "Vor {age} Tagen veröffentlicht, dein Server speichert {days} Tage: Wahrscheinlich fehlen Artikel.",
   "warn.unwanted": "Enthält Dateien, die oft gefährlich sind: {files}.",

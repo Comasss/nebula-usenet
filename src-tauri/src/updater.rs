@@ -1,6 +1,10 @@
 //! Actualizaciones desde las Releases de GitHub: comprueba si hay una versión más nueva, descarga
 //! el archivo que corresponde a esta instalación (instalador, ejecutable portable o APK), lo
-//! verifica con SHA256SUMS.txt y lo instala.
+//! verifica con SHA256SUMS.txt y lo instala. Sin esa suma no se instala nada.
+//!
+//! Si Nebula se compiló con una clave pública (`NEBULA_UPDATE_KEY`, ver docs/RELEASING.md),
+//! SHA256SUMS.txt tiene que venir además firmado con la privada, que no está en GitHub Releases:
+//! cambiar los archivos de una release no basta para colar otro programa.
 //!
 //! - Windows instalado: se ejecuta el instalador nuevo en modo silencioso, que cierra Nebula,
 //!   la actualiza y la vuelve a abrir.
@@ -24,6 +28,8 @@ use tokio::io::AsyncWriteExt;
 
 const REPO: &str = "Comasss/nebula-usenet";
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
+/// Clave pública Ed25519 (32 bytes en base64) con la que se comprueban las actualizaciones.
+const UPDATE_KEY: Option<&str> = option_env!("NEBULA_UPDATE_KEY");
 
 static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
@@ -82,6 +88,8 @@ struct Pending {
     kind: String,
     asset: Asset,
     sums_url: Option<String>,
+    /// Firma de SHA256SUMS.txt.
+    sig_url: Option<String>,
     file: Option<PathBuf>,
 }
 
@@ -190,11 +198,9 @@ pub async fn check() -> Result<UpdateInfo, String> {
     let available = !rel.draft && !rel.prerelease && is_newer(&version, CURRENT);
     let kind = install_kind();
     let asset = if available { pick_asset(&rel.assets, kind).cloned() } else { None };
-    let sums_url = rel
-        .assets
-        .iter()
-        .find(|a| a.name.eq_ignore_ascii_case("SHA256SUMS.txt"))
-        .map(|a| a.browser_download_url.clone());
+    let url_of = |name: &str| rel.assets.iter().find(|a| a.name.eq_ignore_ascii_case(name)).map(|a| a.browser_download_url.clone());
+    let sums_url = url_of("SHA256SUMS.txt");
+    let sig_url = url_of("SHA256SUMS.txt.sig");
 
     let info = UpdateInfo {
         available,
@@ -212,7 +218,7 @@ pub async fn check() -> Result<UpdateInfo, String> {
         // Si ya se había descargado esta misma versión, se conserva el archivo.
         Some(asset) => {
             let keep = pending.as_ref().filter(|p| p.version == version && p.asset.name == asset.name).and_then(|p| p.file.clone());
-            *pending = Some(Pending { version, kind: kind.into(), asset, sums_url, file: keep });
+            *pending = Some(Pending { version, kind: kind.into(), asset, sums_url, sig_url, file: keep });
         }
         None => *pending = None,
     }
@@ -251,6 +257,36 @@ impl Drop for BusyGuard {
     }
 }
 
+/// Un archivo pequeño de la release (las sumas o su firma).
+async fn fetch_small(url: &str) -> Result<Vec<u8>, String> {
+    let resp = CLIENT.get(url).timeout(Duration::from_secs(30)).send().await.and_then(|r| r.error_for_status()).map_err(net_error)?;
+    Ok(resp.bytes().await.map_err(net_error)?.to_vec())
+}
+
+/// ¿Está `data` firmado por la clave pública `key`? Los dos, en base64.
+fn signed_by(key: &str, data: &[u8], sig: &str) -> bool {
+    use base64::Engine as _;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let key = b64.decode(key.trim()).ok().and_then(|k| <[u8; 32]>::try_from(k).ok()).and_then(|k| ed25519_dalek::VerifyingKey::from_bytes(&k).ok());
+    let sig = b64.decode(sig.trim()).ok().and_then(|s| <[u8; 64]>::try_from(s).ok()).map(|s| ed25519_dalek::Signature::from_bytes(&s));
+    matches!((key, sig), (Some(k), Some(s)) if k.verify_strict(data, &s).is_ok())
+}
+
+/// La suma que tiene que dar el archivo, sacada de SHA256SUMS.txt. Sin ella (o sin su firma, si se
+/// comprueba) no se instala.
+fn expected_sum(p: &Pending, sums: Option<&[u8]>, key: Option<&str>, sig: Option<&[u8]>) -> Result<String, String> {
+    if let Some(key) = key.filter(|k| !k.trim().is_empty()) {
+        let ok = sums.zip(sig).is_some_and(|(sums, sig)| signed_by(key, sums, &String::from_utf8_lossy(sig)));
+        if !ok {
+            return Err(t!("update.badSignature", version = p.version));
+        }
+    }
+    // El nombre lleva la versión: así una release antigua, con su firma buena, no pasa por nueva.
+    let named = p.asset.name.split('_').any(|part| part == p.version);
+    let sum = sums.and_then(|s| sum_for(&String::from_utf8_lossy(s), &p.asset.name)).filter(|_| named);
+    sum.ok_or_else(|| t!("update.noChecksum", version = p.version))
+}
+
 /// Descarga el archivo de la última comprobación. Avisa del avance con el evento `update-progress`.
 pub async fn download(app: &AppHandle, data: &Path) -> Result<(), String> {
     let pending = PENDING.lock().clone().ok_or_else(|| t!("update.nothing"))?;
@@ -266,23 +302,15 @@ pub async fn download(app: &AppHandle, data: &Path) -> Result<(), String> {
     let dir = updates_dir(data);
     tokio::fs::create_dir_all(&dir).await.map_err(|e| t!("err.createDir", path = dir.display(), error = e))?;
 
-    // Suma esperada (si la release trae SHA256SUMS.txt).
-    let expected = match &pending.sums_url {
-        Some(url) => {
-            let text = CLIENT
-                .get(url)
-                .timeout(Duration::from_secs(30))
-                .send()
-                .await
-                .and_then(|r| r.error_for_status())
-                .map_err(net_error)?
-                .text()
-                .await
-                .map_err(net_error)?;
-            sum_for(&text, &pending.asset.name)
-        }
+    let sums = match &pending.sums_url {
+        Some(url) => Some(fetch_small(url).await?),
         None => None,
     };
+    let sig = match &pending.sig_url {
+        Some(url) if UPDATE_KEY.is_some() => Some(fetch_small(url).await?),
+        _ => None,
+    };
+    let expected = expected_sum(&pending, sums.as_deref(), UPDATE_KEY, sig.as_deref()).inspect_err(|e| crate::lerror!("{}", e))?;
 
     let name = crate::util::sanitize_filename(&pending.asset.name);
     let part = dir.join(format!("{}.part", name));
@@ -335,13 +363,10 @@ pub async fn download(app: &AppHandle, data: &Path) -> Result<(), String> {
         let _ = tokio::fs::remove_file(&part).await;
         return Err(t!("update.incomplete"));
     }
-    let actual = to_hex(&hasher.finalize());
-    if let Some(expected) = expected {
-        if !expected.eq_ignore_ascii_case(&actual) {
-            let _ = tokio::fs::remove_file(&part).await;
-            crate::lerror!("{}", t!("update.badChecksum"));
-            return Err(t!("update.badChecksum"));
-        }
+    if !expected.eq_ignore_ascii_case(&to_hex(&hasher.finalize())) {
+        let _ = tokio::fs::remove_file(&part).await;
+        crate::lerror!("{}", t!("update.badChecksum"));
+        return Err(t!("update.badChecksum"));
     }
     tokio::fs::rename(&part, &target).await.map_err(|e| t!("err.writeFile", path = target.display(), error = e))?;
     crate::linfo!("{}", t!("update.downloaded", version = pending.version));
@@ -563,5 +588,40 @@ mod tests {
         assert_eq!(sum_for(&text, "Nebula_1.6.0_android_arm64.apk"), Some("b".repeat(64)));
         assert_eq!(sum_for(&text, "otro.exe"), None);
         assert_eq!(to_hex(&[0, 15, 255]), "000fff");
+    }
+
+    fn pending(version: &str, asset: &str) -> Pending {
+        let asset = Asset { name: asset.into(), size: 1, browser_download_url: String::new() };
+        Pending { version: version.into(), kind: "installer".into(), asset, sums_url: None, sig_url: None, file: None }
+    }
+
+    #[test]
+    fn nothing_is_installed_without_its_checksum() {
+        let sums = format!("{}  Nebula_1.6.0_x64-setup.exe\n", "a".repeat(64));
+        let p = pending("1.6.0", "Nebula_1.6.0_x64-setup.exe");
+        assert_eq!(expected_sum(&p, Some(sums.as_bytes()), None, None), Ok("a".repeat(64)));
+        assert!(expected_sum(&p, None, None, None).is_err());
+        assert!(expected_sum(&p, Some(b""), None, None).is_err());
+        assert!(expected_sum(&pending("1.6.0", "Nebula_1.6.0_android_arm64.apk"), Some(sums.as_bytes()), None, None).is_err());
+        // Una release 9.9.9 con los archivos de la 1.6.0.
+        assert!(expected_sum(&pending("9.9.9", "Nebula_1.6.0_x64-setup.exe"), Some(sums.as_bytes()), None, None).is_err());
+    }
+
+    /// Una firma hecha con las órdenes de docs/RELEASING.md (OpenSSL), como en la compilación.
+    #[test]
+    fn signatures() {
+        let key = "2zo8eq+u2Y8RKMMpAqKuAClV3CktNsrS6h3VVFBPryI=";
+        let sig = "caPDetcHjD37dB7tlFKCZ4XMfjdm2D49HqAAxNaJ3Bvj+5qdrQIfSCKEFBSZ1svR1rZY/erDPh83dOC+/AgbAQ==";
+        let sums = format!("{}  Nebula_1.6.0_x64-setup.exe\n", "0".repeat(64));
+        assert!(signed_by(key, sums.as_bytes(), sig));
+        assert!(!signed_by(key, sums.replace('0', "1").as_bytes(), sig));
+        assert!(!signed_by(key, sums.as_bytes(), "AAAA"));
+        assert!(!signed_by("AAAA", sums.as_bytes(), sig));
+        let p = pending("1.6.0", "Nebula_1.6.0_x64-setup.exe");
+        assert!(expected_sum(&p, Some(sums.as_bytes()), Some(key), Some(sig.as_bytes())).is_ok());
+        // Con clave, sin firma no hay actualización.
+        assert!(expected_sum(&p, Some(sums.as_bytes()), Some(key), None).is_err());
+        // Una clave vacía (la variable sin definir en la compilación) es no tener clave.
+        assert!(expected_sum(&p, Some(sums.as_bytes()), Some(""), None).is_ok());
     }
 }

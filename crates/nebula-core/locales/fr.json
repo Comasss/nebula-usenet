@@ -497,6 +497,8 @@
   "update.replaceFailed": "Impossible de remplacer l'exécutable : {error}",
   "update.timeout": "GitHub a mis trop de temps à répondre.",
   "update.unsupported": "La mise à jour depuis l'application n'est pas prise en charge sur ce système. Téléchargez-la depuis la page de la version.",
+  "update.noChecksum": "La version {version} ne fournit pas sa somme de contrôle : elle ne s'installe pas automatiquement. Téléchargez-la depuis la page de la version.",
+  "update.badSignature": "La signature de la version {version} n'est pas valide : elle a été ignorée. Signalez-le sur GitHub avant de l'installer.",
   "warn.duplicate": "Semble être un doublon : {name}.",
   "warn.retention": "Publié il y a {age} jours et votre serveur conserve {days} jours : il manquera probablement des articles.",
   "warn.unwanted": "Contient des fichiers souvent dangereux : {files}.",

@@ -10,7 +10,7 @@ ARG BASE_IMAGE=debian:trixie-slim
 ARG RUST_IMAGE=rust:1-slim-trixie
 ARG NODE_IMAGE=node:22-trixie-slim
 ARG PAR2_VERSION=v1.5.0
-ARG SEVENZIP_VERSION=25.01
+ARG SEVENZIP_VERSION=26.06
 
 # ---- Interfaz (Svelte → dist/) ----
 FROM ${NODE_IMAGE} AS ui

@@ -33,7 +33,7 @@ A server already exists when it has the same host, port and user. A category alr
 
 | | SABnzbd | NZBGet |
 |---|---|---|
-| Servers | Host, port, SSL and certificate check, user and password, connections, priority, retention, enabled. A server's `quota` becomes a quota with no reset. | `ServerN.*`: host, port, encryption, certificate check, user and password, connections, level (priority), retention, active. |
+| Servers | Host, port, SSL and certificate check, user and password, connections, articles per request, priority, retention, enabled. A server's `quota` becomes a quota with no reset. | `ServerN.*`: host, port, encryption, certificate check, user and password, connections, level (priority), retention, active. |
 | Categories | Name, folder, priority, post-processing level and Newznab categories (`5000-5999`). The `*` category is skipped: Nebula has its own Default. | `CategoryN.*`: name and folder. `Unpack=no` becomes the "repair only" level. |
 | Folders | `complete_dir` → download folder, `download_dir` → temporary folder. | `DestDir` → download folder, `InterDir` → temporary folder. `${MainDir}` and other variables are expanded. |
 | Options | Pre-check, direct unpack, deobfuscation, PAR2 cleanup, extraction, unwanted extensions and their action, duplicate handling. | Speed limit (`DownloadRate`), PAR2 check, extraction, deleting archives, direct unpack, health check (cancel hopeless downloads), duplicate check. |

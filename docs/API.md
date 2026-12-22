@@ -18,7 +18,7 @@ Options in **Settings → API**:
 | Option | Default | What it does |
 |---|---|---|
 | Enable API | off | Starts or stops the API server. |
-| API key | random | Programs must send it with every request. **Generate new** replaces it (programs using the old one stop working until you update them). |
+| API key | random | Programs must send it with every request. It only works for these APIs. **Generate new** replaces it (programs using the old one stop working until you update them). |
 | Port | `5077` | TCP port the API listens on. NZBHydra2 uses 5076, so both can run on the same machine. |
 | Allow connections from the local network | off | Off: only programs on the same computer can connect (`127.0.0.1`). On: other devices on your network (a NAS, another PC…) can connect using the computer's IP, shown as a second address. |
 

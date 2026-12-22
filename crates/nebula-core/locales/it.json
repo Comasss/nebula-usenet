@@ -497,6 +497,8 @@
   "update.replaceFailed": "Impossibile sostituire l'eseguibile: {error}",
   "update.timeout": "GitHub ha impiegato troppo a rispondere.",
   "update.unsupported": "Su questo sistema non è possibile aggiornare dall'app. Scaricalo dalla pagina della versione.",
+  "update.noChecksum": "La versione {version} non include la somma di controllo, quindi non viene installata automaticamente. Scaricala dalla pagina della versione.",
+  "update.badSignature": "La firma della versione {version} non è valida, quindi è stata scartata. Segnalalo su GitHub prima di installarla.",
   "warn.duplicate": "Sembra un duplicato: {name}.",
   "warn.retention": "Pubblicato {age} giorni fa e il tuo server conserva {days} giorni: è probabile che manchino articoli.",
   "warn.unwanted": "Contiene file spesso pericolosi: {files}.",

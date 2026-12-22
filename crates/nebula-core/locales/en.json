@@ -497,6 +497,8 @@
   "update.replaceFailed": "Couldn't replace the executable: {error}",
   "update.timeout": "GitHub took too long to respond.",
   "update.unsupported": "Updating from the app isn't supported on this system. Download it from the release page.",
+  "update.noChecksum": "Version {version} doesn't include its checksum, so it won't be installed automatically. Download it from the release page.",
+  "update.badSignature": "The signature of version {version} isn't valid, so it was discarded. Report it on GitHub before installing it.",
   "warn.duplicate": "Looks like a duplicate: {name}.",
   "warn.retention": "Posted {age} days ago and your server keeps {days} days: articles are likely missing.",
   "warn.unwanted": "Contains files that are often dangerous: {files}.",

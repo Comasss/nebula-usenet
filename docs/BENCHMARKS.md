@@ -71,6 +71,8 @@ cargo run --release -p nntp-bench -- --src folder --nzb test.nzb --port 1119 --m
 nebula get test.nzb -s "nntp://test:test@127.0.0.1:1119?conns=30"
 ```
 
+`--delay 40` makes every answer take 40 ms to arrive, like a distant server, to try [articles per request](DOWNLOADING.md#articles-per-request) (`&pipeline=4` in the server address).
+
 ## Pending
 
 - Calculating the PAR2 checksums while downloading, as SABnzbd does, so that a complete download doesn't need `par2 v` to read everything again. In this case that's another 3 seconds per GB, and much more on a slow NAS disk.
