@@ -2963,6 +2963,7 @@ dependencies = [
  "md-5",
  "memchr",
  "native-tls",
+ "nntp-bench",
  "openssl",
  "parking_lot",
  "qrcode",

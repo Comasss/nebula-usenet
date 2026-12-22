@@ -11,6 +11,7 @@ pub mod api;
 pub mod bus;
 pub mod categories;
 pub mod config;
+pub mod conns;
 pub mod debrid;
 pub mod debrid_job;
 pub mod disk;

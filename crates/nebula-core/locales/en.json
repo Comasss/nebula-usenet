@@ -330,6 +330,8 @@
   "log.win.unassociated": ".nzb file association removed",
   "log.secretsLocked": "Couldn't decrypt {n} passwords or API keys (locked keychain or settings from another computer). They're kept encrypted; if they don't come back, type them again.",
   "log.keychainFailed": "The system keychain isn't responding ({error}); using the secret.key file.",
+  "log.authRetry": "{name}: trying again in {n} min.",
+  "log.pipelineOff": "{name}: it doesn't support several requests in a row per connection; articles are requested one at a time.",
   "nntp.auth": "Authentication rejected ({detail}). Check your username and password.",
   "nntp.badResponse": "invalid response: {detail}",
   "nntp.closed": "the server closed the connection",

@@ -330,6 +330,8 @@
   "log.win.unassociated": "Associação de arquivos .nzb removida",
   "log.secretsLocked": "Não foi possível decifrar {n} palavras-passe ou API keys (porta-chaves bloqueado ou configurações de outro computador). Ficam guardadas cifradas; se não voltarem, escreva-as de novo.",
   "log.keychainFailed": "O porta-chaves do sistema não responde ({error}); é usado o ficheiro secret.key.",
+  "log.authRetry": "{name}: nova tentativa dentro de {n} min.",
+  "log.pipelineOff": "{name}: não suporta vários pedidos seguidos por ligação; os artigos são pedidos um a um.",
   "nntp.auth": "Autenticação recusada ({detail}). Confira o usuário e a senha.",
   "nntp.badResponse": "resposta inválida: {detail}",
   "nntp.closed": "o servidor encerrou a conexão",

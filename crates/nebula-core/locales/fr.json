@@ -330,6 +330,8 @@
   "log.win.unassociated": "Association des fichiers .nzb supprimée",
   "log.secretsLocked": "Impossible de déchiffrer {n} mots de passe ou clés API (trousseau verrouillé ou réglages d'un autre ordinateur). Ils restent chiffrés ; s'ils ne reviennent pas, saisissez-les à nouveau.",
   "log.keychainFailed": "Le trousseau du système ne répond pas ({error}) ; le fichier secret.key est utilisé.",
+  "log.authRetry": "{name} : nouvel essai dans {n} min.",
+  "log.pipelineOff": "{name} : n'accepte pas plusieurs requêtes d'affilée par connexion ; les articles sont demandés un par un.",
   "nntp.auth": "Authentification refusée ({detail}). Vérifiez le nom d'utilisateur et le mot de passe.",
   "nntp.badResponse": "réponse non valide : {detail}",
   "nntp.closed": "le serveur a fermé la connexion",

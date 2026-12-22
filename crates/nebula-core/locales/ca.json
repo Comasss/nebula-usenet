@@ -330,6 +330,8 @@
   "log.win.unassociated": "S'ha eliminat l'associació dels fitxers .nzb",
   "log.secretsLocked": "No s'han pogut desxifrar {n} contrasenyes o API keys (clauer blocat o ajustos d'un altre equip). Es conserven xifrades; si no tornen, escriu-les de nou.",
   "log.keychainFailed": "El clauer del sistema no respon ({error}); s'usa el fitxer secret.key.",
+  "log.authRetry": "{name}: es tornarà a provar d'aquí a {n} min.",
+  "log.pipelineOff": "{name}: no admet diverses peticions seguides per connexió; els articles es demanen d'un en un.",
   "nntp.auth": "Autenticació rebutjada ({detail}). Revisa l'usuari i la contrasenya.",
   "nntp.badResponse": "resposta no vàlida: {detail}",
   "nntp.closed": "el servidor ha tancat la connexió",

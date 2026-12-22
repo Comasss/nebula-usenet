@@ -330,6 +330,8 @@
   "log.win.unassociated": "已移除 .nzb 文件关联",
   "log.secretsLocked": "无法解密 {n} 个密码或 API 密钥（钥匙串已锁定，或设置来自另一台电脑）。它们仍以加密形式保留；如果没有恢复，请重新输入。",
   "log.keychainFailed": "系统钥匙串没有响应（{error}），改用 secret.key 文件。",
+  "log.authRetry": "{name}：{n} 分钟后重试。",
+  "log.pipelineOff": "{name}：不支持每个连接连续发送多个请求，将逐篇请求文章。",
   "nntp.auth": "身份验证被拒绝（{detail}）。请检查用户名和密码。",
   "nntp.badResponse": "响应无效：{detail}",
   "nntp.closed": "服务器关闭了连接",

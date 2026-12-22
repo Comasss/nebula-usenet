@@ -1127,12 +1127,8 @@ impl Engine {
     }
 
     fn debrid_write_error(&self, id: &str, err: std::io::Error) {
-        let disk_full = matches!(err.raw_os_error(), Some(112) | Some(39));
-        if disk_full {
-            lerror!("{}", t!("log.diskFull"));
-            self.set_paused(true);
-            self.toast("error", t!("toast.diskFull"));
-            return;
+        if crate::disk::is_full(&err) {
+            return self.disk_full();
         }
         let msg = t!("err.diskWrite", error = err);
         lerror!("{}", msg);

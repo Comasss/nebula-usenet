@@ -64,6 +64,9 @@ pub struct ServerConfig {
     /// Contraseña cifrada con DPAPI (solo en disco).
     pub password_enc: String,
     pub connections: u32,
+    /// Artículos que se piden seguidos por cada conexión, sin esperar a que llegue el anterior
+    /// (NNTP pipelining). 1 = de uno en uno.
+    pub pipelining: u32,
     /// 0 = máxima prioridad (principal). Los números mayores son servidores de respaldo.
     pub priority: u32,
     pub enabled: bool,
@@ -90,6 +93,7 @@ impl Default for ServerConfig {
             password: String::new(),
             password_enc: String::new(),
             connections: 10,
+            pipelining: 2,
             priority: 0,
             enabled: true,
             retention_days: 0,

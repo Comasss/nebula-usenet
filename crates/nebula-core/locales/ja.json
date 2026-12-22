@@ -330,6 +330,8 @@
   "log.win.unassociated": ".nzb ファイルの関連付けを解除しました",
   "log.secretsLocked": "{n} 件のパスワードまたは API キーを復号できませんでした（キーチェーンがロックされているか、別のコンピューターの設定です）。暗号化したまま残しています。戻らない場合は入力し直してください。",
   "log.keychainFailed": "システムのキーチェーンが応答しません（{error}）。secret.key ファイルを使用します。",
+  "log.authRetry": "{name}：{n} 分後に再試行します。",
+  "log.pipelineOff": "{name}：1 接続での連続リクエストに対応していないため、記事を 1 件ずつ要求します。",
   "nntp.auth": "認証が拒否されました（{detail}）。ユーザー名とパスワードを確認してください。",
   "nntp.badResponse": "無効な応答：{detail}",
   "nntp.closed": "サーバーが接続を閉じました",
