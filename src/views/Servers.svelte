@@ -1,6 +1,7 @@
 <script>
   import { t, tn } from '../lib/i18n.svelte.js';
   import { invoke } from '../lib/transport.js';
+  import { ensureLanFor } from '../lib/lan.js';
   import { fly, fade } from 'svelte/transition';
   import { flip } from 'svelte/animate';
   import { cubicOut } from 'svelte/easing';
@@ -87,6 +88,7 @@
   }
 
   async function test(s) {
+    if (!(await ensureLanFor(s.host))) return;
     testing[s.id] = { busy: true };
     try {
       const r = await invoke('test_server', { server: $state.snapshot(s) });

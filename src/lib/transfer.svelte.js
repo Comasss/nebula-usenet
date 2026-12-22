@@ -9,6 +9,7 @@ import { t, setLanguage } from './i18n.svelte.js';
 import { ui, toast } from './state.svelte.js';
 import { haptic } from './feedback.js';
 import { isServer } from './platform.js';
+import { ensureLan } from './lan.js';
 
 /** mode: 'send' | 'receive' | 'paste' | 'fetch' (bajando) | 'import' (confirmar) | 'push' (confirmar el envío por la Wi-Fi).
  *  qr: el de la Wi-Fi; full: el que lleva los ajustes enteros; big: se está enseñando el completo. */
@@ -26,6 +27,11 @@ function stopListening() {
   off = [];
 }
 
+/** Se ha cerrado la ventana mientras se abría el puerto: se cierra también. */
+function closePort() {
+  if (tr.mode !== 'receive' && tr.mode !== 'send') invoke('transfer_stop').catch(() => {});
+}
+
 async function whenClosed() {
   off.push(
     await listen('transfer-closed', () => {
@@ -37,15 +43,16 @@ async function whenClosed() {
 }
 
 export async function showSend() {
+  // En el navegador se enseña el QR completo: nebula-server suele estar en Docker, donde el móvil
+  // no llega a un puerto abierto sobre la marcha. En Android, el pequeño necesita permiso de red.
+  const lan = !isServer && (await ensureLan({ auto: true }));
   reset('send');
   try {
     tr.full = await invoke('transfer_export');
   } catch (e) {
     tr.error = String(e);
   }
-  // En el navegador se enseña el QR completo: nebula-server suele estar en Docker, donde el móvil
-  // no llega a un puerto abierto sobre la marcha.
-  if (!isServer && !tr.error) {
+  if (lan && !tr.error) {
     try {
       off.push(
         await listen('transfer-delivered', () => {
@@ -56,7 +63,9 @@ export async function showSend() {
         })
       );
       await whenClosed();
-      tr.qr = await invoke('transfer_offer_start');
+      const qr = await invoke('transfer_offer_start');
+      if (tr.mode !== 'send') return closePort();
+      tr.qr = qr;
     } catch {
       // Sin red local: queda el completo.
       stopListening();
@@ -67,6 +76,7 @@ export async function showSend() {
 }
 
 export async function showReceive() {
+  if (!(await ensureLan())) return;
   reset('receive');
   try {
     off.push(
@@ -77,7 +87,9 @@ export async function showReceive() {
       })
     );
     await whenClosed();
-    tr.qr = await invoke('transfer_receive_start');
+    const qr = await invoke('transfer_receive_start');
+    if (tr.mode !== 'receive') return closePort();
+    tr.qr = qr;
   } catch (e) {
     stopListening();
     tr.error = String(e);
@@ -106,6 +118,8 @@ export async function handleCode(text) {
   let code = text.trim();
   try {
     let preview = await invoke('transfer_preview', { code });
+    // Los otros dos van por la Wi-Fi, y en Android 17 eso necesita permiso.
+    if (preview.kind !== 'settings' && !(await ensureLan())) return;
     if (preview.kind === 'sender') {
       reset('fetch');
       tr.code = code;

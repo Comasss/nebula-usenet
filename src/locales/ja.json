@@ -782,7 +782,10 @@
     "storageTitle": "ファイルへのアクセスを許可",
     "storageText": "ダウンロードをスマートフォンのフォルダー（Download、SD カードなど）に保存するには許可が必要です。",
     "storageGrant": "アクセスを許可",
-    "storageLater": "あとで"
+    "storageLater": "あとで",
+    "lanTitle": "ローカルネットワークの権限",
+    "lanText": "この権限がないと、Android は Nebula がネットワーク上の他の機器(PC や自宅サーバーなど)に接続することを許可しません。アプリの設定の「権限」›「付近のデバイス」で許可してから、もう一度お試しください。",
+    "lanOpen": "設定を開く"
   },
   "folder": {
     "title": "フォルダーを選択",

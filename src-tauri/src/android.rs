@@ -1,7 +1,7 @@
 //! Integración con Android. La parte nativa está en
 //! gen/android/app/src/main/java/com/nebula/downloader/NebulaPlugin.kt: notificaciones, el
 //! servicio que mantiene las descargas con la pantalla apagada, abrir carpetas y enlaces,
-//! archivos .nzb abiertos desde otras apps y el permiso de acceso a los archivos.
+//! archivos .nzb abiertos desde otras apps y los permisos (archivos y red local).
 use parking_lot::Mutex;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -127,6 +127,17 @@ pub async fn storage_access() -> bool {
 /// Abre la pantalla del sistema para dar acceso a los archivos (o pide el permiso clásico).
 pub async fn request_storage_access() -> bool {
     call::<Granted>("requestStorageAccess", json!({})).await.map(|g| g.granted).unwrap_or(false)
+}
+
+/// Si Nebula puede hablar con otros equipos de la red local (Android 17 y posteriores piden permiso
+/// para ello). Con `ask`, lo pide si falta y espera a que se conteste.
+pub async fn local_network(ask: bool) -> Result<bool, String> {
+    call::<Granted>("localNetwork", json!({ "ask": ask })).await.map(|g| g.granted)
+}
+
+/// Abre la ficha de Nebula en los ajustes de Android, donde se cambian sus permisos.
+pub fn open_app_settings() {
+    fire("openAppSettings", json!({}));
 }
 
 /// Carpeta de las bibliotecas nativas del APK, donde también van 7-Zip y par2 (lib7zz.so y

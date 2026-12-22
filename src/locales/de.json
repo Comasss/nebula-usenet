@@ -802,7 +802,10 @@
     "storageTitle": "Zugriff auf deine Dateien erlauben",
     "storageText": "Nebula braucht die Berechtigung, Downloads in den Ordnern deines Handys zu speichern (Download, SD-Karte…).",
     "storageGrant": "Zugriff erlauben",
-    "storageLater": "Später"
+    "storageLater": "Später",
+    "lanTitle": "Zugriff auf das lokale Netzwerk",
+    "lanText": "Ohne diese Berechtigung lässt Android Nebula keine anderen Geräte in deinem Netzwerk erreichen (deinen PC, einen Server zu Hause …). Erteile sie in den App-Einstellungen unter Berechtigungen › Geräte in der Nähe und versuche es noch einmal.",
+    "lanOpen": "Einstellungen öffnen"
   },
   "folder": {
     "title": "Ordner wählen",

@@ -22,6 +22,8 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
+import app.tauri.annotation.Permission
+import app.tauri.annotation.PermissionCallback
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSArray
@@ -61,11 +63,19 @@ class ResumeArgs {
   var clipboard: Boolean = false
 }
 
+@InvokeArg
+class LocalNetworkArgs {
+  var ask: Boolean = false
+}
+
+/** El permiso de red local de Android 17 (API 37). */
+private const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
+
 /**
  * Puente entre el motor de Nebula (Rust) y Android. Lo registra src-tauri/src/android.rs y se
  * llama desde allí; la interfaz web no lo usa directamente.
  */
-@TauriPlugin
+@TauriPlugin(permissions = [Permission(strings = [LOCAL_NETWORK], alias = "localNetwork")])
 class NebulaPlugin(private val activity: Activity) : Plugin(activity) {
   private val pendingFiles = mutableListOf<String>()
   private val pendingUrls = mutableListOf<String>()
@@ -369,6 +379,39 @@ class NebulaPlugin(private val activity: Activity) : Plugin(activity) {
       }
     }
     invoke.resolve(JSObject().put("granted", hasStorage()))
+  }
+
+  /**
+   * Desde Android 17 una app no llega a ningún equipo de la red local sin este permiso: las
+   * conexiones se quedan sin respuesta. En las versiones anteriores no existe y no hace falta.
+   */
+  private fun hasLocalNetwork(): Boolean =
+    Build.VERSION.SDK_INT < 37 || ContextCompat.checkSelfPermission(ctx, LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED
+
+  /** Si se tiene el permiso de red local. Con `ask`, lo pide si falta y contesta tras la respuesta. */
+  @Command
+  fun localNetwork(invoke: Invoke) {
+    if (hasLocalNetwork() || !invoke.parseArgs(LocalNetworkArgs::class.java).ask) {
+      invoke.resolve(JSObject().put("granted", hasLocalNetwork()))
+    } else {
+      requestPermissionForAlias("localNetwork", invoke, "localNetworkAnswer")
+    }
+  }
+
+  @PermissionCallback
+  fun localNetworkAnswer(invoke: Invoke) {
+    invoke.resolve(JSObject().put("granted", hasLocalNetwork()))
+  }
+
+  /** La ficha de Nebula en los ajustes de Android, donde se cambian sus permisos. */
+  @Command
+  fun openAppSettings(invoke: Invoke) {
+    try {
+      activity.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + ctx.packageName)))
+      invoke.resolve()
+    } catch (e: Exception) {
+      invoke.reject(e.message ?: "openAppSettings")
+    }
   }
 
   companion object {

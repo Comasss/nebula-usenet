@@ -3,6 +3,7 @@
   // se queda vacía. En Android solo hay notificaciones; la energía, en la app de escritorio.
   import { t } from '../lib/i18n.svelte.js';
   import { invoke } from '../lib/transport.js';
+  import { ensureLanFor } from '../lib/lan.js';
   import { open } from '@tauri-apps/plugin-dialog';
   import { scale } from 'svelte/transition';
   import { getContext } from 'svelte';
@@ -69,6 +70,7 @@
   }
 
   async function test(a) {
+    if (a.url && !(await ensureLanFor(a.url))) return;
     testing = a.id;
     try {
       await invoke('finish_test', { action: $state.snapshot(a) });

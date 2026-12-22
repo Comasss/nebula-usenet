@@ -352,6 +352,26 @@ pub async fn request_storage_access() -> bool {
     true
 }
 
+/// Android 17: si se puede hablar con otros equipos de la red local. Con `ask`, pide el permiso si
+/// falta y espera la respuesta. En los demás sistemas no hay nada que pedir.
+#[tauri::command]
+pub async fn local_network(ask: bool) -> Result<bool, String> {
+    #[cfg(target_os = "android")]
+    return crate::android::local_network(ask).await;
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = ask;
+        Ok(true)
+    }
+}
+
+/// Android: abre la ficha de Nebula en los ajustes del sistema, donde se cambian sus permisos.
+#[tauri::command]
+pub fn open_app_settings() {
+    #[cfg(target_os = "android")]
+    crate::android::open_app_settings();
+}
+
 /// Guarda un .nzb elegido con el selector de archivos del sistema (llega su contenido, no una
 /// ruta) y devuelve la ruta donde ha quedado. El nombre va en la cabecera `x-name`, codificado
 /// con encodeURIComponent.

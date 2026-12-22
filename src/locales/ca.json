@@ -802,7 +802,10 @@
     "storageTitle": "Permet l'accés als teus fitxers",
     "storageText": "Nebula necessita permís per desar les baixades a les carpetes del mòbil (Baixades, targeta SD…).",
     "storageGrant": "Donar accés",
-    "storageLater": "Més tard"
+    "storageLater": "Més tard",
+    "lanTitle": "Permís de xarxa local",
+    "lanText": "Android no deixa que Nebula es connecti als altres equips de la teva xarxa (el PC, un servidor de casa…) sense aquest permís. Dona'l a la configuració de l'app, a Permisos › Dispositius propers, i torna-ho a provar.",
+    "lanOpen": "Obre la configuració"
   },
   "folder": {
     "title": "Tria una carpeta",

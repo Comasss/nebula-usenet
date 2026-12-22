@@ -137,7 +137,7 @@
 
   /* Escaneando: la cámara está detrás del WebView, que se vuelve transparente salvo esta capa. */
   :global(html.scanning), :global(html.scanning body) { background: transparent !important; }
-  :global(html.scanning #app > *:not(.scan-layer)) { visibility: hidden; }
+  :global(html.scanning #app > *:not(.scan-layer)), :global(html.scanning body > *:not(#app)) { visibility: hidden; }
   .scan-layer {
     position: fixed; inset: 0; z-index: 400;
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px;

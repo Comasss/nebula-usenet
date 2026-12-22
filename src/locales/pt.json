@@ -802,7 +802,10 @@
     "storageTitle": "Permita o acesso aos seus arquivos",
     "storageText": "O Nebula precisa de permissão para salvar os downloads nas pastas do celular (Download, cartão SD…).",
     "storageGrant": "Permitir acesso",
-    "storageLater": "Depois"
+    "storageLater": "Depois",
+    "lanTitle": "Permissão de rede local",
+    "lanText": "Sem esta permissão, o Android não deixa o Nebula se conectar a outros dispositivos da sua rede (seu PC, um servidor em casa…). Conceda-a nas configurações do app, em Permissões › Dispositivos por perto, e tente de novo.",
+    "lanOpen": "Abrir configurações"
   },
   "folder": {
     "title": "Escolha uma pasta",

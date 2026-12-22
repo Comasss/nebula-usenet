@@ -802,7 +802,10 @@
     "storageTitle": "Consenti l'accesso ai tuoi file",
     "storageText": "Nebula ha bisogno dell'autorizzazione per salvare i download nelle cartelle del telefono (Download, scheda SD…).",
     "storageGrant": "Consenti accesso",
-    "storageLater": "Più tardi"
+    "storageLater": "Più tardi",
+    "lanTitle": "Autorizzazione per la rete locale",
+    "lanText": "Senza questa autorizzazione, Android non lascia che Nebula raggiunga gli altri dispositivi della tua rete (il PC, un server di casa…). Concedila nelle impostazioni dell'app, in Autorizzazioni › Dispositivi nelle vicinanze, e riprova.",
+    "lanOpen": "Apri impostazioni"
   },
   "folder": {
     "title": "Scegli una cartella",

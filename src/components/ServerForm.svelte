@@ -2,6 +2,7 @@
   import Select from './Select.svelte';
   import { t, locale } from '../lib/i18n.svelte.js';
   import { invoke } from '../lib/transport.js';
+  import { ensureLanFor } from '../lib/lan.js';
   import { fly } from 'svelte/transition';
   import Icon from './Icon.svelte';
   import Switch from './Switch.svelte';
@@ -23,6 +24,7 @@
       result = { ok: false, message: t('server.hostRequired') };
       return false;
     }
+    if (!(await ensureLanFor(server.host))) return false;
     testing = true;
     result = null;
     try {

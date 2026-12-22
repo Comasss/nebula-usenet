@@ -385,6 +385,8 @@ pub fn run() {
             commands::set_language,
             commands::app_resumed,
             commands::request_storage_access,
+            commands::local_network,
+            commands::open_app_settings,
             commands::import_nzb,
             commands::list_dirs,
             commands::make_dir,

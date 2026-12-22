@@ -1,6 +1,7 @@
 <script>
   import { t } from '../lib/i18n.svelte.js';
   import { invoke } from '../lib/transport.js';
+  import { ensureLanFor } from '../lib/lan.js';
   import { fly } from 'svelte/transition';
   import Icon from './Icon.svelte';
   import Switch from './Switch.svelte';
@@ -28,6 +29,7 @@
       result = { ok: false, message: t('indexer.urlRequired') };
       return;
     }
+    if (!(await ensureLanFor(indexer.url))) return;
     testing = true;
     result = null;
     try {

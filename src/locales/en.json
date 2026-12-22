@@ -802,7 +802,10 @@
     "storageTitle": "Allow access to your files",
     "storageText": "Nebula needs permission to save downloads in your phone's folders (Download, SD card…).",
     "storageGrant": "Allow access",
-    "storageLater": "Later"
+    "storageLater": "Later",
+    "lanTitle": "Local network permission",
+    "lanText": "Without this permission, Android doesn't let Nebula reach other devices on your network (your PC, a home server…). Allow it in the app's settings, under Permissions › Nearby devices, and try again.",
+    "lanOpen": "Open settings"
   },
   "folder": {
     "title": "Choose a folder",

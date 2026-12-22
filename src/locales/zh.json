@@ -782,7 +782,10 @@
     "storageTitle": "允许访问你的文件",
     "storageText": "Nebula 需要权限才能把下载内容保存到手机的文件夹（Download、SD 卡…）。",
     "storageGrant": "允许访问",
-    "storageLater": "稍后"
+    "storageLater": "稍后",
+    "lanTitle": "本地网络权限",
+    "lanText": "没有此权限,Android 不允许 Nebula 连接您网络中的其他设备(您的电脑、家庭服务器等)。请在应用设置的“权限 › 附近的设备”中允许,然后重试。",
+    "lanOpen": "打开设置"
   },
   "folder": {
     "title": "选择文件夹",

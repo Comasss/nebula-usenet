@@ -2,9 +2,10 @@
   // Ajustes del control remoto.
   // - PC: activarlo, ver la dirección y los móviles emparejados (y revocarlos).
   // - Android ("Controlar un PC"): buscar PCs en la red, emparejarlos, añadir uno a mano y controlarlo.
+  import { untrack } from 'svelte';
   import { t } from '../lib/i18n.svelte.js';
   import { invoke, listen } from '../lib/transport.js';
-    import Icon from './Icon.svelte';
+  import Icon from './Icon.svelte';
   import SettingRow from './SettingRow.svelte';
   import Modal from './Modal.svelte';
   import { ui, saveSettings, ask } from '../lib/state.svelte.js';
@@ -44,14 +45,18 @@
   let manual = $state('');
   let searched = $state(false);
 
+  // Una búsqueda al abrir esta pantalla y otra al volver a su pestaña (en Android sigue montada).
+  // Sin untrack, el final de cada búsqueda lanzaría la siguiente.
   $effect(() => {
-    if (!isAndroid) return;
-    refreshPcs();
-    search();
+    if (!isAndroid || ui.view !== 'settings') return;
+    untrack(() => {
+      refreshPcs();
+      search(true);
+    });
   });
 
-  async function search() {
-    await searchPcs();
+  async function search(auto = false) {
+    await searchPcs(auto);
     searched = true;
   }
 
@@ -129,7 +134,7 @@
 
     <h4 class="with-btn">
       <span>{t('remote.foundTitle')}</span>
-      <button class="btn sm ghost" onclick={search} disabled={remote.searching}>
+      <button class="btn sm ghost" onclick={() => search()} disabled={remote.searching}>
         <span class="spin-wrap" class:spin={remote.searching}><Icon name="refresh" size={13} /></span> {remote.searching ? t('remote.searching') : t('remote.searchAgain')}
       </button>
     </h4>

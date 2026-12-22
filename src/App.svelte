@@ -39,6 +39,7 @@
   import { ui, init, queueAdd, toast, d } from './lib/state.svelte.js';
   import RemoteBanner from './components/RemoteBanner.svelte';
   import { remote } from './lib/remote.svelte.js';
+  import { ensureLan, usesLan } from './lib/lan.js';
 
   const VIEWS = { search: Search, downloads: Downloads, history: History, stats: Stats, indexers: Indexers, servers: Servers, debrid: Debrid, settings: Settings, logs: Logs };
   const ORDER = ['search', 'downloads', 'history', 'stats', 'indexers', 'servers', 'debrid', 'settings', 'logs'];
@@ -92,6 +93,14 @@
     if (!ui.settings) return;
     document.documentElement.dataset.accent = ui.settings.accent || 'nebula';
     document.documentElement.dataset.anim = ui.settings.animations ? 'on' : 'off';
+  });
+
+  // Android 17: si algo de lo activo está en la red local (un Prowlarr en casa…), se pide su permiso.
+  let lanAsked = false;
+  $effect(() => {
+    if (!isAndroid || lanAsked || !ui.ready || ui.setupOpen || !ui.settings || !usesLan(ui.settings)) return;
+    lanAsked = true;
+    ensureLan({ auto: true });
   });
 
   async function grantStorage() {
@@ -338,10 +347,14 @@
     overflow: hidden;
   }
   .page { grid-area: 2 / 1; overflow-y: auto; min-height: 0; height: 100%; }
-  /* Android: todas las pestañas visitadas comparten la celda; la visible queda encima para recibir
-     los toques y las demás no se pintan. */
-  :global(html.android) .page { position: relative; z-index: 1; }
-  :global(html.android) .page.off { z-index: 0; content-visibility: hidden; }
+  /* Android: todas las pestañas visitadas comparten la celda; las ocultas ni se pintan ni reciben
+     los toques. La visible no lleva z-index: sus ventanas (editar un servidor, emparejar un PC…)
+     quedarían por debajo de la barra de navegación. */
+  :global(html.android) .page.off { content-visibility: hidden; pointer-events: none; }
+  /* WebView antiguo (anterior a la 85). */
+  @supports not (content-visibility: hidden) {
+    :global(html.android) .page.off { visibility: hidden; }
+  }
   :global(html.mobile) .page { padding-bottom: var(--nav-space); scroll-padding-bottom: var(--nav-space); }
   main { grid-template-rows: auto minmax(0, 1fr); }
   .boot { grid-area: 2 / 1; }

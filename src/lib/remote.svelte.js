@@ -9,6 +9,7 @@ import { actionSheet, haptic } from './feedback.js';
 import { viaOptions } from './debrid.js';
 
 import { isAndroid } from './platform.js';
+import { ensureLan } from './lan.js';
 
 /** Lo que se puede pedir al PC (el resto de acciones de esas pantallas se ocultan). */
 const OPS = new Set([
@@ -75,9 +76,14 @@ export async function refreshPcs() {
   remote.pcs = await invoke('remote_pcs').catch(() => []);
 }
 
-export async function searchPcs() {
+/** Busca PCs en la red. `auto`: al abrir la pantalla, sin que se haya pulsado nada. */
+export async function searchPcs(auto = false) {
   if (remote.searching) return;
   remote.searching = true;
+  if (!(await ensureLan({ auto }))) {
+    remote.searching = false;
+    return;
+  }
   try {
     remote.found = await invoke('remote_discover');
   } catch (e) {
@@ -88,6 +94,7 @@ export async function searchPcs() {
 
 /** Empareja con el PC de `addr` (IP:puerto). Devuelve el PC o null. */
 export async function pairPc(addr) {
+  if (!(await ensureLan())) return null;
   remote.pairing = { name: '', code: '', addr };
   try {
     const pc = await invoke('remote_pair', { addr, name: deviceName() });
@@ -120,6 +127,7 @@ export async function forgetPc(pc) {
 
 /** Empieza a controlar un PC emparejado y abre sus descargas. */
 export async function controlPc(pc) {
+  if (!(await ensureLan())) return;
   try {
     if (!remote.active) localQueue = $state.snapshot(ui.queue);
     const st = await invoke('remote_connect', { id: pc.id });
@@ -144,7 +152,7 @@ export async function stopControl() {
 /** Manda .nzb o enlaces al PC que se controla (o a `pcId`). */
 export async function sendToPc(items, pcId = remote.active?.id) {
   const category = await chooseCategory(pcId, items.length > 1 ? t('remote.whereMany', { n: items.length }) : items[0]?.value.split(/[\\/]/).pop());
-  if (category === null) return;
+  if (category === null || !(await ensureLan())) return;
   for (const it of items) {
     try {
       const r = await invoke('remote_send', { id: pcId, kind: it.kind, value: it.value, category });
