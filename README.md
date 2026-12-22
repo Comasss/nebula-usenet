@@ -80,6 +80,7 @@ The Android app is the same program: the Rust engine and the Svelte interface ru
 - The launcher icon is the same as on Windows (`dev/android-icons.mjs` regenerates it from `app-icon.svg`).
 
 - Downloads go to `Download/` by default. To save to any other folder, grant **access to all files** when Nebula asks (or in **Settings → App and notifications**).
+- From Android 17 on, an app needs permission to reach other devices on your network. Nebula asks for it (Android calls it **Nearby devices**) the first time you move settings over the Wi-Fi, control a PC or use something at home such as Prowlarr. Without it those connections simply get no answer; you can allow it later in the app's settings in Android, under Permissions.
 - While something is downloading, Nebula keeps a notification visible so Android doesn't stop it in the background.
 - Add NZBs with the **Add NZB** button, by opening a `.nzb` from a file manager or browser, by sharing a file or link to Nebula, or by copying a link (Nebula offers it when you come back to the app if clipboard watching is enabled).
 - PAR2 and 7-Zip are compiled for Android and ship inside the APK (`lib7zz.so`, `libpar2.so`).
@@ -93,7 +94,7 @@ The Android app can show and manage the downloads of Nebula on a Windows PC. Eve
 
 1. On the PC, open **Settings → Remote control** and turn on **Remote control** (it's off by default).
 2. **The first time, Windows Defender Firewall asks whether Nebula may use the network.** Allow it on **private networks**. If you dismissed the prompt, allow Nebula in *Windows Security → Firewall & network protection → Allow an app through firewall* (TCP 5078 for commands and UDP 5078 so the phone can find the PC). Your Wi-Fi must be set as a *private* network in Windows.
-3. On the phone, open **Settings → Control a PC**. Nebula searches the network and lists the PCs it finds. Tap **Pair**.
+3. On the phone, open **Settings → Control a PC**. On Android 17 or later, allow Nebula to reach nearby devices when it asks. Nebula searches the network and lists the PCs it finds. Tap **Pair**.
 4. The PC shows a window with the phone's name and a 6-digit code, and the phone shows a code too. If both are the same, press **Accept** on the PC. Both devices keep a key, so this only happens once. Pairing needs Nebula 1.13 or later on both.
 5. Tap **Control**. Downloads, History and Statistics now show the PC's, with a bar on top saying **Controlling &lt;name&gt;** and a **Back to phone** button.
 
