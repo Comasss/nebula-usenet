@@ -3,8 +3,11 @@
 //! - Descubrimiento: el PC responde a una sonda UDP en el puerto 5078 con su nombre, versión y
 //!   puerto. El móvil la envía por difusión y lista los PCs que contestan.
 //! - Emparejamiento: intercambio X25519. Los dos calculan un código de 6 dígitos a partir de la
-//!   clave compartida y de las dos claves públicas; el PC lo muestra y pide aprobar, el móvil
-//!   enseña el mismo código para comprobarlo. Al aceptar, el PC genera un token y lo manda cifrado.
+//!   clave compartida, las dos claves públicas y un número al azar de cada uno; el PC lo muestra y
+//!   pide aprobar, el móvil enseña el mismo código para comprobarlo. El móvil manda primero solo un
+//!   resumen de lo suyo y lo enseña cuando ya tiene lo del PC: así alguien en medio se la juega a
+//!   una entre un millón, en vez de poder probar claves hasta que los dos códigos coincidan. Al
+//!   aceptar, el PC genera un token y lo manda cifrado.
 //! - Sesión: TCP con mensajes de longitud fija. Tras un saludo con nonces de los dos lados, todo va
 //!   cifrado con ChaCha20-Poly1305 y claves derivadas del token (una por sentido, nonce = contador).
 //!   El móvil pide cosas (`{"id", "op", "args"}`) y el PC empuja la cola y el historial en directo.
@@ -37,7 +40,14 @@ const PROTOCOL: u32 = 1;
 /// Tamaño máximo de un mensaje antes de autenticarse y después (un NZB grande cabe de sobra).
 const MAX_HELLO: usize = 8 * 1024;
 const MAX_FRAME: usize = 96 * 1024 * 1024;
+const CHUNK: usize = 64 * 1024;
+/// Sin que llegue nada de un mensaje a medias, o de un móvil conectado, se da por perdido.
+const QUIET: Duration = Duration::from_secs(90);
 const PAIR_WAIT: Duration = Duration::from_secs(120);
+/// Plazo para el primer mensaje de una sesión, que puede ser un NZB entero.
+const FIRST_WAIT: Duration = Duration::from_secs(180);
+/// Y para terminar cualquier otro.
+const MAX_UPLOAD: Duration = Duration::from_secs(15 * 60);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(6);
 
 /// Lo que el móvil puede pedir. Todo lo demás se rechaza.
@@ -154,12 +164,19 @@ pub fn init(data: &std::path::Path) {
     let mut s: Store = crate::store::read_backed(&path).or_aside().unwrap_or_default();
     s.devices.retain(|d| !d.token.is_empty());
     s.pcs.retain(|p| !p.token.is_empty());
+    let mut unread = 0;
     let tokens = s.devices.iter_mut().map(|d| (&mut d.token, &mut d.locked)).chain(s.pcs.iter_mut().map(|p| (&mut p.token, &mut p.locked)));
     for (token, locked) in tokens {
         match crate::secrets::unprotect(token) {
             Some(t) => *token = t,
-            None => *locked = std::mem::take(token),
+            None => {
+                *locked = std::mem::take(token);
+                unread += 1;
+            }
         }
+    }
+    if unread > 0 {
+        crate::lwarn!("{}", t!("log.secretsLocked", n = unread));
     }
     let fresh = s.id.is_empty();
     if fresh {
@@ -209,6 +226,7 @@ fn token_of(b64token: &str) -> Option<[u8; 32]> {
 
 // ---- Mensajes ----
 
+/// Lee un mensaje. No se puede cancelar a medias (en un `select!`, por ejemplo): lo leído se perdería.
 async fn read_frame<R: AsyncRead + Unpin>(r: &mut R, max: usize) -> std::io::Result<Vec<u8>> {
     let mut len = [0u8; 4];
     r.read_exact(&mut len).await?;
@@ -216,14 +234,32 @@ async fn read_frame<R: AsyncRead + Unpin>(r: &mut R, max: usize) -> std::io::Res
     if n > max {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "frame too big"));
     }
-    let mut buf = vec![0u8; n];
-    r.read_exact(&mut buf).await?;
+    // El tamaño lo dice el otro: la memoria se reserva según van llegando los datos. Y el plazo es
+    // para cada trozo, no para el mensaje: un NZB grande por una conexión lenta tarda lo que tarde.
+    let mut buf = Vec::new();
+    while buf.len() < n {
+        let at = buf.len();
+        buf.resize(n.min(at + CHUNK), 0);
+        let got = tokio::time::timeout(QUIET, r.read(&mut buf[at..])).await.map_err(|_| std::io::ErrorKind::TimedOut)??;
+        if got == 0 {
+            return Err(std::io::ErrorKind::UnexpectedEof.into());
+        }
+        buf.truncate(at + got);
+    }
     Ok(buf)
 }
 
 async fn write_frame<W: AsyncWrite + Unpin>(w: &mut W, data: &[u8]) -> std::io::Result<()> {
+    write_frame_with(w, data, || {}).await
+}
+
+/// `progress` se llama con cada trozo que sale.
+async fn write_frame_with<W: AsyncWrite + Unpin>(w: &mut W, data: &[u8], progress: impl Fn()) -> std::io::Result<()> {
     w.write_all(&(data.len() as u32).to_be_bytes()).await?;
-    w.write_all(data).await?;
+    for c in data.chunks(CHUNK) {
+        w.write_all(c).await?;
+        progress();
+    }
     w.flush().await
 }
 
@@ -269,9 +305,29 @@ fn session_keys(token: &[u8; 32], client_nonce: &[u8], server_nonce: &[u8]) -> (
     (sha(&[&base, b"c2s"]), sha(&[&base, b"s2c"]))
 }
 
+/// Lo que cada uno aporta al emparejamiento: su clave pública y un número al azar.
+#[derive(Clone, Copy)]
+struct Offer {
+    key: [u8; 32],
+    nonce: [u8; 32],
+}
+
+impl Offer {
+    fn new(secret: &StaticSecret) -> Self {
+        Offer { key: *PublicKey::from(secret).as_bytes(), nonce: random32() }
+    }
+    fn parse(v: &Value) -> Option<Self> {
+        Some(Offer { key: decode32(&v["pub"])?, nonce: decode32(&v["nonce"])? })
+    }
+    /// El resumen que manda antes el móvil: le compromete sin enseñar nada.
+    fn commit(&self) -> [u8; 32] {
+        sha(&[b"nebula-pair-commit", &self.key, &self.nonce])
+    }
+}
+
 /// Código de 6 dígitos que deben ver igual el PC y el móvil (si alguien se mete en medio, no coincide).
-fn pair_code(shared: &[u8; 32], client_pub: &[u8; 32], server_pub: &[u8; 32]) -> String {
-    let h = sha(&[b"nebula-pair-code", shared, client_pub, server_pub]);
+fn pair_code(shared: &[u8; 32], phone: &Offer, pc: &Offer) -> String {
+    let h = sha(&[b"nebula-pair-code-2", shared, &phone.key, &pc.key, &phone.nonce, &pc.nonce]);
     let n = u32::from_be_bytes([h[0], h[1], h[2], h[3]]) % 1_000_000;
     format!("{:06}", n)
 }
@@ -519,25 +575,52 @@ async fn serve_client(e: Arc<Engine>, mut sock: TcpStream, peer: SocketAddr, sto
     }
 }
 
+/// Ocupa el emparejamiento (solo uno a la vez) y lo suelta pase lo que pase.
+struct PairSlot(String);
+
+impl PairSlot {
+    fn take() -> Option<(Self, oneshot::Receiver<bool>)> {
+        let mut g = PAIRING.lock();
+        if !g.is_empty() {
+            return None;
+        }
+        let req = crate::util::new_id();
+        let (tx, rx) = oneshot::channel();
+        g.insert(req.clone(), tx);
+        Some((PairSlot(req), rx))
+    }
+}
+
+impl Drop for PairSlot {
+    fn drop(&mut self) {
+        PAIRING.lock().remove(&self.0);
+        crate::bus::emit(crate::bus::Event::RemotePairClosed(json!({ "req": self.0 })));
+    }
+}
+
 async fn serve_pair(e: &Arc<Engine>, mut sock: TcpStream, hello: &Value, peer: SocketAddr) {
     let device = hello["device"].as_str().unwrap_or("").trim().to_string();
     let name: String = hello["name"].as_str().unwrap_or("").trim().chars().take(60).collect();
     let name = if name.is_empty() { t!("remote.unnamedPhone") } else { name };
-    let Some(client_pub) = decode32(&hello["pub"]) else { return };
     if device.is_empty() || device.len() > 64 {
         return;
     }
-    if !PAIRING.lock().is_empty() {
+    // Un móvil anterior a la 1.13 manda su clave directamente: no se acepta (ver arriba).
+    let Some(commit) = decode32(&hello["commit"]) else {
+        let _ = write_json(&mut sock, &json!({ "t": "error", "code": "old" })).await;
+        crate::lwarn!("{}", t!("log.remote.oldPhone", name = name));
+        return;
+    };
+    let Some((slot, answer)) = PairSlot::take() else {
         let _ = write_json(&mut sock, &json!({ "t": "error", "code": "busy" })).await;
         return;
-    }
+    };
     let secret = StaticSecret::from(random32());
-    let server_pub = PublicKey::from(&secret);
-    let shared = *secret.diffie_hellman(&PublicKey::from(client_pub)).as_bytes();
-    let code = pair_code(&shared, &client_pub, server_pub.as_bytes());
+    let mine = Offer::new(&secret);
     let reply = json!({
         "t": "pairing",
-        "pub": b64().encode(server_pub.as_bytes()),
+        "pub": b64().encode(mine.key),
+        "nonce": b64().encode(mine.nonce),
         "id": my_id(),
         "name": host_name(),
         "version": env!("CARGO_PKG_VERSION"),
@@ -545,20 +628,27 @@ async fn serve_pair(e: &Arc<Engine>, mut sock: TcpStream, hello: &Value, peer: S
     if write_json(&mut sock, &reply).await.is_err() {
         return;
     }
-    let req = crate::util::new_id();
-    let (tx, rx) = oneshot::channel();
-    PAIRING.lock().insert(req.clone(), tx);
-    crate::bus::emit(crate::bus::Event::RemotePairRequest(json!({ "req": req, "name": name, "code": code, "from": peer.ip().to_string() })));
+    // Ahora el móvil enseña lo suyo, que tiene que ser lo que había resumido.
+    let theirs = match tokio::time::timeout(Duration::from_secs(10), read_json(&mut sock)).await {
+        Ok(Ok(v)) => Offer::parse(&v),
+        _ => None,
+    };
+    let Some(theirs) = theirs.filter(|o| o.commit() == commit) else {
+        let _ = write_json(&mut sock, &json!({ "t": "error", "code": "rejected" })).await;
+        return;
+    };
+    let shared = *secret.diffie_hellman(&PublicKey::from(theirs.key)).as_bytes();
+    let code = pair_code(&shared, &theirs, &mine);
+    crate::bus::emit(crate::bus::Event::RemotePairRequest(json!({ "req": slot.0, "name": name, "code": code, "from": peer.ip().to_string() })));
     e.show_main();
     e.notify_os(&t!("remote.pairNotifyTitle"), &t!("remote.pairNotifyBody", name = name, code = code));
     // Se espera la respuesta en el PC; si el móvil se va antes, se cancela.
     let ok = tokio::select! {
-        r = rx => r.unwrap_or(false),
+        r = answer => r.unwrap_or(false),
         _ = tokio::time::sleep(PAIR_WAIT) => false,
         _ = read_frame(&mut sock, MAX_HELLO) => false,
     };
-    PAIRING.lock().remove(&req);
-    crate::bus::emit(crate::bus::Event::RemotePairClosed(json!({ "req": req })));
+    drop(slot);
     if !ok {
         let _ = write_json(&mut sock, &json!({ "t": "error", "code": "rejected" })).await;
         return;
@@ -607,10 +697,13 @@ async fn serve_session(e: Arc<Engine>, mut sock: TcpStream, hello: &Value, mut s
         let g = STORE.lock();
         g.1.devices.iter().find(|d| d.id == device).map(|d| (d.name.clone(), token_of(&d.token)))
     };
-    let (dev_name, Some(token)) = found.unwrap_or_default() else {
-        let _ = write_json(&mut sock, &json!({ "t": "error", "code": "unauthorized" })).await;
+    let Some((dev_name, token)) = found else {
+        // Con nuestro id: si el móvil buscaba a otro PC que antes tenía esta IP, sabe que no es él.
+        let _ = write_json(&mut sock, &json!({ "t": "error", "code": "unauthorized", "id": my_id() })).await;
         return;
     };
+    // Emparejado, pero su token no se puede leer ahora (llavero bloqueado): que lo intente luego.
+    let Some(token) = token else { return };
     if client_nonce.len() != 16 {
         return;
     }
@@ -630,7 +723,7 @@ async fn serve_session(e: Arc<Engine>, mut sock: TcpStream, hello: &Value, mut s
     let mut tx_cipher = Cipher::new(&s2c);
     let (mut rd, mut wr) = sock.into_split();
     // El primer mensaje del móvil demuestra que tiene el token: hasta entonces no se le manda nada.
-    let first = match tokio::time::timeout(Duration::from_secs(10), read_frame(&mut rd, MAX_FRAME)).await {
+    let first = match tokio::time::timeout(FIRST_WAIT, read_frame(&mut rd, MAX_FRAME)).await {
         Ok(Ok(f)) => f,
         _ => return,
     };
@@ -657,7 +750,19 @@ async fn serve_session(e: Arc<Engine>, mut sock: TcpStream, hello: &Value, mut s
         }
         let _ = wr.shutdown().await;
     });
+    // Lectura en una tarea aparte: con un NZB a medio llegar, cada cambio de la cola cortaba la
+    // lectura y perdía lo que llevaba.
+    let (frames_tx, mut frames) = mpsc::channel::<Vec<u8>>(8);
+    let reader = tokio::spawn(async move {
+        while let Ok(f) = read_frame(&mut rd, MAX_FRAME).await {
+            if frames_tx.send(f).await.is_err() {
+                break;
+            }
+        }
+    });
     let mut events = EVENTS.subscribe();
+    let mut last_frame = Instant::now();
+    let mut check = tokio::time::interval(Duration::from_secs(5));
     // Estado inicial: la cola y el historial.
     let _ = out_tx.send(format!("{{\"ev\":\"queue\",\"data\":{}}}", serde_json::to_string(&e.snapshot()).unwrap_or_default())).await;
     let _ = out_tx.send(json!({ "ev": "history", "data": e.history() }).to_string()).await;
@@ -682,13 +787,22 @@ async fn serve_session(e: Arc<Engine>, mut sock: TcpStream, hello: &Value, mut s
                 Err(broadcast::error::RecvError::Lagged(_)) => {}
                 Err(broadcast::error::RecvError::Closed) => break,
             },
-            f = tokio::time::timeout(Duration::from_secs(90), read_frame(&mut rd, MAX_FRAME)) => {
-                let Ok(Ok(f)) = f else { break };
+            f = frames.recv() => {
+                let Some(f) = f else { break };
                 let Some(plain) = rx_cipher.open(&f) else { break };
+                last_frame = Instant::now();
                 spawn_request(&e, &dev_name, plain, &out_tx);
+            }
+            _ = check.tick() => {
+                // El móvil manda un ping cada pocos segundos. Si está subiendo algo grande no puede,
+                // y de eso se encarga el plazo de `read_frame`.
+                if last_frame.elapsed() > MAX_UPLOAD {
+                    break;
+                }
             }
         }
     }
+    reader.abort();
     drop(out_tx);
     let _ = tokio::time::timeout(Duration::from_secs(2), writer).await;
 }
@@ -1010,30 +1124,35 @@ pub async fn pair(addr: &str, name: &str) -> Result<PcView, String> {
     let addr = normalize_addr(addr)?;
     let mut sock = dial(&addr).await?;
     let secret = StaticSecret::from(random32());
-    let client_pub = PublicKey::from(&secret);
+    let mine = Offer::new(&secret);
     let hello = json!({
         "t": "hello",
         "v": PROTOCOL,
         "mode": "pair",
         "device": my_id(),
         "name": name,
-        "pub": b64().encode(client_pub.as_bytes()),
+        "commit": b64().encode(mine.commit()),
     });
     write_json(&mut sock, &hello).await.map_err(|_| t!("remote.unreachable", address = addr))?;
     let reply = tokio::time::timeout(Duration::from_secs(10), read_json(&mut sock))
         .await
-        .map_err(|_| t!("remote.unreachable", address = addr))??;
+        .map_err(|_| t!("remote.unreachable", address = addr))?
+        // Un PC anterior a la 1.13 no entiende el saludo y cuelga.
+        .map_err(|_| t!("remote.pcOld"))?;
     if reply["t"] != "pairing" {
         return Err(server_error(&reply, &addr));
     }
-    let server_pub = decode32(&reply["pub"]).ok_or_else(|| t!("remote.protocol"))?;
+    let theirs = Offer::parse(&reply).ok_or_else(|| t!("remote.pcOld"))?;
+    write_json(&mut sock, &json!({ "t": "reveal", "pub": b64().encode(mine.key), "nonce": b64().encode(mine.nonce) }))
+        .await
+        .map_err(|_| t!("remote.unreachable", address = addr))?;
     let pc_id = reply["id"].as_str().unwrap_or("").to_string();
     let pc_name = reply["name"].as_str().unwrap_or("Nebula").to_string();
     if pc_id.is_empty() {
         return Err(t!("remote.protocol"));
     }
-    let shared = *secret.diffie_hellman(&PublicKey::from(server_pub)).as_bytes();
-    let code = pair_code(&shared, client_pub.as_bytes(), &server_pub);
+    let shared = *secret.diffie_hellman(&PublicKey::from(theirs.key)).as_bytes();
+    let code = pair_code(&shared, &mine, &theirs);
     crate::bus::emit(crate::bus::Event::RemotePairCode(json!({ "code": code, "name": pc_name })));
     let done = tokio::select! {
         r = tokio::time::timeout(PAIR_WAIT + Duration::from_secs(10), read_json(&mut sock)) => r,
@@ -1073,7 +1192,7 @@ enum DialError {
 }
 
 async fn connect_auth(pc: &Pc) -> Result<Conn, DialError> {
-    let token = token_of(&pc.token).ok_or_else(|| DialError::Unauthorized(t!("remote.unauthorized", name = pc.name)))?;
+    let token = token_of(&pc.token).ok_or_else(|| DialError::Other(t!("remote.unauthorized", name = pc.name)))?;
     let mut sock = dial(&pc.addr).await.map_err(DialError::Other)?;
     let client_nonce: [u8; 16] = random32()[..16].try_into().unwrap_or_default();
     let hello = json!({ "t": "hello", "v": PROTOCOL, "mode": "auth", "device": my_id(), "nonce": b64().encode(client_nonce) });
@@ -1081,10 +1200,11 @@ async fn connect_auth(pc: &Pc) -> Result<Conn, DialError> {
     write_json(&mut sock, &hello).await.map_err(|_| offline())?;
     let w = tokio::time::timeout(Duration::from_secs(8), read_json(&mut sock)).await.map_err(|_| offline())?.map_err(|_| offline())?;
     if w["t"] != "welcome" {
-        return Err(if w["code"] == "unauthorized" {
-            DialError::Unauthorized(t!("remote.unauthorized", name = pc.name))
-        } else {
-            DialError::Other(server_error(&w, &pc.name))
+        return Err(match (w["code"].as_str(), w["id"].as_str()) {
+            // Otro Nebula en esa dirección (la IP del PC ha cambiado): el nuestro sigue emparejado.
+            (Some("unauthorized"), Some(id)) if id != pc.id => offline(),
+            (Some("unauthorized"), _) => DialError::Unauthorized(t!("remote.unauthorized", name = pc.name)),
+            _ => DialError::Other(server_error(&w, &pc.name)),
         });
     }
     if w["id"].as_str() != Some(pc.id.as_str()) {
@@ -1097,16 +1217,45 @@ async fn connect_auth(pc: &Pc) -> Result<Conn, DialError> {
     Ok(Conn { rd, wr, tx: Cipher::new(&c2s), rx: Cipher::new(&s2c) })
 }
 
-/// Sentido de salida de una conexión.
+/// Sentido de salida de una conexión. Escribe una tarea aparte: mandar un NZB grande por una red
+/// lenta lleva su tiempo, y mientras hay que seguir atendiendo lo que llega.
 struct Out {
-    wr: OwnedWriteHalf,
-    tx: Cipher,
+    queue: mpsc::Sender<String>,
+    task: tokio::task::JoinHandle<()>,
+    /// Última vez que salió algo.
+    last: Arc<Mutex<Instant>>,
 }
 
 impl Out {
-    async fn send(&mut self, v: &Value) -> std::io::Result<()> {
-        let sealed = self.tx.seal(v.to_string().as_bytes());
-        write_frame(&mut self.wr, &sealed).await
+    fn new(mut wr: OwnedWriteHalf, mut tx: Cipher) -> Self {
+        let (queue, mut msgs) = mpsc::channel::<String>(32);
+        let last = Arc::new(Mutex::new(Instant::now()));
+        let sent = last.clone();
+        let task = tokio::spawn(async move {
+            while let Some(m) = msgs.recv().await {
+                let sealed = tx.seal(m.as_bytes());
+                if write_frame_with(&mut wr, &sealed, || *sent.lock() = Instant::now()).await.is_err() {
+                    break;
+                }
+            }
+            let _ = wr.shutdown().await;
+        });
+        Self { queue, task, last }
+    }
+
+    /// Error si la conexión ya no escribe.
+    async fn send(&self, v: &Value) -> Result<(), ()> {
+        self.queue.send(v.to_string()).await.map_err(|_| ())
+    }
+
+    fn idle(&self) -> Duration {
+        self.last.lock().elapsed()
+    }
+
+    /// Termina de mandar lo pendiente y cierra.
+    async fn close(self) {
+        drop(self.queue);
+        let _ = tokio::time::timeout(Duration::from_secs(2), self.task).await;
     }
 }
 
@@ -1286,9 +1435,10 @@ async fn run_conn(
     let mut next_id: u64 = 1;
     let mut last_rx = Instant::now();
     let mut probe: Option<Instant> = None;
+    let mut last_ping = Instant::now();
     let mut tick = tokio::time::interval(Duration::from_secs(2));
     let Conn { mut rd, wr, tx, mut rx } = conn;
-    let mut out = Out { wr, tx };
+    let out = Out::new(wr, tx);
     // El PC no manda nada hasta recibir el primer mensaje (que demuestra que tenemos el token).
     if out.send(&json!({ "id": 0, "op": "ping" })).await.is_err() {
         return Ended::Lost;
@@ -1345,13 +1495,17 @@ async fn run_conn(
                 }
             }
             _ = tick.tick() => {
-                let idle = last_rx.elapsed();
+                // Mientras se sube algo grande el PC no contesta a nada: cuenta lo que va saliendo.
+                let idle = last_rx.elapsed().min(out.idle());
                 // Un PC que se duerme no cierra la conexión: se nota porque deja de contestar.
-                if idle > Duration::from_secs(25) || probe.is_some_and(|p| p.elapsed() > Duration::from_secs(5)) {
+                if idle > Duration::from_secs(25) || probe.is_some_and(|p| p.elapsed().min(out.idle()) > Duration::from_secs(5)) {
                     break Ended::Lost;
                 }
-                if idle > Duration::from_secs(8) && out.send(&json!({ "id": 0, "op": "ping" })).await.is_err() {
-                    break Ended::Lost;
+                if last_rx.elapsed() > Duration::from_secs(8) && last_ping.elapsed() > Duration::from_secs(8) {
+                    last_ping = Instant::now();
+                    if out.queue.try_send(json!({ "id": 0, "op": "ping" }).to_string()).is_err() && out.queue.is_closed() {
+                        break Ended::Lost;
+                    }
                 }
             }
         }
@@ -1361,7 +1515,7 @@ async fn run_conn(
     for (_, reply) in pending.drain() {
         let _ = reply.send(Err(t!("remote.offline", name = name)));
     }
-    let _ = out.wr.shutdown().await;
+    out.close().await;
     ended
 }
 
@@ -1373,7 +1527,8 @@ pub async fn call(op: &str, args: Value) -> Result<Value, String> {
     let s = SESSION.lock().clone().ok_or_else(|| t!("remote.notConnected"))?;
     let (tx, rx) = oneshot::channel();
     s.calls.send((op.to_string(), args, tx)).await.map_err(|_| t!("remote.notConnected"))?;
-    let limit = if op.starts_with("add_") { Duration::from_secs(180) } else { Duration::from_secs(30) };
+    // Lo que sube un NZB tarda lo que tarde: si se corta, la sesión lo nota y contesta con un error.
+    let limit = if op.starts_with("add_") { MAX_UPLOAD } else { Duration::from_secs(30) };
     match tokio::time::timeout(limit, rx).await {
         Ok(Ok(r)) => r,
         _ => Err(t!("remote.offline", name = s.state.lock().name.clone())),
@@ -1385,19 +1540,31 @@ async fn call_once(pc: &Pc, op: &str, args: Value) -> Result<Value, String> {
     let Conn { mut rd, wr, tx, mut rx } = connect_auth(pc).await.map_err(|e| match e {
         DialError::Unauthorized(m) | DialError::Other(m) => m,
     })?;
-    let mut out = Out { wr, tx };
-    out.send(&json!({ "id": 1, "op": op, "args": args })).await.map_err(|_| t!("remote.offline", name = pc.name))?;
-    let deadline = Instant::now() + Duration::from_secs(180);
+    let offline = || t!("remote.offline", name = pc.name);
+    let out = Out::new(wr, tx);
+    out.send(&json!({ "id": 1, "op": op, "args": args })).await.map_err(|_| offline())?;
+    let start = Instant::now();
+    // En una tarea aparte, para poder mirar entretanto si sigue saliendo lo que se manda.
+    let (frames_tx, mut frames) = mpsc::channel::<Vec<u8>>(8);
+    tokio::spawn(async move {
+        while let Ok(f) = read_frame(&mut rd, MAX_FRAME).await {
+            if frames_tx.send(f).await.is_err() {
+                break;
+            }
+        }
+    });
     loop {
-        let left = deadline.saturating_duration_since(Instant::now());
-        let f = tokio::time::timeout(left, read_frame(&mut rd, MAX_FRAME))
-            .await
-            .map_err(|_| t!("remote.offline", name = pc.name))?
-            .map_err(|_| t!("remote.offline", name = pc.name))?;
+        let f = match tokio::time::timeout(Duration::from_secs(5), frames.recv()).await {
+            Ok(Some(f)) => f,
+            Ok(None) => return Err(offline()),
+            // Aún no ha contestado: se espera mientras siga subiendo y un rato después.
+            Err(_) if out.idle() < Duration::from_secs(60) && start.elapsed() < MAX_UPLOAD => continue,
+            Err(_) => return Err(offline()),
+        };
         let plain = rx.open(&f).ok_or_else(|| t!("remote.protocol"))?;
         let v: Value = serde_json::from_slice(&plain).map_err(|_| t!("remote.protocol"))?;
         if v["id"].as_u64() == Some(1) {
-            let _ = out.wr.shutdown().await;
+            out.close().await;
             return match v.get("err").and_then(Value::as_str) {
                 Some(err) => Err(err.to_string()),
                 None => Ok(v.get("ok").cloned().unwrap_or(Value::Null)),
@@ -1458,19 +1625,17 @@ mod tests {
 
     #[test]
     fn both_sides_see_the_same_code() {
-        let cs = StaticSecret::from(random32());
-        let ss = StaticSecret::from(random32());
-        let (cp, sp) = (PublicKey::from(&cs), PublicKey::from(&ss));
-        let k1 = *cs.diffie_hellman(&sp).as_bytes();
-        let k2 = *ss.diffie_hellman(&cp).as_bytes();
-        let c1 = pair_code(&k1, cp.as_bytes(), sp.as_bytes());
-        assert_eq!(c1, pair_code(&k2, cp.as_bytes(), sp.as_bytes()));
-        assert_eq!(c1.len(), 6);
-        // Alguien en medio con otra clave obtiene otro código.
-        let ms = StaticSecret::from(random32());
-        let mp = PublicKey::from(&ms);
-        let k3 = *cs.diffie_hellman(&mp).as_bytes();
-        assert_ne!(c1, pair_code(&k3, cp.as_bytes(), mp.as_bytes()));
+        let (cs, ss, ms) = (StaticSecret::from(random32()), StaticSecret::from(random32()), StaticSecret::from(random32()));
+        let (phone, pc, middle) = (Offer::new(&cs), Offer::new(&ss), Offer::new(&ms));
+        let shared = |s: &StaticSecret, o: &Offer| *s.diffie_hellman(&PublicKey::from(o.key)).as_bytes();
+        let code = pair_code(&shared(&cs, &pc), &phone, &pc);
+        assert_eq!(code, pair_code(&shared(&ss, &phone), &phone, &pc));
+        assert_eq!(code.len(), 6);
+        // Alguien en medio, con su propia clave, obtiene otro código.
+        assert_ne!(code, pair_code(&shared(&cs, &middle), &phone, &middle));
+        // El resumen compromete a la vez la clave y el número: cambiar cualquiera se nota.
+        assert_ne!(phone.commit(), Offer { nonce: random32(), ..phone }.commit());
+        assert_ne!(phone.commit(), Offer { key: pc.key, ..phone }.commit());
     }
 
     #[test]
@@ -1509,6 +1674,118 @@ mod tests {
         }
     }
 
+    /// El recorrido entero por la red (los dos lados en este proceso, con el mismo almacén): por eso
+    /// va todo en una prueba, en orden.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn pair_connect_and_send() {
+        let dir = std::env::temp_dir().join(format!("nebula-remote-{}", crate::util::new_id()));
+        let paths = crate::config::AppPaths::with(dir.clone(), dir.join("tools"));
+        let settings = crate::config::Settings { add_paused: true, download_dir: dir.join("dl").to_string_lossy().into(), ..Default::default() };
+        let e = Engine::new(Arc::new(crate::Headless), paths, settings);
+        STORE.lock().1.id = "este-equipo".into();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let (_stop, stop_rx) = watch::channel(false);
+        tokio::spawn(accept_loop(e.clone(), listener, stop_rx));
+        let mut events = crate::bus::subscribe();
+
+        // Sin emparejar. El Nebula que contesta dice quién es: si se buscaba a otro que tenía esa
+        // IP, no se olvida a ese otro.
+        let stranger = Pc { id: "otro-pc".into(), name: "SALÓN".into(), addr: addr.clone(), token: b64().encode(random32()), ..Default::default() };
+        assert!(matches!(connect_auth(&stranger).await, Err(DialError::Other(_))));
+        let revoked = Pc { id: my_id(), ..stranger.clone() };
+        assert!(matches!(connect_auth(&revoked).await, Err(DialError::Unauthorized(_))));
+
+        // Un móvil que enseña algo distinto de lo que resumió no llega ni a preguntar en el PC.
+        let secret = StaticSecret::from(random32());
+        let (first, other) = (Offer::new(&secret), Offer::new(&secret));
+        let mut sock = TcpStream::connect(&addr).await.unwrap();
+        write_json(&mut sock, &json!({ "t": "hello", "v": 1, "mode": "pair", "device": "x", "name": "Tramposo", "commit": b64().encode(first.commit()) })).await.unwrap();
+        assert_eq!(read_json(&mut sock).await.unwrap()["t"], "pairing");
+        write_json(&mut sock, &json!({ "t": "reveal", "pub": b64().encode(other.key), "nonce": b64().encode(other.nonce) })).await.unwrap();
+        assert_eq!(read_json(&mut sock).await.unwrap()["code"], "rejected");
+        // Ni uno de antes de la 1.13, que manda su clave sin resumen.
+        let mut sock = TcpStream::connect(&addr).await.unwrap();
+        write_json(&mut sock, &json!({ "t": "hello", "v": 1, "mode": "pair", "device": "x", "name": "Viejo", "pub": b64().encode(first.key) })).await.unwrap();
+        assert_eq!(read_json(&mut sock).await.unwrap()["code"], "old");
+        while let Ok(ev) = events.try_recv() {
+            assert_ne!(ev.name(), "remote-pair-request");
+        }
+
+        // Rechazado y después aceptado, con el mismo código en los dos lados.
+        for accept in [false, true] {
+            let to = addr.clone();
+            let phone = tokio::spawn(async move { pair(&to, "Pixel").await });
+            let (mut shown, mut asked) = (Value::Null, Value::Null);
+            while shown.is_null() || asked.is_null() {
+                let ev = tokio::time::timeout(Duration::from_secs(10), events.recv()).await.expect("los dos avisos").unwrap();
+                match ev.name() {
+                    "remote-pair-code" => shown = ev.payload(),
+                    "remote-pair-request" => asked = ev.payload(),
+                    _ => {}
+                }
+            }
+            assert!(shown["code"].is_string() && shown["code"] == asked["code"]);
+            assert_eq!(asked["name"], "Pixel");
+            // Mientras se decide, otro móvil tiene que esperar.
+            assert_eq!(pair(&addr, "Otro").await.err(), Some(t!("remote.busy")));
+            answer_pairing(asked["req"].as_str().unwrap(), accept);
+            assert_eq!(phone.await.unwrap().is_ok(), accept);
+        }
+        assert_eq!((devices().len(), pcs().len()), (1, 1));
+        let pc = find_pc(&my_id()).unwrap();
+        assert!(matches!(connect_auth(&Pc { token: b64().encode([7u8; 32]), ..pc.clone() }).await, Ok(_)));
+
+        // Un NZB grande mientras el PC descarga: cada cambio de la cola cortaba su lectura.
+        let busy = tokio::spawn(async {
+            loop {
+                publish_queue(&json!({ "jobs": [], "speed": 1 }));
+                tokio::time::sleep(Duration::from_micros(300)).await;
+            }
+        });
+        let segments: String = (0..40_000).map(|n| format!("<segment bytes=\"700000\" number=\"{}\">parte{}@prueba.example</segment>", n + 1, n)).collect();
+        let nzb = Arc::new(format!("<nzb><file subject=\"&quot;grande.mkv&quot; yEnc (1/40000)\" date=\"1700000000\"><groups><group>a.b.c</group></groups><segments>{}</segments></file></nzb>", segments));
+        let args = move |n: u32| json!({ "name": format!("Grande {}.nzb", n), "data": b64().encode(&**nzb) });
+        // Suelto (compartido desde otra app)…
+        call_once(&pc, "add_nzb", args(0)).await.unwrap();
+        // …dentro de una sesión abierta…
+        connect(&pc.id).unwrap();
+        while session_state().unwrap().status != "online" {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        call("add_nzb", args(1)).await.unwrap();
+        disconnect();
+        // …y por una red lenta, a trozos.
+        let Conn { mut rd, mut wr, mut tx, mut rx } = connect_auth(&pc).await.ok().unwrap();
+        write_frame(&mut wr, &tx.seal(br#"{"id":0,"op":"ping"}"#)).await.unwrap();
+        let slow = tokio::spawn(async move {
+            let msg = tx.seal(json!({ "id": 1, "op": "add_nzb", "args": args(2) }).to_string().as_bytes());
+            wr.write_all(&(msg.len() as u32).to_be_bytes()).await.unwrap();
+            for c in msg.chunks(msg.len() / 60 + 1) {
+                wr.write_all(c).await.unwrap();
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            wr
+        });
+        loop {
+            let f = read_frame(&mut rd, MAX_FRAME).await.expect("el PC ha cortado a mitad del NZB");
+            let v: Value = serde_json::from_slice(&rx.open(&f).unwrap()).unwrap();
+            if v["id"] == 1 {
+                assert!(v["ok"]["id"].is_string(), "{}", v);
+                break;
+            }
+        }
+        drop(slow.await.unwrap());
+        busy.abort();
+        assert_eq!(e.st.lock().jobs.len(), 3);
+        assert!(e.st.lock().jobs.iter().all(|j| j.files[0].segments.len() == 40_000));
+
+        // Al revocarlo desde el PC, el móvil lo sabe.
+        revoke(&my_id());
+        assert!(matches!(connect_auth(&pc).await, Err(DialError::Unauthorized(_))));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// Prueba contra un Nebula de verdad con el control remoto activado y un móvil emparejado:
     /// `NEBULA_LIVE_TOKEN=<token b64> cargo test live_pc -- --ignored`.
     #[tokio::test]
@@ -1545,7 +1822,7 @@ mod tests {
         assert!(call_once(&bad, "get_queue", Value::Null).await.is_err());
         // Sesión con eventos: llega la cola sin pedirla.
         let Conn { mut rd, wr, tx, mut rx } = connect_auth(&pc).await.ok().unwrap();
-        let mut out = Out { wr, tx };
+        let out = Out::new(wr, tx);
         out.send(&json!({ "id": 0, "op": "ping" })).await.unwrap();
         let mut evs = Vec::new();
         for _ in 0..3 {
