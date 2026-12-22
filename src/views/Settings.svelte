@@ -204,7 +204,12 @@
   loadTools();
 
   let account = $state({ user: '', current: '', next: '' });
+  let adminKey = $state('');
+  let showAdminKey = $state(false);
   if (isServer) {
+    invoke('auth_admin_key')
+      .then((k) => (adminKey = k))
+      .catch(() => {});
     fetch('api/v1/auth', { credentials: 'same-origin' })
       .then((r) => r.json())
       .then((v) => (account.user = v.user ?? ''))
@@ -220,6 +225,15 @@
       await invoke('auth_change', { current: account.current, password: account.next });
       account.current = account.next = '';
       toast('success', t('web.passwordChanged'));
+    } catch (err) {
+      toast('error', String(err));
+    }
+  }
+
+  async function renewAdminKey() {
+    try {
+      adminKey = await invoke('auth_renew_admin_key');
+      toast('success', t('web.adminKeyRenewed'));
     } catch (err) {
       toast('error', String(err));
     }
@@ -526,6 +540,12 @@
             <input class="input" type="password" placeholder={t('web.newPassword')} bind:value={account.next} autocomplete="new-password" />
             <button class="btn sm" type="submit" disabled={!account.current || !account.next}>{t('common.save')}</button>
           </form>
+          <SettingRow icon="key" label={t('web.adminKey')} description={t('web.adminKeyDesc')}>
+            <input class="input key" readonly type={showAdminKey ? 'text' : 'password'} value={adminKey} onfocus={(e) => e.target.select()} />
+            <button class="btn ghost sm icon" onclick={() => (showAdminKey = !showAdminKey)} aria-label={t('common.showApiKey')} title={t('common.showApiKey')}><Icon name={showAdminKey ? 'eye-off' : 'eye'} size={14} /></button>
+            <button class="btn ghost sm icon" onclick={() => copy(adminKey)} aria-label={t('api.copy')} title={t('api.copy')}><Icon name="copy" size={14} /></button>
+            <button class="btn sm" onclick={renewAdminKey}><Icon name="refresh" size={13} /> {t('api.regenerate')}</button>
+          </SettingRow>
           <SettingRow label={t('settings.confirmDelete')} checked={s.confirmDelete} onchange={set('confirmDelete')} />
         </div>
       </section>

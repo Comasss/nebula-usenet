@@ -1092,6 +1092,9 @@ pub struct Engine {
     /// Serializa las peticiones de enlaces de descarga debrid.
     pub debrid_links: tokio::sync::Mutex<()>,
     pub dirty: AtomicBool,
+    /// Una escritura de la cola (y del historial) cada vez, en el orden en que se piden.
+    queue_io: Mutex<()>,
+    history_io: Mutex<()>,
     pub ui_ready: AtomicBool,
     pub pending_open: Mutex<Vec<OpenItem>>,
     pub stats: Mutex<Vec<StatRecord>>,
@@ -1215,6 +1218,8 @@ impl Engine {
             debrid_fetch: Semaphore::new(1),
             debrid_links: tokio::sync::Mutex::new(()),
             dirty: AtomicBool::new(false),
+            queue_io: Mutex::new(()),
+            history_io: Mutex::new(()),
             ui_ready: AtomicBool::new(false),
             pending_open: Mutex::new(Vec::new()),
             stats: Mutex::new(Vec::new()),
@@ -2821,6 +2826,7 @@ impl Engine {
     async fn sampler(self: Arc<Self>) {
         let mut iv = tokio::time::interval(Duration::from_millis(500));
         let mut tick: u64 = 0;
+        let mut saving: Option<tokio::task::JoinHandle<()>> = None;
         loop {
             iv.tick().await;
             tick += 1;
@@ -2851,12 +2857,17 @@ impl Engine {
                 self.platform.queue_status(if snap.paused { 0 } else { active }, tip);
                 self.sweep();
             }
-            if tick % 20 == 0 && self.dirty.swap(false, Ordering::Relaxed) {
-                self.save_queue();
-            }
-            if tick % 20 == 0 {
-                self.save_indexer_stats();
-                self.save_quotas();
+            // En un hilo aparte: forzar el paso al disco puede tardar si está muy ocupado. Si lo de
+            // la vez anterior no ha acabado, se deja para la siguiente.
+            if tick % 20 == 0 && saving.as_ref().is_none_or(|t| t.is_finished()) {
+                let e = self.clone();
+                saving = Some(tokio::task::spawn_blocking(move || {
+                    if e.dirty.swap(false, Ordering::Relaxed) {
+                        e.save_queue();
+                    }
+                    e.save_indexer_stats();
+                    e.save_quotas();
+                }));
             }
             if tick % 20 == 1 {
                 self.roll_quotas();
@@ -2868,6 +2879,8 @@ impl Engine {
     // ---- Persistencia ----
 
     pub fn save_queue(&self) {
+        // Con el cerrojo puesto antes de copiar la cola: lo último que se escribe es lo más nuevo.
+        let _io = self.queue_io.lock();
         let saved = {
             let st = self.st.lock();
             SavedQueue {
@@ -2927,11 +2940,7 @@ impl Engine {
 
     /// Carga la cola guardada. Devuelve los trabajos que deben reanudar su post-procesado.
     fn load_queue(&self) -> Vec<String> {
-        let Ok(data) = std::fs::read(self.paths.queue_file()) else { return Vec::new() };
-        let Ok(saved) = serde_json::from_slice::<SavedQueue>(&data) else {
-            lerror!("{}", t!("log.queueCorrupt"));
-            return Vec::new();
-        };
+        let Some(saved) = crate::store::read_or_aside::<SavedQueue>(&self.paths.queue_file()) else { return Vec::new() };
         let mut pp = Vec::new();
         let mut jobs = Vec::new();
         for sj in saved.jobs {
@@ -3069,6 +3078,7 @@ impl Engine {
     }
 
     pub fn save_history(&self) {
+        let _io = self.history_io.lock();
         let data = {
             let st = self.st.lock();
             serde_json::to_vec(&st.history)
@@ -3081,10 +3091,8 @@ impl Engine {
     }
 
     fn load_history(&self) {
-        if let Ok(data) = std::fs::read(self.paths.history_file()) {
-            if let Ok(h) = serde_json::from_slice::<Vec<HistoryEntry>>(&data) {
-                self.st.lock().history = h;
-            }
+        if let Some(h) = crate::store::read_or_aside::<Vec<HistoryEntry>>(&self.paths.history_file()) {
+            self.st.lock().history = h;
         }
     }
 

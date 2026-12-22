@@ -10,19 +10,26 @@ const ACCOUNT: &str = "secret-key";
 struct Keychain;
 
 impl Keychain {
-    fn entry() -> Option<keyring::Entry> {
-        keyring::Entry::new(SERVICE, ACCOUNT).ok()
+    fn entry() -> Result<keyring::Entry, String> {
+        keyring::Entry::new(SERVICE, ACCOUNT).map_err(|e| e.to_string())
     }
 }
 
 impl KeyStore for Keychain {
-    fn get(&self) -> Option<Vec<u8>> {
-        let s = Self::entry()?.get_password().ok()?;
-        base64::engine::general_purpose::STANDARD.decode(s).ok()
+    fn get(&self) -> Result<Option<Vec<u8>>, String> {
+        match Self::entry()?.get_password() {
+            Ok(s) => base64::engine::general_purpose::STANDARD.decode(s).map(Some).map_err(|e| e.to_string()),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            // Bloqueado, sin permiso, sin servicio…: puede que la clave esté y no se vea ahora.
+            Err(e) => {
+                crate::lwarn!("{}", t!("log.keychainFailed", error = e));
+                Err(e.to_string())
+            }
+        }
     }
 
     fn set(&self, key: &[u8]) -> bool {
-        let Some(e) = Self::entry() else { return false };
+        let Ok(e) = Self::entry() else { return false };
         e.set_password(&base64::engine::general_purpose::STANDARD.encode(key)).is_ok()
     }
 }

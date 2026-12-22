@@ -1,13 +1,21 @@
 //! Acceso a la interfaz web: un usuario con contraseña, creado en el primer arranque.
 //!
-//! `auth.json` (en la carpeta de datos, 600) guarda el usuario, el hash argon2 de la contraseña y
-//! la clave con la que se firman las cookies de sesión. La cookie lleva el usuario y su caducidad
-//! firmados con HMAC-SHA256, así que sobrevive a los reinicios sin guardar sesiones; cambiar la
-//! contraseña cambia la clave y cierra todas las sesiones.
+//! `auth.json` (en la carpeta de datos, 600) guarda el usuario, el hash argon2 de la contraseña, la
+//! clave con la que se firman las cookies de sesión y la clave de administración. La cookie lleva el
+//! usuario y su caducidad firmados con HMAC-SHA256, así que sobrevive a los reinicios sin guardar
+//! sesiones; cambiar la contraseña cambia la clave y cierra todas las sesiones.
+//!
+//! La clave de administración es la de la CLI y los scripts: con ella se puede todo, como desde la
+//! interfaz. La API key de los ajustes, la que se copia en Sonarr y Radarr, solo sirve para las APIs
+//! Newznab y SABnzbd.
+//!
+//! Si `auth.json` no se puede leer, el servidor no arranca: tratarlo como un primer arranque dejaría
+//! crear el usuario a cualquiera de la red.
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use argon2::Argon2;
 use base64::Engine as _;
 use hmac::{Hmac, Mac};
+use nebula_core::store;
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
@@ -24,6 +32,7 @@ struct Stored {
     username: String,
     password_hash: String,
     cookie_secret: String,
+    admin_key: String,
 }
 
 pub struct Auth {
@@ -49,11 +58,53 @@ fn salt() -> SaltString {
     SaltString::encode_b64(uuid::Uuid::new_v4().as_bytes()).expect("salt")
 }
 
+/// Dónde se guarda.
+pub fn file(data_dir: &Path) -> PathBuf {
+    data_dir.join("auth.json")
+}
+
+fn new_key() -> String {
+    format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple())
+}
+
+/// Compara sin que el tiempo diga cuánto se ha acertado.
+pub fn same_key(given: &str, key: &str) -> bool {
+    !key.is_empty() && given.len() == key.len() && given.bytes().zip(key.bytes()).fold(0u8, |a, (x, y)| a | (x ^ y)) == 0
+}
+
 impl Auth {
-    pub fn load(data_dir: &Path) -> Self {
-        let path = data_dir.join("auth.json");
-        let stored = std::fs::read(&path).ok().and_then(|v| serde_json::from_slice(&v).ok()).unwrap_or_default();
-        Auth { path, stored: RwLock::new(stored) }
+    pub fn load(data_dir: &Path) -> Result<Self, String> {
+        let path = file(data_dir);
+        let stored = match store::read_backed::<Stored>(&path) {
+            store::Stored::Ok(s) => s,
+            store::Stored::Missing => Stored::default(),
+            store::Stored::Restored(s, d) => {
+                store::notice(store::restored_message(&d));
+                s
+            }
+            store::Stored::Unreadable(d) => return Err(t!("server.authDamaged", path = path.display(), error = d.error)),
+        };
+        let auth = Auth { path, stored: RwLock::new(stored) };
+        // Desde el primer arranque hay clave de administración, para la CLI (`nebula status` dentro
+        // del contenedor), aunque todavía no haya usuario.
+        if auth.admin_key().is_empty() {
+            auth.renew_admin_key()?;
+        }
+        Ok(auth)
+    }
+
+    pub fn admin_key(&self) -> String {
+        self.stored.read().admin_key.clone()
+    }
+
+    /// Cambia la clave de administración: la anterior deja de valer.
+    pub fn renew_admin_key(&self) -> Result<String, String> {
+        let mut next = self.stored.read().clone();
+        next.admin_key = new_key();
+        self.save(&next)?;
+        let key = next.admin_key.clone();
+        *self.stored.write() = next;
+        Ok(key)
     }
 
     /// Falta crear el usuario (primer arranque).
@@ -68,16 +119,7 @@ impl Auth {
 
     fn save(&self, s: &Stored) -> Result<(), String> {
         let data = serde_json::to_vec_pretty(s).map_err(|e| e.to_string())?;
-        let tmp = self.path.with_extension("json.tmp");
-        let mut opts = std::fs::OpenOptions::new();
-        opts.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
-        use std::io::Write;
-        let mut f = opts.open(&tmp).map_err(|e| e.to_string())?;
-        f.write_all(&data).map_err(|e| e.to_string())?;
-        drop(f);
-        std::fs::rename(&tmp, &self.path).map_err(|e| e.to_string())
+        store::write_backed(&self.path, &data, true)
     }
 
     /// Crea (o cambia) el usuario y la contraseña. Cierra las sesiones que hubiera.
@@ -90,7 +132,7 @@ impl Auth {
             return Err(t!("server.auth.short", n = MIN_PASSWORD));
         }
         let hash = Argon2::default().hash_password(password.as_bytes(), &salt()).map_err(|e| e.to_string())?.to_string();
-        let next = Stored { username: username.to_string(), password_hash: hash, cookie_secret: random_secret() };
+        let next = Stored { username: username.to_string(), password_hash: hash, cookie_secret: random_secret(), admin_key: self.admin_key() };
         self.save(&next)?;
         *self.stored.write() = next;
         Ok(())
@@ -160,8 +202,11 @@ mod tests {
     #[test]
     fn setup_login_and_sessions() {
         let dir = temp();
-        let a = Auth::load(&dir);
+        let a = Auth::load(&dir).unwrap();
         assert!(a.needs_setup());
+        // Ya hay clave de administración, que no cambia ni al crear el usuario ni al reiniciar.
+        let key = a.admin_key();
+        assert_eq!(key.len(), 64);
         assert!(a.set("admin", "corta").is_err());
         a.set("admin", "una contraseña larga").unwrap();
         assert!(!a.needs_setup());
@@ -171,16 +216,39 @@ mod tests {
         assert!(a.verify(&c));
         assert!(!a.verify(&c.replace('.', ".x")));
         // Se conserva al reiniciar…
-        let b = Auth::load(&dir);
+        let b = Auth::load(&dir).unwrap();
         assert!(b.verify(&c) && b.check("admin", "una contraseña larga"));
+        assert_eq!(b.admin_key(), key);
         // …y cambiar la contraseña cierra las sesiones.
         b.set("admin", "la nueva contraseña").unwrap();
         assert!(!b.verify(&c));
+        assert_eq!(b.admin_key(), key);
+        assert_ne!(b.renew_admin_key().unwrap(), key);
+        assert!(b.check("admin", "la nueva contraseña"));
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(std::fs::metadata(dir.join("auth.json")).unwrap().permissions().mode() & 0o777, 0o600);
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_damaged_file_does_not_reopen_the_setup() {
+        let dir = temp();
+        std::fs::write(file(&dir), b"{\"username\":\"adm").unwrap();
+        assert!(Auth::load(&dir).is_err());
+        // Sigue ahí, por si se puede arreglar a mano.
+        assert_eq!(std::fs::read(file(&dir)).unwrap(), b"{\"username\":\"adm");
+        // Con copia de la versión anterior, se recupera sola.
+        std::fs::remove_file(file(&dir)).unwrap();
+        let a = Auth::load(&dir).unwrap();
+        a.set("admin", "una contraseña larga").unwrap();
+        let key = a.renew_admin_key().unwrap();
+        std::fs::write(file(&dir), b"").unwrap();
+        let b = Auth::load(&dir).unwrap();
+        assert!(!b.needs_setup() && b.check("admin", "una contraseña larga"));
+        assert_ne!(b.admin_key(), key);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

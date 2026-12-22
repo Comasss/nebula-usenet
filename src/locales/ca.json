@@ -1264,7 +1264,10 @@
     "sevenZipPath": "Programa 7-Zip",
     "toolFound": "Es fa servir {path}. Deixa-ho buit per buscar-lo sol.",
     "toolMissing": "No es troba ({path}). Instal·la'l o indica on és: sense ell les baixades no es reparen ni es descomprimeixen.",
-    "notFound": "No trobat"
+    "notFound": "No trobat",
+    "adminKey": "Clau d'administració",
+    "adminKeyDesc": "Per a la línia d'ordres i els teus scripts (capçalera X-Api-Key). Permet fer-ho tot i veure les teves contrasenyes: a Sonarr i Radarr posa-hi l'API key de la secció API.",
+    "adminKeyRenewed": "Nova clau d'administració: actualitza-la a la CLI i als teus scripts."
   },
   "sched": {
     "pause": "Pausar la cua",

@@ -1243,7 +1243,10 @@
     "sevenZipPath": "7-Zip プログラム",
     "toolFound": "{path} を使用中。空欄にすると自動で探します。",
     "toolMissing": "見つかりません({path})。インストールするか場所を指定してください。ないとダウンロードの修復や展開ができません。",
-    "notFound": "見つかりません"
+    "notFound": "見つかりません",
+    "adminKey": "管理キー",
+    "adminKeyDesc": "コマンドラインとスクリプト用（X-Api-Key ヘッダー）。すべての操作とパスワードの閲覧ができます。Sonarr や Radarr には API セクションの API キーを使ってください。",
+    "adminKeyRenewed": "新しい管理キーです：CLI とスクリプトで更新してください。"
   },
   "sched": {
     "pause": "キューを一時停止",

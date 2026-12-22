@@ -70,6 +70,9 @@ impl Engine {
         if !pending.is_empty() {
             crate::bus::emit(crate::bus::Event::OpenItems(pending));
         }
+        for msg in crate::store::take_notices() {
+            self.toast("error", msg);
+        }
         first
     }
 

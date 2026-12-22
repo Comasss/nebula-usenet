@@ -10,6 +10,7 @@ mod rpc;
 use clap::Parser;
 use nebula_core::config::{AppPaths, Settings};
 use nebula_core::engine::Engine;
+use nebula_core::store::{self, Stored};
 use nebula_core::{i18n, logger, Headless};
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -114,13 +115,34 @@ async fn main() {
     if let Some(d) = &args.download_dir {
         std::env::set_var("NEBULA_DOWNLOAD_DIR", d);
     }
-    let first_run = !paths.config_file().exists();
-    let mut settings = Settings::load(&paths);
+    // Unos ajustes o un usuario que no se pueden leer no son un primer arranque: se para aquí, sin
+    // tocar nada, en vez de empezar de cero encima de ellos.
+    let refuse = |msg: String| -> ! {
+        lerror!("{}", msg);
+        std::process::exit(1);
+    };
+    i18n::set(i18n::system_language());
+    let mut first_run = false;
+    let mut settings = match Settings::load(&paths) {
+        Stored::Ok(s) => s,
+        Stored::Missing => {
+            first_run = true;
+            Settings::default()
+        }
+        Stored::Restored(s, d) => {
+            store::notice(store::restored_message(&d));
+            s
+        }
+        Stored::Unreadable(d) => refuse(t!("server.configDamaged", path = d.path.display(), error = d.error)),
+    };
+    let auth = match auth::Auth::load(&paths.data) {
+        Ok(a) => a,
+        Err(e) => refuse(e),
+    };
     if settings.language.is_empty() || !i18n::set(&settings.language) {
         i18n::set(i18n::system_language());
     }
-    // La API key sirve también para la CLI (`nebula status` dentro del contenedor): que siempre
-    // haya una, aunque la API para Sonarr/Radarr siga apagada hasta que se active en Ajustes.
+    // Que siempre haya una API key que copiar en Sonarr y Radarr.
     let new_key = settings.api_key.trim().is_empty();
     if new_key {
         settings.api_key = uuid::Uuid::new_v4().simple().to_string();
@@ -150,7 +172,6 @@ async fn main() {
     let engine = Engine::new(Arc::new(Headless), paths.clone(), settings);
     engine.start();
     nebula_core::rss::start(engine.clone());
-    let auth = auth::Auth::load(&paths.data);
     linfo!("{}", t!("log.server.data", path = paths.data.display()));
     let shown = if addr.ip().is_unspecified() { format!("http://localhost:{}", addr.port()) } else { format!("http://{}", addr) };
     linfo!("{}", t!("log.server.listening", url = shown));

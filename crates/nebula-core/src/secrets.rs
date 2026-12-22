@@ -7,6 +7,7 @@
 //!   lo guardado antes en base64 se sigue leyendo y se cifra al volver a guardar.
 //!   La app de escritorio guarda esa clave en el llavero del sistema (Llavero de macOS, libsecret
 //!   en Linux) con [`set_key_store`]; el archivo queda solo como reserva si el llavero no funciona.
+//!   Un llavero que falla (bloqueado) no es un llavero vacío: su clave no se sustituye.
 use base64::Engine as _;
 #[cfg(not(any(windows, target_os = "android")))]
 use std::path::{Path, PathBuf};
@@ -95,7 +96,8 @@ const PREFIX: &str = "v1:";
 
 /// Un llavero del sistema donde guardar la clave en vez de en `secret.key`.
 pub trait KeyStore: Send + Sync {
-    fn get(&self) -> Option<Vec<u8>>;
+    /// La clave guardada, `None` si no hay ninguna, o el error si no se puede saber.
+    fn get(&self) -> Result<Option<Vec<u8>>, String>;
     fn set(&self, key: &[u8]) -> bool;
 }
 
@@ -110,36 +112,51 @@ pub fn set_key_store(store: Box<dyn KeyStore>) {
     let _ = store;
 }
 
-/// La clave de `secret.key`, creada (600) la primera vez.
+/// Las claves: con `main` se cifra; `old` solo sirve para descifrar.
 #[cfg(not(any(windows, target_os = "android")))]
-fn key() -> Option<[u8; 32]> {
-    static KEY: OnceLock<Option<[u8; 32]>> = OnceLock::new();
-    *KEY.get_or_init(|| {
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Keys {
+    main: [u8; 32],
+    old: Option<[u8; 32]>,
+}
+
+/// La clave de `secret.key`, creada (600) la primera vez, o la del llavero.
+#[cfg(not(any(windows, target_os = "android")))]
+fn keys() -> Option<Keys> {
+    static KEYS: OnceLock<Option<Keys>> = OnceLock::new();
+    *KEYS.get_or_init(|| {
         let file = KEY_DIR.get()?.join("secret.key");
         match STORE.get() {
             Some(store) => with_store(store.as_ref(), &file),
-            None => load_or_create(&file),
+            None => Some(Keys { main: load_or_create(&file)?, old: None }),
         }
     })
 }
 
 /// La clave con llavero: la del llavero si hay; si no, la del archivo (o una nueva) pasa al
 /// llavero, y el archivo se borra solo cuando se ha comprobado que el llavero la devuelve igual.
-/// Si el llavero falla, todo sigue con el archivo como antes.
+/// Si el llavero falla, todo sigue con el archivo y al llavero no se le toca lo que tenga.
 #[cfg(not(any(windows, target_os = "android")))]
-fn with_store(store: &dyn KeyStore, file: &Path) -> Option<[u8; 32]> {
-    if let Some(k) = store.get().and_then(|v| <[u8; 32]>::try_from(v).ok()) {
-        // Un archivo que sobró de antes, con la misma clave: ya no hace falta.
-        if std::fs::read(file).ok().as_deref() == Some(&k[..]) {
-            let _ = std::fs::remove_file(file);
+fn with_store(store: &dyn KeyStore, file: &Path) -> Option<Keys> {
+    match store.get().map(|k| k.map(<[u8; 32]>::try_from)) {
+        Ok(Some(Ok(main))) => {
+            let on_file = std::fs::read(file).ok().and_then(|v| <[u8; 32]>::try_from(v).ok());
+            if on_file == Some(main) {
+                // Un archivo que sobró de antes, con la misma clave: ya no hace falta.
+                let _ = std::fs::remove_file(file);
+            }
+            // Con otra, es de cuando falló el llavero: lo que se cifró entonces aún se puede leer.
+            Some(Keys { main, old: on_file.filter(|k| *k != main) })
         }
-        return Some(k);
+        Ok(None) => {
+            let k = load_or_create(file)?;
+            if store.set(&k) && store.get().is_ok_and(|v| v.as_deref() == Some(&k[..])) {
+                let _ = std::fs::remove_file(file);
+            }
+            Some(Keys { main: k, old: None })
+        }
+        Ok(Some(Err(_))) | Err(_) => Some(Keys { main: load_or_create(file)?, old: None }),
     }
-    let k = load_or_create(file)?;
-    if store.set(&k) && store.get().as_deref() == Some(&k[..]) {
-        let _ = std::fs::remove_file(file);
-    }
-    Some(k)
 }
 
 #[cfg(not(any(windows, target_os = "android")))]
@@ -173,9 +190,9 @@ pub fn protect(plain: &str) -> Option<String> {
     use chacha20poly1305::aead::{Aead, KeyInit};
     use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
     let b64 = base64::engine::general_purpose::STANDARD;
-    let Some(k) = key() else { return Some(b64.encode(plain.as_bytes())) };
+    let Some(k) = keys() else { return Some(b64.encode(plain.as_bytes())) };
     let nonce: [u8; 12] = uuid::Uuid::new_v4().as_bytes()[..12].try_into().ok()?;
-    let ct = ChaCha20Poly1305::new(Key::from_slice(&k)).encrypt(Nonce::from_slice(&nonce), plain.as_bytes()).ok()?;
+    let ct = ChaCha20Poly1305::new(Key::from_slice(&k.main)).encrypt(Nonce::from_slice(&nonce), plain.as_bytes()).ok()?;
     let mut out = nonce.to_vec();
     out.extend_from_slice(&ct);
     Some(format!("{}{}", PREFIX, b64.encode(out)))
@@ -194,8 +211,9 @@ pub fn unprotect(enc: &str) -> Option<String> {
     if data.len() < 12 {
         return None;
     }
-    let plain = ChaCha20Poly1305::new(Key::from_slice(&key()?)).decrypt(Nonce::from_slice(&data[..12]), &data[12..]).ok()?;
-    String::from_utf8(plain).ok()
+    let k = keys()?;
+    let open = |key: &[u8; 32]| ChaCha20Poly1305::new(Key::from_slice(key)).decrypt(Nonce::from_slice(&data[..12]), &data[12..]).ok();
+    String::from_utf8(open(&k.main).or_else(|| open(k.old.as_ref()?))?).ok()
 }
 
 #[cfg(all(test, not(any(windows, target_os = "android"))))]
@@ -215,26 +233,44 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&dir);
         // Con llavero: el archivo pasa al llavero y se borra; después sale del llavero.
-        struct Mem(std::sync::Mutex<Option<Vec<u8>>>, bool);
+        struct Mem {
+            key: std::sync::Mutex<Option<Vec<u8>>>,
+            works: bool,
+            locked: bool,
+        }
+        let mem = |works, locked| Mem { key: Default::default(), works, locked };
         impl KeyStore for Mem {
-            fn get(&self) -> Option<Vec<u8>> {
-                self.0.lock().unwrap().clone()
+            fn get(&self) -> Result<Option<Vec<u8>>, String> {
+                if self.locked {
+                    return Err("bloqueado".into());
+                }
+                Ok(self.key.lock().unwrap().clone())
             }
             fn set(&self, key: &[u8]) -> bool {
-                if self.1 {
-                    *self.0.lock().unwrap() = Some(key.to_vec());
+                if self.works {
+                    *self.key.lock().unwrap() = Some(key.to_vec());
                 }
-                self.1
+                self.works
             }
         }
+        let only = |main| Some(Keys { main, old: None });
         let k = load_or_create(&path).unwrap();
-        let ok = Mem(Default::default(), true);
-        assert_eq!(with_store(&ok, &path), Some(k));
+        let mut ok = mem(true, false);
+        assert_eq!(with_store(&ok, &path), only(k));
         assert!(!path.exists());
-        assert_eq!(with_store(&ok, &path), Some(k));
+        assert_eq!(with_store(&ok, &path), only(k));
+        // El llavero está bloqueado: se usa un archivo, sin cambiar la clave que guarda el llavero…
+        ok.locked = true;
+        let k3 = with_store(&ok, &path).unwrap().main;
+        assert!(path.exists() && k3 != k);
+        assert_eq!(ok.key.lock().unwrap().as_deref(), Some(&k[..]));
+        // …y al desbloquearlo manda la suya, pero la del archivo sigue sirviendo para leer.
+        ok.locked = false;
+        assert_eq!(with_store(&ok, &path), Some(Keys { main: k, old: Some(k3) }));
+        let _ = std::fs::remove_file(&path);
         // Un llavero que no guarda: el archivo se queda.
-        let broken = Mem(Default::default(), false);
-        let k2 = with_store(&broken, &path).unwrap();
+        let broken = mem(false, false);
+        let k2 = with_store(&broken, &path).unwrap().main;
         assert!(path.exists());
         assert_eq!(load_or_create(&path), Some(k2));
         let _ = std::fs::remove_dir_all(&dir);

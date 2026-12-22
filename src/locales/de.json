@@ -1264,7 +1264,10 @@
     "sevenZipPath": "7-Zip-Programm",
     "toolFound": "Verwendet {path}. Leer lassen, um es automatisch zu suchen.",
     "toolMissing": "Nicht gefunden ({path}). Installiere es oder gib den Pfad an: ohne es werden Downloads weder repariert noch entpackt.",
-    "notFound": "Nicht gefunden"
+    "notFound": "Nicht gefunden",
+    "adminKey": "Admin-Schlüssel",
+    "adminKeyDesc": "Für die Befehlszeile und deine Skripte (X-Api-Key-Header). Damit geht alles, auch das Anzeigen deiner Passwörter: Verwende in Sonarr und Radarr den API-Schlüssel aus dem Bereich API.",
+    "adminKeyRenewed": "Neuer Admin-Schlüssel: Aktualisiere ihn in der CLI und in deinen Skripten."
   },
   "sched": {
     "pause": "Warteschlange pausieren",

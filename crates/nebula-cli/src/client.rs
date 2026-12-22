@@ -1,5 +1,5 @@
-//! Cliente de la API de nebula-server: `POST /api/v1/invoke/<comando>` con la API key en
-//! `X-Api-Key`, los mismos comandos que usa la interfaz web.
+//! Cliente de la API de nebula-server: `POST /api/v1/invoke/<comando>` con la clave de
+//! administración en `X-Api-Key`, los mismos comandos que usa la interfaz web.
 use crate::{Fail, Res};
 use serde_json::Value;
 

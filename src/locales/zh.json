@@ -1243,7 +1243,10 @@
     "sevenZipPath": "7-Zip 程序",
     "toolFound": "正在使用 {path}。留空则自动查找。",
     "toolMissing": "未找到({path})。请安装或指定位置:缺少它将无法修复或解压下载。",
-    "notFound": "未找到"
+    "notFound": "未找到",
+    "adminKey": "管理密钥",
+    "adminKeyDesc": "用于命令行和您的脚本（X-Api-Key 标头）。它可以执行所有操作并查看您的密码：在 Sonarr 和 Radarr 中请使用 API 部分的 API 密钥。",
+    "adminKeyRenewed": "新的管理密钥：请在 CLI 和您的脚本中更新。"
   },
   "sched": {
     "pause": "暂停队列",

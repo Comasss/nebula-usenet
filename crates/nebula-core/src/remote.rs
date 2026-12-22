@@ -118,6 +118,9 @@ struct Device {
     name: String,
     /// Token en base64. En disco va protegido como las contraseñas (DPAPI en Windows).
     token: String,
+    /// El token cifrado cuando no se ha podido descifrar (llavero bloqueado): no se pierde al guardar.
+    #[serde(skip)]
+    locked: String,
     paired_at: u64,
     last_seen: u64,
 }
@@ -129,6 +132,8 @@ struct Pc {
     name: String,
     addr: String,
     token: String,
+    #[serde(skip)]
+    locked: String,
     paired_at: u64,
 }
 
@@ -146,15 +151,16 @@ static STORE: LazyLock<Mutex<(Option<PathBuf>, Store)>> = LazyLock::new(|| Mutex
 /// Carga los emparejamientos de `data/remote.json`.
 pub fn init(data: &std::path::Path) {
     let path = data.join("remote.json");
-    let mut s: Store = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-    for d in &mut s.devices {
-        d.token = crate::secrets::unprotect(&d.token).unwrap_or_default();
-    }
-    for p in &mut s.pcs {
-        p.token = crate::secrets::unprotect(&p.token).unwrap_or_default();
-    }
+    let mut s: Store = crate::store::read_backed(&path).or_aside().unwrap_or_default();
     s.devices.retain(|d| !d.token.is_empty());
     s.pcs.retain(|p| !p.token.is_empty());
+    let tokens = s.devices.iter_mut().map(|d| (&mut d.token, &mut d.locked)).chain(s.pcs.iter_mut().map(|p| (&mut p.token, &mut p.locked)));
+    for (token, locked) in tokens {
+        match crate::secrets::unprotect(token) {
+            Some(t) => *token = t,
+            None => *locked = std::mem::take(token),
+        }
+    }
     let fresh = s.id.is_empty();
     if fresh {
         s.id = crate::util::new_id();
@@ -171,14 +177,23 @@ fn save() {
         (g.0.clone(), g.1.clone())
     };
     let Some(path) = path else { return };
-    for d in &mut disk.devices {
-        d.token = crate::secrets::protect(&d.token).unwrap_or_default();
-    }
-    for p in &mut disk.pcs {
-        p.token = crate::secrets::protect(&p.token).unwrap_or_default();
+    let tokens = disk.devices.iter_mut().map(|d| (&mut d.token, &d.locked)).chain(disk.pcs.iter_mut().map(|p| (&mut p.token, &p.locked)));
+    for (token, locked) in tokens {
+        *token = if !locked.is_empty() {
+            locked.clone()
+        } else {
+            match crate::secrets::protect(token) {
+                Some(t) => t,
+                None => {
+                    // Mejor el archivo de antes que uno sin los emparejamientos.
+                    crate::lerror!("{}", t!("err.encrypt"));
+                    return;
+                }
+            }
+        };
     }
     if let Ok(json) = serde_json::to_string_pretty(&disk) {
-        if let Err(e) = crate::config::write_atomic(&path, json.as_bytes()) {
+        if let Err(e) = crate::store::write_backed(&path, json.as_bytes(), true) {
             crate::lerror!("{}", e);
         }
     }
@@ -556,6 +571,7 @@ async fn serve_pair(e: &Arc<Engine>, mut sock: TcpStream, hello: &Value, peer: S
             id: device,
             name: name.clone(),
             token: b64().encode(token),
+            locked: String::new(),
             paired_at: crate::util::now_secs(),
             last_seen: crate::util::now_secs(),
         });
@@ -1033,7 +1049,7 @@ pub async fn pair(addr: &str, name: &str) -> Result<PcView, String> {
     }
     let sealed = done["box"].as_str().and_then(|s| b64().decode(s).ok()).ok_or_else(|| t!("remote.protocol"))?;
     let token = Cipher::new(&pair_box_key(&shared)).open(&sealed).ok_or_else(|| t!("remote.protocol"))?;
-    let pc = Pc { id: pc_id, name: pc_name, addr, token: b64().encode(token), paired_at: crate::util::now_secs() };
+    let pc = Pc { id: pc_id, name: pc_name, addr, token: b64().encode(token), locked: String::new(), paired_at: crate::util::now_secs() };
     {
         let mut g = STORE.lock();
         g.1.pcs.retain(|p| p.id != pc.id);
@@ -1503,7 +1519,7 @@ mod tests {
         let found = discover(Duration::from_millis(1500)).await;
         println!("encontrados: {:?}", found);
         let f = found.first().expect("ningún PC");
-        let pc = Pc { id: f.id.clone(), name: f.name.clone(), addr: f.addr.clone(), token: token.clone(), paired_at: 0 };
+        let pc = Pc { id: f.id.clone(), name: f.name.clone(), addr: f.addr.clone(), token: token.clone(), ..Default::default() };
         let q = call_once(&pc, "get_queue", Value::Null).await.unwrap();
         assert!(q["jobs"].is_array(), "{}", q);
         let nzb = std::fs::read(std::env::var("NEBULA_LIVE_NZB").unwrap()).unwrap();

@@ -1264,7 +1264,10 @@
     "sevenZipPath": "Programma 7-Zip",
     "toolFound": "In uso {path}. Lascia vuoto per cercarlo automaticamente.",
     "toolMissing": "Non trovato ({path}). Installalo o indica dove si trova: senza, i download non vengono riparati né estratti.",
-    "notFound": "Non trovato"
+    "notFound": "Non trovato",
+    "adminKey": "Chiave di amministrazione",
+    "adminKeyDesc": "Per la riga di comando e i tuoi script (intestazione X-Api-Key). Permette di fare tutto e di vedere le tue password: in Sonarr e Radarr usa la chiave API della sezione API.",
+    "adminKeyRenewed": "Nuova chiave di amministrazione: aggiornala nella CLI e nei tuoi script."
   },
   "sched": {
     "pause": "Metti in pausa la coda",

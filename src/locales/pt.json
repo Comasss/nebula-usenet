@@ -1264,7 +1264,10 @@
     "sevenZipPath": "Programa 7-Zip",
     "toolFound": "A usar {path}. Deixa vazio para o procurar automaticamente.",
     "toolMissing": "Não encontrado ({path}). Instala-o ou indica onde está: sem ele as transferências não são reparadas nem extraídas.",
-    "notFound": "Não encontrado"
+    "notFound": "Não encontrado",
+    "adminKey": "Chave de administração",
+    "adminKeyDesc": "Para a linha de comandos e os seus scripts (cabeçalho X-Api-Key). Permite fazer tudo e ver as suas palavras-passe: no Sonarr e no Radarr use a API key da secção API.",
+    "adminKeyRenewed": "Nova chave de administração: atualize-a na CLI e nos seus scripts."
   },
   "sched": {
     "pause": "Pausar a fila",

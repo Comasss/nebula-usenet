@@ -19,7 +19,7 @@ fn file(paths: &AppPaths) -> std::path::PathBuf {
 }
 
 pub fn load(paths: &AppPaths) -> HashMap<String, QuotaUse> {
-    std::fs::read(file(paths)).ok().and_then(|d| serde_json::from_slice(&d).ok()).unwrap_or_default()
+    crate::store::read_or_aside(&file(paths)).unwrap_or_default()
 }
 
 pub fn save(paths: &AppPaths, q: &HashMap<String, QuotaUse>) {

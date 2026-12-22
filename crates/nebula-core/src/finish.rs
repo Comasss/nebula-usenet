@@ -758,7 +758,7 @@ mod tests {
         s.save(&paths).unwrap();
         let raw = std::fs::read_to_string(paths.config_file()).unwrap();
         assert!(!raw.contains("secreto"), "{}", raw);
-        let back = Settings::load(&paths);
+        let crate::store::Stored::Ok(back) = Settings::load(&paths) else { panic!("no se lee") };
         assert_eq!(back.finish_actions[0].token, "123:secreto");
         assert_eq!(back.finish_actions[1].url, "https://discord.com/api/webhooks/1/secreto");
         assert!(back.finish_actions[0].token_enc.is_empty());
