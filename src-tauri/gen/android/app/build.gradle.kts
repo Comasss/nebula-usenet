@@ -95,6 +95,9 @@ dependencies {
     implementation("androidx.activity:activity-ktx:1.10.1")
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.lifecycle:lifecycle-process:2.10.0")
+    // El lector de QR, dentro de la app. El del complemento de Tauri lo descarga Google Play la primera
+    // vez que se abre la cámara (hasta entonces no lee nada) y no va en móviles sin servicios de Google.
+    implementation("com.google.mlkit:barcode-scanning:17.3.0")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.1.4")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.0")
