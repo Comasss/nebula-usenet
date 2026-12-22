@@ -972,7 +972,8 @@
     "fetching": "Einstellungen werden vom anderen Gerät geladen…",
     "fullQr": "Klappt nicht oder kein WLAN? Vollständigen QR-Code zeigen",
     "lanQr": "Zurück zum kleinen QR-Code",
-    "fullHint": "Die Einstellungen stecken im Code: Er funktioniert ohne WLAN und mit Nebula-Versionen vor 1.13. Halte die Kamera nah heran, damit sie ihn lesen kann."
+    "fullHint": "Die Einstellungen stecken im Code: Er funktioniert ohne WLAN und mit Nebula-Versionen vor 1.13. Halte die Kamera nah heran, damit sie ihn lesen kann.",
+    "tryFull": "Klappt es weiterhin nicht, tippe auf dem anderen Gerät auf „Vollständigen QR-Code zeigen“ und scanne ihn: Er enthält die Einstellungen und braucht kein WLAN."
   },
   "remote": {
     "mobileTitle": "PC steuern",

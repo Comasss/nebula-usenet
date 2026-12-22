@@ -57,7 +57,10 @@
           <div class="qr-box"><div class="spinner"></div></div>
           <p class="hint">{t('transfer.fetching')}</p>
         {/if}
-        {#if tr.error}<div class="alert err"><Icon name="alert-triangle" size={15} /> <span>{tr.error}</span></div>{/if}
+        {#if tr.error}
+          <div class="alert err"><Icon name="alert-triangle" size={15} /> <span>{tr.error}</span></div>
+          <p class="hint tip">{t('transfer.tryFull')}</p>
+        {/if}
       {:else if tr.mode === 'paste'}
         <p class="hint left">{t('transfer.pasteDesc')}</p>
         <!-- svelte-ignore a11y_autofocus -->
@@ -124,6 +127,7 @@
   .swap:hover { text-decoration: underline; }
   .hint { margin: 14px 0 0; text-align: center; color: var(--text-2); font-size: 13px; }
   .hint.left { text-align: left; margin: 0 0 12px; }
+  .hint.tip { text-align: left; }
   .hint.small { font-size: 12px; color: var(--muted); margin-top: 6px; }
   .alert { margin-top: 12px; }
   .waiting { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 10px 0 0; font-size: 13px; color: var(--accent-2); }
