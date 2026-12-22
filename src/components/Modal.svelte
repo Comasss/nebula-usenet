@@ -1,4 +1,10 @@
+<script module>
+  // Ventanas abiertas, de abajo arriba: Escape (y el botón Atrás de Android) cierra solo la de encima.
+  const opened = [];
+</script>
+
 <script>
+  import { onMount } from 'svelte';
   import { t } from '../lib/i18n.svelte.js';
   import { fade, scale } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
@@ -24,8 +30,14 @@
     return { duration: d(280), easing: cubicOut, css: (t) => `transform: translateY(${(1 - t) * 100}%)` };
   }
 
+  const me = {};
+  onMount(() => {
+    opened.push(me);
+    return () => opened.splice(opened.indexOf(me), 1);
+  });
+
   function onkey(e) {
-    if (e.key === 'Escape' && dismissable && onclose) {
+    if (e.key === 'Escape' && opened.at(-1) === me && dismissable && onclose) {
       e.stopPropagation();
       onclose();
     }

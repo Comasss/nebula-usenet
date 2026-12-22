@@ -57,16 +57,21 @@ fn error(status: StatusCode, msg: impl Into<String>) -> Response {
     (status, Json(json!({ "error": msg.into() }))).into_response()
 }
 
-/// Sesión de la interfaz (cookie) o la API key de Nebula en `X-Api-Key` (CLI, scripts).
-fn authorized(st: &AppState, headers: &HeaderMap) -> bool {
+/// Sesión de la interfaz (cookie) o la clave de administración en `X-Api-Key` (CLI, scripts). La
+/// API key de Sonarr y Radarr no vale: desde aquí se ven las contraseñas, se cambian los ajustes y
+/// se eligen programas que ejecutar, y esa clave viaja en cada enlace de descarga.
+fn authorize(st: &AppState, headers: &HeaderMap) -> Result<(), Response> {
     if let Some(c) = headers.get(header::COOKIE).and_then(|v| v.to_str().ok()).and_then(|h| auth::cookie_value(h, auth::COOKIE)) {
         if st.auth.verify(c) {
-            return true;
+            return Ok(());
         }
     }
-    let key = st.engine.settings.read().api_key.trim().to_string();
     let given = headers.get("x-api-key").and_then(|v| v.to_str().ok()).unwrap_or("").trim();
-    !key.is_empty() && given.len() == key.len() && given.bytes().zip(key.bytes()).fold(0u8, |a, (x, y)| a | (x ^ y)) == 0
+    if auth::same_key(given, &st.auth.admin_key()) {
+        return Ok(());
+    }
+    let limited = auth::same_key(given, st.engine.settings.read().api_key.trim());
+    Err(error(StatusCode::UNAUTHORIZED, if limited { t!("server.auth.limitedKey") } else { t!("server.auth.required") }))
 }
 
 fn session_cookie(value: &str, max_age: u64) -> HeaderValue {
@@ -81,7 +86,7 @@ async fn health() -> Json<Value> {
 // ---- Acceso ----
 
 async fn auth_status(State(st): State<S>, headers: HeaderMap) -> Json<Value> {
-    let ok = !st.auth.needs_setup() && authorized(&st, &headers);
+    let ok = !st.auth.needs_setup() && authorize(&st, &headers).is_ok();
     Json(json!({
         "needsSetup": st.auth.needs_setup(),
         "user": if ok { Some(st.auth.username()) } else { None },
@@ -147,8 +152,8 @@ struct PasswordChange {
 // ---- Comandos ----
 
 async fn invoke(State(st): State<S>, Path(cmd): Path<String>, headers: HeaderMap, body: Bytes) -> Response {
-    if !authorized(&st, &headers) {
-        return error(StatusCode::UNAUTHORIZED, t!("server.auth.required"));
+    if let Err(no) = authorize(&st, &headers) {
+        return no;
     }
     let e = &st.engine;
     let res = match cmd.as_str() {
@@ -168,6 +173,8 @@ async fn invoke(State(st): State<S>, Path(cmd): Path<String>, headers: HeaderMap
             Ok(_) => Err(t!("server.auth.badCurrent")),
             Err(err) => Err(err.to_string()),
         },
+        "auth_admin_key" => Ok(Value::from(st.auth.admin_key())),
+        "auth_renew_admin_key" => st.auth.renew_admin_key().map(Value::from),
         _ => {
             let args: Value = if body.is_empty() { Value::Null } else { serde_json::from_slice(&body).unwrap_or(Value::Null) };
             crate::rpc::call(e, &cmd, &args).await
@@ -182,8 +189,8 @@ async fn invoke(State(st): State<S>, Path(cmd): Path<String>, headers: HeaderMap
 // ---- Eventos ----
 
 async fn events_ws(State(st): State<S>, headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
-    if !authorized(&st, &headers) {
-        return error(StatusCode::UNAUTHORIZED, t!("server.auth.required"));
+    if let Err(no) = authorize(&st, &headers) {
+        return no;
     }
     ws.on_upgrade(forward_ws)
 }
@@ -211,8 +218,8 @@ async fn forward_ws(mut socket: WebSocket) {
 }
 
 async fn events_sse(State(st): State<S>, headers: HeaderMap) -> Response {
-    if !authorized(&st, &headers) {
-        return error(StatusCode::UNAUTHORIZED, t!("server.auth.required"));
+    if let Err(no) = authorize(&st, &headers) {
+        return no;
     }
     let rx = nebula_core::bus::subscribe();
     let stream = futures_util::stream::unfold(rx, |mut rx| async move {
@@ -289,7 +296,7 @@ mod tests {
         let paths = AppPaths::with(dir.clone(), dir.join("tools"));
         let settings = Settings { api_key: "clave123".into(), ..Default::default() };
         let engine = Engine::new(Arc::new(nebula_core::Headless), paths, settings);
-        let st = Arc::new(AppState { engine, auth: Auth::load(&dir) });
+        let st = Arc::new(AppState { engine, auth: Auth::load(&dir).unwrap() });
         let r = router(st.clone()).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 9))));
         (r, st, dir)
     }
@@ -307,7 +314,7 @@ mod tests {
 
     #[tokio::test]
     async fn setup_login_and_invoke() {
-        let (r, _st, dir) = app();
+        let (r, st, dir) = app();
         let json_ct = ("content-type", "application/json");
         let (s, _, v) = send(&r, "GET", "/health", &[], "").await;
         assert_eq!((s, v["status"].as_str()), (StatusCode::OK, Some("ok")));
@@ -328,10 +335,23 @@ mod tests {
         assert!(v["jobs"].is_array());
         let (_, _, v) = send(&r, "GET", "/api/v1/auth", &[("cookie", &cookie)], "").await;
         assert_eq!(v["user"], "admin");
-        // Con la API key también (CLI, scripts).
-        let (s, _, _) = send(&r, "POST", "/api/v1/invoke/get_history", &[("x-api-key", "clave123")], "").await;
+        // Con la clave de administración también (CLI, scripts); con la API key de Sonarr, que viaja
+        // en cada enlace de descarga, no se ven los ajustes ni se cambia nada.
+        let admin = st.auth.admin_key();
+        let (s, _, _) = send(&r, "POST", "/api/v1/invoke/get_history", &[("x-api-key", &admin)], "").await;
         assert_eq!(s, StatusCode::OK);
-        let (s, _, _) = send(&r, "POST", "/api/v1/invoke/get_history", &[("x-api-key", "mala")], "").await;
+        for (key, msg) in [("mala", t!("server.auth.required")), ("", t!("server.auth.required")), ("clave123", t!("server.auth.limitedKey"))] {
+            for cmd in ["get_settings", "save_settings", "patch_settings", "finish_test", "auth_admin_key"] {
+                let (s, _, v) = send(&r, "POST", &format!("/api/v1/invoke/{}", cmd), &[("x-api-key", key)], "").await;
+                assert_eq!((s, v["error"].as_str()), (StatusCode::UNAUTHORIZED, Some(msg.as_str())), "{} con «{}»", cmd, key);
+            }
+            let (s, _, _) = send(&r, "GET", "/api/v1/events/sse", &[("x-api-key", key)], "").await;
+            assert_eq!(s, StatusCode::UNAUTHORIZED);
+        }
+        // Se puede cambiar, y la de antes deja de valer.
+        let (_, _, v) = send(&r, "POST", "/api/v1/invoke/auth_renew_admin_key", &[("cookie", &cookie)], "").await;
+        assert_eq!(v.as_str(), Some(st.auth.admin_key().as_str()));
+        let (s, _, _) = send(&r, "POST", "/api/v1/invoke/get_history", &[("x-api-key", &admin)], "").await;
         assert_eq!(s, StatusCode::UNAUTHORIZED);
         // Argumentos en camelCase como en la app, y errores con su texto.
         let (s, _, v) = send(&r, "POST", "/api/v1/invoke/remove_job", &[("cookie", &cookie), json_ct], r#"{"id":"nada","deleteFiles":true}"#).await;
@@ -354,7 +374,7 @@ mod tests {
 
     #[tokio::test]
     async fn compat_apis_on_the_same_port() {
-        let (r, _st, dir) = app();
+        let (r, st, dir) = app();
         let (s, _, v) = send(&r, "GET", "/sabnzbd/api?mode=version", &[], "").await;
         assert_eq!((s, v["version"].as_str()), (StatusCode::OK, Some(nebula_core::sab::SAB_VERSION)));
         let (_, _, v) = send(&r, "GET", "/api?mode=queue&apikey=mala", &[], "").await;
@@ -362,6 +382,9 @@ mod tests {
         let (s, _, v) = send(&r, "GET", "/api?mode=queue&apikey=clave123", &[], "").await;
         assert_eq!(s, StatusCode::OK);
         assert!(v["queue"]["slots"].is_array());
+        // La clave de administración es solo para /api/v1.
+        let (_, _, v) = send(&r, "GET", &format!("/api?mode=queue&apikey={}", st.auth.admin_key()), &[], "").await;
+        assert_eq!(v["error"], "API Key Incorrect");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

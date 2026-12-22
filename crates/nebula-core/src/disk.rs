@@ -17,6 +17,13 @@ const QUEUE: usize = 32;
 /// Búferes que se guardan para reutilizar.
 const POOL: usize = 48;
 
+/// ¿Ha fallado porque no queda sitio (o cuota de disco)? El número cambia con el sistema: 28 en
+/// Linux, Android y macOS; 112 y 39 en Windows, que en Linux son otras cosas.
+pub fn is_full(e: &std::io::Error) -> bool {
+    use std::io::ErrorKind::{QuotaExceeded, StorageFull};
+    matches!(e.kind(), StorageFull | QuotaExceeded) || (cfg!(windows) && matches!(e.raw_os_error(), Some(112) | Some(39)))
+}
+
 pub struct Write {
     pub handle: Arc<File>,
     pub data: Vec<u8>,

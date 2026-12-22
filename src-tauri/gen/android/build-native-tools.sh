@@ -6,7 +6,7 @@
 # Uso: NDK_HOME=/ruta/al/ndk ./build-native-tools.sh   (lo ejecuta el workflow de GitHub)
 set -euo pipefail
 
-SEVENZIP_VERSION=25.01
+SEVENZIP_VERSION=26.06
 PAR2_VERSION=1.5.0
 API=24
 

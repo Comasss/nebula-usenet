@@ -1,6 +1,7 @@
 <script>
   import { t, tn } from '../lib/i18n.svelte.js';
   import { invoke } from '../lib/transport.js';
+  import { ensureLanFor } from '../lib/lan.js';
   import { fly, fade } from 'svelte/transition';
   import { flip } from 'svelte/animate';
   import { cubicOut } from 'svelte/easing';
@@ -37,6 +38,7 @@
       priority: servers.length ? Math.max(...servers.map((s) => s.priority)) + 1 : 0,
       enabled: true,
       retentionDays: 0,
+      pipelining: 2,
     };
   }
 
@@ -86,6 +88,7 @@
   }
 
   async function test(s) {
+    if (!(await ensureLanFor(s.host))) return;
     testing[s.id] = { busy: true };
     try {
       const r = await invoke('test_server', { server: $state.snapshot(s) });

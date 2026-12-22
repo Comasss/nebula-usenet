@@ -1,5 +1,6 @@
 use crate::config::ServerConfig;
 use crate::yenc::YencDecoder;
+use std::collections::VecDeque;
 use std::future::Future;
 use std::io;
 use std::pin::Pin;
@@ -19,6 +20,8 @@ pub enum NntpError {
     NotFound,
     Unavailable(String),
     Protocol(String),
+    /// Ha contestado a una petición posterior sin contestar a esta.
+    Skipped,
 }
 
 impl NntpError {
@@ -32,6 +35,7 @@ impl NntpError {
             NntpError::NotFound => t!("nntp.notFound"),
             NntpError::Unavailable(e) => t!("nntp.unavailable", detail = e),
             NntpError::Protocol(e) => t!("nntp.protocol", detail = e),
+            NntpError::Skipped => t!("nntp.protocol", detail = "pipelining"),
         }
     }
 }
@@ -119,11 +123,22 @@ impl AsyncWrite for TimedStream {
     }
 }
 
+/// Una conexión. Los artículos se pueden pedir por adelantado (NNTP pipelining): varios `request`,
+/// un `flush` y después un `read_body` o `read_stat` por cada uno, en el mismo orden.
 pub struct NntpConn {
     r: BufReader<TimedStream>,
     line: Vec<u8>,
+    /// Peticiones sin mandar.
+    out: Vec<u8>,
+    /// Identificadores pedidos y sin contestar, en orden.
+    asked: VecDeque<Vec<u8>>,
+    /// Las respuestas dicen de qué artículo son. Sin eso no se puede saber si alguna se ha perdido
+    /// por el camino, y pedir por adelantado no es seguro.
+    pub names_articles: bool,
     user: String,
     pass: String,
+    /// Ya ha contestado a alguna petición de artículo.
+    served: bool,
     pub greeting: String,
 }
 
@@ -157,8 +172,12 @@ impl NntpConn {
         let mut conn = NntpConn {
             r: BufReader::with_capacity(256 * 1024, stream),
             line: Vec::with_capacity(16 * 1024),
+            out: Vec::new(),
+            asked: VecDeque::new(),
+            names_articles: true,
             user: cfg.username.clone(),
             pass: cfg.password.clone(),
+            served: false,
             greeting: String::new(),
         };
         conn.r.get_mut().bump();
@@ -219,23 +238,63 @@ impl NntpConn {
         Ok((code, s.get(4..).unwrap_or("").to_string()))
     }
 
-    /// Descarga el cuerpo de un artículo y lo decodifica (yEnc). Devuelve los bytes recibidos.
-    pub async fn body(&mut self, msgid: &str, dec: &mut YencDecoder) -> Result<u64, NntpError> {
-        let cmd = format!("BODY <{}>\r\n", msgid);
-        let (mut code, mut msg) = self.command(&cmd).await?;
-        if code == 480 && !self.user.is_empty() {
-            self.auth().await?;
-            (code, msg) = self.command(&cmd).await?;
+    /// Apunta la petición de un artículo (o, con `stat`, de si existe) para mandarla con `flush`.
+    pub fn request(&mut self, msgid: &str, stat: bool) {
+        // Los identificadores salen de un NZB, que puede traer cualquier cosa: un salto de línea
+        // sería otra orden para el servidor. `nzb::parse` ya los limpia; esto es por si acaso.
+        let id: Vec<u8> = msgid.bytes().filter(|b| *b > b' ' && !matches!(b, 0x7f | b'<' | b'>')).collect();
+        self.out.extend_from_slice(if stat { b"STAT <" } else { b"BODY <" });
+        self.out.extend_from_slice(&id);
+        self.out.extend_from_slice(b">\r\n");
+        self.asked.push_back(id);
+    }
+
+    pub async fn flush(&mut self) -> Result<(), NntpError> {
+        if self.out.is_empty() {
+            return Ok(());
         }
+        let w = self.r.get_mut();
+        w.write_all(&self.out).await.map_err(io_err)?;
+        w.flush().await.map_err(io_err)?;
+        self.out.clear();
+        Ok(())
+    }
+
+    /// Lee la primera línea de la respuesta a un artículo. `Ok` si es `want`.
+    async fn article_status(&mut self, want: u16) -> Result<(), NntpError> {
+        // El tiempo de espera cuenta desde ahora: puede que se pidiera hace rato.
+        self.r.get_mut().bump();
+        let (code, msg) = self.read_status().await?;
+        let served = std::mem::replace(&mut self.served, true);
+        let id = self.asked.pop_front().unwrap_or_default();
         match code {
-            222 => {}
-            430 | 423 | 420 => return Err(NntpError::NotFound),
-            480 | 481 | 482 => return Err(classify_auth(code, msg)),
-            400 | 502 | 503 => {
-                return Err(if is_too_many(&msg) { NntpError::TooMany(msg) } else { NntpError::Unavailable(msg) })
+            c if c == want => {
+                // «222 0 <id>». Si es la de otro que también se ha pedido, el servidor se ha saltado
+                // alguno: guardarla como si fuera este estropearía el archivo.
+                let named = msg.split_once('<').and_then(|(_, r)| r.split_once('>')).map(|(n, _)| n.as_bytes());
+                if named == Some(&id[..]) {
+                    return Ok(());
+                }
+                if named.is_some_and(|n| self.asked.iter().any(|a| a == n)) {
+                    return Err(NntpError::Skipped);
+                }
+                self.names_articles = false;
+                Ok(())
             }
-            _ => return Err(NntpError::Protocol(format!("{} {}", code, msg))),
+            // 451: retirado por el proveedor (DMCA). 501: no entiende el identificador.
+            411 | 420 | 423 | 430 | 451 | 501 => Err(NntpError::NotFound),
+            // La sesión ha caducado: con una conexión nueva se vuelve a entrar.
+            480 if served && !self.user.is_empty() => Err(NntpError::Io(t!("nntp.closed"))),
+            480 | 481 | 482 => Err(classify_auth(code, msg)),
+            400 | 502 | 503 if is_too_many(&msg) => Err(NntpError::TooMany(msg)),
+            400 | 502 => Err(NntpError::Unavailable(msg)),
+            _ => Err(NntpError::Protocol(format!("{} {}", code, msg))),
         }
+    }
+
+    /// Lee el cuerpo del siguiente artículo pedido y lo decodifica (yEnc). Devuelve los bytes recibidos.
+    pub async fn read_body(&mut self, dec: &mut YencDecoder) -> Result<u64, NntpError> {
+        self.article_status(222).await?;
         let mut raw = 0u64;
         loop {
             let n = self.read_line().await?;
@@ -259,20 +318,12 @@ impl NntpConn {
         Ok(raw)
     }
 
-    /// ¿Existe el artículo? (STAT, sin descargarlo).
-    pub async fn stat(&mut self, msgid: &str) -> Result<bool, NntpError> {
-        let cmd = format!("STAT <{}>\r\n", msgid);
-        let (mut code, mut msg) = self.command(&cmd).await?;
-        if code == 480 && !self.user.is_empty() {
-            self.auth().await?;
-            (code, msg) = self.command(&cmd).await?;
-        }
-        match code {
-            223 => Ok(true),
-            430 | 423 | 420 => Ok(false),
-            480 | 481 | 482 => Err(classify_auth(code, msg)),
-            400 | 502 | 503 => Err(if is_too_many(&msg) { NntpError::TooMany(msg) } else { NntpError::Unavailable(msg) }),
-            _ => Err(NntpError::Protocol(format!("{} {}", code, msg))),
+    /// Lee si existe el siguiente artículo preguntado (STAT).
+    pub async fn read_stat(&mut self) -> Result<bool, NntpError> {
+        match self.article_status(223).await {
+            Ok(()) => Ok(true),
+            Err(NntpError::NotFound) => Ok(false),
+            Err(e) => Err(e),
         }
     }
 

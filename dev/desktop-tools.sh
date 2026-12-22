@@ -13,7 +13,7 @@ set -euo pipefail
 shopt -s inherit_errexit 2>/dev/null || true
 
 PAR2_VERSION=${PAR2_VERSION:-v1.5.0}
-SEVENZIP_VERSION=${SEVENZIP_VERSION:-25.01}
+SEVENZIP_VERSION=${SEVENZIP_VERSION:-26.06}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 OUT="$ROOT/src-tauri/bin"
 # Fuera de target/: la caché de Rust de Actions lo guarda y lo restaura a medias.

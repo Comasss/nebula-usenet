@@ -405,7 +405,9 @@
       "never": "nie"
     },
     "quotaResetDay": "Tag im Monat",
-    "quotaResetWeekday": "Wochentag"
+    "quotaResetWeekday": "Wochentag",
+    "pipelining": "Artikel pro Anfrage",
+    "pipeliningHint": "Wie viele jede Verbindung auf einmal anfordert, ohne dazwischen zu warten. Schneller bei weit entfernten Servern. 1 = einzeln."
   },
   "servers": {
     "add": "Server hinzufügen",
@@ -800,7 +802,10 @@
     "storageTitle": "Zugriff auf deine Dateien erlauben",
     "storageText": "Nebula braucht die Berechtigung, Downloads in den Ordnern deines Handys zu speichern (Download, SD-Karte…).",
     "storageGrant": "Zugriff erlauben",
-    "storageLater": "Später"
+    "storageLater": "Später",
+    "lanTitle": "Zugriff auf das lokale Netzwerk",
+    "lanText": "Ohne diese Berechtigung lässt Android Nebula keine anderen Geräte in deinem Netzwerk erreichen (deinen PC, einen Server zu Hause …). Erteile sie in den App-Einstellungen unter Berechtigungen › Geräte in der Nähe und versuche es noch einmal.",
+    "lanOpen": "Einstellungen öffnen"
   },
   "folder": {
     "title": "Ordner wählen",
@@ -951,7 +956,7 @@
     "importTitle": "Diese Einstellungen importieren?",
     "fromAndroid": "Von einem Android-Handy",
     "fromWindows": "Von einem Windows-PC",
-    "importNote": "Neue Server, Indexer und Debrid-Dienste werden hinzugefügt; vorhandene bleiben unverändert. Die Einstellungen werden ersetzt. Ordner, Verlauf und systemspezifische Optionen bleiben unverändert.",
+    "importNote": "Vorhandene Server, Indexer und Debrid-Dienste werden aktualisiert, neue hinzugefügt und keine gelöscht. Die Einstellungen werden ersetzt. Ordner, Verlauf und systemspezifische Optionen bleiben unverändert.",
     "import": "Importieren",
     "imported": "Einstellungen importiert",
     "pushTitle": "Deine Einstellungen senden?",
@@ -962,7 +967,13 @@
     "cameraDenied": "Nebula braucht Zugriff auf die Kamera, um den QR-Code zu scannen.",
     "scanHint": "Richte die Kamera auf den QR-Code, den Nebula auf dem anderen Gerät zeigt",
     "wizardLink": "Nutzt du Nebula schon auf einem anderen Gerät? Übertrage deine Einstellungen per QR-Code",
-    "fromDesktop": "Von einem Computer"
+    "fromDesktop": "Von einem Computer",
+    "importedDetail": "Einstellungen importiert: {added} neu, {updated} aktualisiert",
+    "fetching": "Einstellungen werden vom anderen Gerät geladen…",
+    "fullQr": "Klappt nicht oder kein WLAN? Vollständigen QR-Code zeigen",
+    "lanQr": "Zurück zum kleinen QR-Code",
+    "fullHint": "Die Einstellungen stecken im Code: Er funktioniert ohne WLAN und mit Nebula-Versionen vor 1.13. Halte die Kamera nah heran, damit sie ihn lesen kann.",
+    "tryFull": "Klappt es weiterhin nicht, tippe auf dem anderen Gerät auf „Vollständigen QR-Code zeigen“ und scanne ihn: Er enthält die Einstellungen und braucht kein WLAN."
   },
   "remote": {
     "mobileTitle": "PC steuern",
@@ -1259,7 +1270,10 @@
     "sevenZipPath": "7-Zip-Programm",
     "toolFound": "Verwendet {path}. Leer lassen, um es automatisch zu suchen.",
     "toolMissing": "Nicht gefunden ({path}). Installiere es oder gib den Pfad an: ohne es werden Downloads weder repariert noch entpackt.",
-    "notFound": "Nicht gefunden"
+    "notFound": "Nicht gefunden",
+    "adminKey": "Admin-Schlüssel",
+    "adminKeyDesc": "Für die Befehlszeile und deine Skripte (X-Api-Key-Header). Damit geht alles, auch das Anzeigen deiner Passwörter: Verwende in Sonarr und Radarr den API-Schlüssel aus dem Bereich API.",
+    "adminKeyRenewed": "Neuer Admin-Schlüssel: Aktualisiere ihn in der CLI und in deinen Skripten."
   },
   "sched": {
     "pause": "Warteschlange pausieren",

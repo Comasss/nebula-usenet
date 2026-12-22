@@ -405,7 +405,9 @@
       "never": "mai"
     },
     "quotaResetDay": "Dia del mes",
-    "quotaResetWeekday": "Dia de la setmana"
+    "quotaResetWeekday": "Dia de la setmana",
+    "pipelining": "Articles per petició",
+    "pipeliningHint": "Quants en demana cada connexió de cop, sense esperar entre l'un i l'altre. Més ràpid amb un servidor llunyà. 1 = d'un en un."
   },
   "servers": {
     "add": "Afegeix un servidor",
@@ -800,7 +802,10 @@
     "storageTitle": "Permet l'accés als teus fitxers",
     "storageText": "Nebula necessita permís per desar les baixades a les carpetes del mòbil (Baixades, targeta SD…).",
     "storageGrant": "Donar accés",
-    "storageLater": "Més tard"
+    "storageLater": "Més tard",
+    "lanTitle": "Permís de xarxa local",
+    "lanText": "Android no deixa que Nebula es connecti als altres equips de la teva xarxa (el PC, un servidor de casa…) sense aquest permís. Dona'l a la configuració de l'app, a Permisos › Dispositius propers, i torna-ho a provar.",
+    "lanOpen": "Obre la configuració"
   },
   "folder": {
     "title": "Tria una carpeta",
@@ -951,7 +956,7 @@
     "importTitle": "Vols importar aquests ajustos?",
     "fromAndroid": "Des d'un mòbil Android",
     "fromWindows": "Des d'un PC amb Windows",
-    "importNote": "S'afegeixen els servidors, indexadors i serveis debrid nous; els que ja tens es queden com estan. Les preferències se substitueixen. Les carpetes, l'historial i les opcions pròpies de cada sistema no canvien.",
+    "importNote": "S'actualitzen els servidors, indexadors i serveis debrid que ja tens, s'afegeixen els nous i no se n'esborra cap. Les preferències se substitueixen. Les carpetes, l'historial i les opcions pròpies de cada sistema no canvien.",
     "import": "Importa",
     "imported": "Ajustos importats",
     "pushTitle": "Vols enviar els teus ajustos?",
@@ -962,7 +967,13 @@
     "cameraDenied": "Nebula necessita permís per fer servir la càmera i escanejar el QR.",
     "scanHint": "Apunta al QR que mostra Nebula a l'altre dispositiu",
     "wizardLink": "Ja fas servir Nebula en un altre dispositiu? Passa els teus ajustos amb un QR",
-    "fromDesktop": "Des d'un ordinador"
+    "fromDesktop": "Des d'un ordinador",
+    "importedDetail": "Ajustos importats: {added} nous i {updated} actualitzats",
+    "fetching": "Baixant els ajustos de l'altre dispositiu…",
+    "fullQr": "No funciona o no hi ha Wi-Fi? Mostra el QR complet",
+    "lanQr": "Torna al QR petit",
+    "fullHint": "Porta els ajustos a dins: serveix sense Wi-Fi i amb versions de Nebula anteriors a la 1.13. Acosta la càmera perquè el llegeixi bé.",
+    "tryFull": "Si continua sense anar, toca «Mostra el QR complet» a l'altre dispositiu i escaneja'l: porta els ajustos a dins i no necessita Wi-Fi."
   },
   "remote": {
     "mobileTitle": "Controlar un PC",
@@ -1259,7 +1270,10 @@
     "sevenZipPath": "Programa 7-Zip",
     "toolFound": "Es fa servir {path}. Deixa-ho buit per buscar-lo sol.",
     "toolMissing": "No es troba ({path}). Instal·la'l o indica on és: sense ell les baixades no es reparen ni es descomprimeixen.",
-    "notFound": "No trobat"
+    "notFound": "No trobat",
+    "adminKey": "Clau d'administració",
+    "adminKeyDesc": "Per a la línia d'ordres i els teus scripts (capçalera X-Api-Key). Permet fer-ho tot i veure les teves contrasenyes: a Sonarr i Radarr posa-hi l'API key de la secció API.",
+    "adminKeyRenewed": "Nova clau d'administració: actualitza-la a la CLI i als teus scripts."
   },
   "sched": {
     "pause": "Pausar la cua",

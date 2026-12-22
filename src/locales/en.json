@@ -405,7 +405,9 @@
       "never": "never"
     },
     "quotaResetDay": "Day of the month",
-    "quotaResetWeekday": "Day of the week"
+    "quotaResetWeekday": "Day of the week",
+    "pipelining": "Articles per request",
+    "pipeliningHint": "How many each connection asks for at once, without waiting in between. Faster with a distant server. 1 = one at a time."
   },
   "servers": {
     "add": "Add server",
@@ -800,7 +802,10 @@
     "storageTitle": "Allow access to your files",
     "storageText": "Nebula needs permission to save downloads in your phone's folders (Download, SD card…).",
     "storageGrant": "Allow access",
-    "storageLater": "Later"
+    "storageLater": "Later",
+    "lanTitle": "Local network permission",
+    "lanText": "Without this permission, Android doesn't let Nebula reach other devices on your network (your PC, a home server…). Allow it in the app's settings, under Permissions › Nearby devices, and try again.",
+    "lanOpen": "Open settings"
   },
   "folder": {
     "title": "Choose a folder",
@@ -951,7 +956,7 @@
     "importTitle": "Import these settings?",
     "fromAndroid": "From an Android phone",
     "fromWindows": "From a Windows PC",
-    "importNote": "New servers, indexers and debrid services are added; the ones you already have stay as they are. Preferences are replaced. Folders, history and system-specific options stay as they are.",
+    "importNote": "The servers, indexers and debrid services you already have are updated, new ones are added and none are deleted. Preferences are replaced. Folders, history and system-specific options stay as they are.",
     "import": "Import",
     "imported": "Settings imported",
     "pushTitle": "Send your settings?",
@@ -962,7 +967,13 @@
     "cameraDenied": "Nebula needs permission to use the camera to scan the QR code.",
     "scanHint": "Point at the QR code Nebula shows on the other device",
     "wizardLink": "Already using Nebula on another device? Bring your settings over with a QR code",
-    "fromDesktop": "From a computer"
+    "fromDesktop": "From a computer",
+    "importedDetail": "Settings imported: {added} new, {updated} updated",
+    "fetching": "Getting the settings from the other device…",
+    "fullQr": "Not working or no Wi-Fi? Show the full QR code",
+    "lanQr": "Back to the small QR code",
+    "fullHint": "The settings are inside the code: it works without Wi-Fi and with Nebula versions before 1.13. Hold the camera close so it can read it.",
+    "tryFull": "If it still doesn't work, choose “Show the full QR code” on the other device and scan it: the settings are inside and it needs no Wi-Fi."
   },
   "remote": {
     "mobileTitle": "Control a PC",
@@ -1259,7 +1270,10 @@
     "sevenZipPath": "7-Zip program",
     "toolFound": "Using {path}. Leave it empty to find it automatically.",
     "toolMissing": "Not found ({path}). Install it or say where it is: without it downloads aren't repaired or extracted.",
-    "notFound": "Not found"
+    "notFound": "Not found",
+    "adminKey": "Admin key",
+    "adminKeyDesc": "For the command line and your scripts (X-Api-Key header). It can do everything and see your passwords: in Sonarr and Radarr use the API key from the API section instead.",
+    "adminKeyRenewed": "New admin key: update it in the CLI and your scripts."
   },
   "sched": {
     "pause": "Pause the queue",

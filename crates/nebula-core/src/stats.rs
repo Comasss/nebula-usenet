@@ -109,7 +109,7 @@ fn indexer_file(paths: &AppPaths) -> std::path::PathBuf {
 }
 
 pub fn load_indexer(paths: &AppPaths) -> Vec<IndexerEvent> {
-    std::fs::read(indexer_file(paths)).ok().and_then(|d| serde_json::from_slice(&d).ok()).unwrap_or_default()
+    crate::store::read_or_aside(&indexer_file(paths)).unwrap_or_default()
 }
 
 pub fn save_indexer(paths: &AppPaths, events: &[IndexerEvent]) {
@@ -138,9 +138,9 @@ fn file(paths: &AppPaths) -> std::path::PathBuf {
 /// Carga las estadísticas. La primera vez se crean a partir del historial existente
 /// (sin el detalle por servidor, que no se guardaba).
 pub fn load(paths: &AppPaths, history: &[HistoryEntry]) -> Vec<StatRecord> {
-    match std::fs::read(file(paths)) {
-        Ok(data) => serde_json::from_slice(&data).unwrap_or_default(),
-        Err(_) => {
+    match crate::store::read_or_aside(&file(paths)) {
+        Some(v) => v,
+        None => {
             let mut v: Vec<StatRecord> = history.iter().map(|h| StatRecord::from_history(h, Vec::new())).collect();
             v.sort_by_key(|r| r.at);
             save(paths, &v);

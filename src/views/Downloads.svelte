@@ -231,7 +231,8 @@
       </div>
     {/each}
   </section>
-  {#if isMobile}
+  <!-- En Android esta vista sigue montada en las demás pestañas: el botón, solo en la suya. -->
+  {#if isMobile && ui.view === 'downloads'}
     <button use:portal class="fab" class:idle={!jobs.length} onclick={() => { haptic('tap'); addFiles(); }} aria-label={t('downloads.addNzb')}>
       <Icon name="plus" size={26} stroke={2.6} />
     </button>

@@ -70,6 +70,9 @@ impl Engine {
         if !pending.is_empty() {
             crate::bus::emit(crate::bus::Event::OpenItems(pending));
         }
+        for msg in crate::store::take_notices() {
+            self.toast("error", msg);
+        }
         first
     }
 
@@ -215,8 +218,10 @@ impl Engine {
 
     /// Importa un código de ajustes de otro dispositivo y devuelve los ajustes resultantes.
     pub fn transfer_import(self: &Arc<Self>, code: &str) -> Result<Settings, String> {
-        let next = crate::transfer::merge(&self.settings.read(), code)?;
-        self.apply_settings(next.clone())?;
+        let next = self.update_settings(|s| {
+            *s = crate::transfer::merge(s, code)?;
+            Ok(())
+        })?;
         crate::linfo!("{}", t!("log.transferImported"));
         Ok(next)
     }
@@ -249,11 +254,14 @@ impl Engine {
         crate::finish::cancel_power(self)
     }
 
-    /// Guarda los ajustes y avisa a la plataforma (marca de apagado en la bandeja).
+    /// Cambia todos los ajustes. La interfaz usa `patch_settings`, que no pisa lo que no toca.
     pub fn save_settings(self: &Arc<Self>, settings: Settings) -> Result<(), String> {
-        self.apply_settings(settings)?;
-        self.platform.refresh_power();
-        Ok(())
+        self.apply_settings(settings)
+    }
+
+    /// Cambia solo los ajustes de `patch` (sus nombres en el JSON) y devuelve cómo quedan todos.
+    pub fn patch_settings(self: &Arc<Self>, patch: serde_json::Map<String, serde_json::Value>) -> Result<Settings, String> {
+        self.update_settings(|s| s.patch(patch))
     }
 
     /// Lee un `sabnzbd.ini` o `nzbget.conf` sin cambiar nada. `kind`: "sabnzbd", "nzbget" o vacío.
@@ -263,8 +271,14 @@ impl Engine {
 
     /// Añade a los ajustes lo elegido de una importación y los guarda.
     pub fn import_apply(self: &Arc<Self>, imported: &crate::import::Imported, choice: &crate::import::Choice) -> Result<crate::import::Applied, String> {
-        let (settings, done) = crate::import::apply(&self.settings.read().clone(), imported, choice)?;
-        self.save_settings(settings)?;
+        let mut done = None;
+        self.update_settings(|s| {
+            let (settings, applied) = crate::import::apply(s, imported, choice)?;
+            *s = settings;
+            done = Some(applied);
+            Ok(())
+        })?;
+        let done = done.ok_or_else(|| t!("err.internal"))?;
         crate::linfo!("{}", t!("imp.applied", servers = done.servers, categories = done.categories, settings = done.settings, schedule = done.schedule));
         Ok(done)
     }

@@ -111,6 +111,15 @@ pub fn looks_like_nzb(data: &[u8]) -> bool {
     s.contains("<nzb")
 }
 
+/// Identificador de un artículo, listo para una orden NNTP. Un NZB puede traer cualquier cosa dentro
+/// de `<segment>`: con un salto de línea, lo que siguiera sería otra orden para el servidor.
+fn message_id(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control() && !c.is_whitespace() && !matches!(c, '<' | '>')).take(MAX_ID).collect()
+}
+
+/// Lo que admite el protocolo (RFC 3977, 3.6), con los `<>`.
+const MAX_ID: usize = 248;
+
 pub fn parse(raw: &[u8]) -> Result<Nzb, String> {
     let data = maybe_gunzip(raw)?;
     let text = decode_text(&data);
@@ -155,11 +164,10 @@ pub fn parse(raw: &[u8]) -> Result<Nzb, String> {
                         }
                         "segments" => {
                             for s in child.children().filter(|n| n.is_element()) {
-                                let id = s.text().unwrap_or("").trim();
+                                let id = message_id(s.text().unwrap_or(""));
                                 if id.is_empty() {
                                     continue;
                                 }
-                                let id = id.trim_start_matches('<').trim_end_matches('>').to_string();
                                 segments.push(NzbSegment {
                                     number: s.attribute("number").and_then(|n| n.parse().ok()).unwrap_or(0),
                                     bytes: s.attribute("bytes").and_then(|n| n.parse().ok()).unwrap_or(0),
@@ -253,6 +261,11 @@ mod tests {
         assert_eq!(n.files[0].filename, "test.par2");
         assert_eq!(n.files[1].segments[0].message_id, "a@x");
         assert_eq!(n.files[1].bytes, 300);
+        // Un identificador con saltos de línea no cuela otra orden al servidor.
+        let n = parse(xml.replace("b@x", "\n b@x&gt;&#13;&#10;QUIT\t").as_bytes()).unwrap();
+        assert_eq!(n.files[1].segments[1].message_id, "b@xQUIT");
+        assert_eq!(message_id(&"a".repeat(600)).len(), 248);
+        assert_eq!(message_id("< señal@x >"), "señal@x");
     }
 
     #[test]

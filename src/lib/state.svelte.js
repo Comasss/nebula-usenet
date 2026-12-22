@@ -93,17 +93,35 @@ export function closeDialog(result) {
   dlg?.resolve(result);
 }
 
+// Cambios de ajustes en marcha y los ajustes que han llegado del motor mientras tanto: se aplican al
+// acabar, para que un cambio no se vea deshacerse un instante.
+let saving = 0;
+let arrived = null;
+
+function settingsArrived(s) {
+  arrived = s;
+  if (saving) return;
+  arrived = null;
+  if (!same(ui.settings, s)) ui.settings = s;
+}
+
+/** Cambia los ajustes de `patch`. Solo se mandan esos: lo que haya cambiado otra ventana, otro
+ *  dispositivo o el propio motor no se pisa. */
 export async function saveSettings(patch) {
-  const next = { ...$state.snapshot(ui.settings), ...patch };
-  const prev = ui.settings;
-  ui.settings = next;
+  const before = $state.snapshot(ui.settings);
+  ui.settings = { ...before, ...patch };
+  saving++;
   try {
-    await invoke('save_settings', { settings: next });
+    arrived = await invoke('patch_settings', { patch });
     return true;
   } catch (e) {
-    ui.settings = prev;
+    const undo = Object.fromEntries(Object.keys(patch).map((k) => [k, before[k]]));
+    ui.settings = { ...$state.snapshot(ui.settings), ...undo };
     toast('error', String(e));
     return false;
+  } finally {
+    saving--;
+    if (!saving && arrived) settingsArrived(arrived);
   }
 }
 
@@ -197,10 +215,8 @@ export async function init() {
   await listen('history', () => {
     if (!remote.active) refreshHistory();
   });
-  // Ajustes cambiados desde el motor (p. ej. el apagado "solo esta vez" al dispararse o desde la bandeja).
-  await listen('settings', (e) => {
-    ui.settings = e.payload;
-  });
+  // Ajustes cambiados desde el motor, la bandeja, otra pestaña o el móvil.
+  await listen('settings', (e) => settingsArrived(e.payload));
   await listen('log', (e) => {
     ui.logs.push(e.payload);
     if (ui.logs.length > 2000) ui.logs.splice(0, ui.logs.length - 2000);

@@ -19,6 +19,7 @@ mod updater;
 mod winint;
 
 // Los módulos del motor, con las mismas rutas que cuando vivían en este crate.
+use nebula_core::store::{self, Stored};
 pub(crate) use nebula_core::{config, engine, finish, i18n, logger, remote, rss, transfer, util};
 #[allow(unused_imports)]
 pub(crate) use nebula_core::{lerror, linfo, lwarn};
@@ -218,7 +219,21 @@ fn boot(paths: config::AppPaths) -> (config::AppPaths, config::Settings) {
     logger::init(&paths.logs);
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     keychain::install();
-    let settings = config::Settings::load(&paths);
+    i18n::set(i18n::system_language());
+    let settings = match config::Settings::load(&paths) {
+        Stored::Ok(s) => s,
+        Stored::Missing => config::Settings::default(),
+        Stored::Restored(s, d) => {
+            store::notice(store::restored_message(&d));
+            s
+        }
+        // Dañado y sin copia: se aparta (no se sobrescribe) y se empieza de cero.
+        Stored::Unreadable(mut d) => {
+            d.kept = store::set_aside(&d.path);
+            store::notice(store::aside_message(&d));
+            config::Settings::default()
+        }
+    };
     if settings.language.is_empty() || !i18n::set(&settings.language) {
         i18n::set(i18n::system_language());
     }
@@ -321,6 +336,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::get_settings,
             commands::save_settings,
+            commands::patch_settings,
             commands::test_server,
             commands::inspect_nzb_file,
             commands::inspect_nzb_url,
@@ -369,6 +385,8 @@ pub fn run() {
             commands::set_language,
             commands::app_resumed,
             commands::request_storage_access,
+            commands::local_network,
+            commands::open_app_settings,
             commands::import_nzb,
             commands::list_dirs,
             commands::make_dir,
@@ -383,7 +401,9 @@ pub fn run() {
             commands::transfer_preview,
             commands::transfer_import,
             commands::transfer_receive_start,
-            commands::transfer_receive_stop,
+            commands::transfer_offer_start,
+            commands::transfer_stop,
+            commands::transfer_fetch,
             commands::transfer_send,
             commands::remote_status,
             commands::remote_devices,

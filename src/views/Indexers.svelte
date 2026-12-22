@@ -1,6 +1,7 @@
 <script>
   import { t } from '../lib/i18n.svelte.js';
   import { invoke } from '../lib/transport.js';
+  import { ensureLanFor } from '../lib/lan.js';
   import { fly, fade } from 'svelte/transition';
   import { flip } from 'svelte/animate';
   import { cubicOut } from 'svelte/easing';
@@ -70,6 +71,7 @@
   }
 
   async function test(ix) {
+    if (!(await ensureLanFor(ix.url))) return;
     testing[ix.id] = { busy: true };
     try {
       testing[ix.id] = await invoke('test_indexer', { indexer: $state.snapshot(ix) });

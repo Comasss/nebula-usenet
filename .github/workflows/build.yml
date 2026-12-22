@@ -1,10 +1,11 @@
 # Compila Nebula para Windows, Linux, macOS, Android y nebula-server (con su imagen de Docker) en cada push / PR.
 # - Artefactos: instalador NSIS, ejecutable portable, AppImage y .deb, .dmg universal de macOS, APK de Android y
 #   nebula-server para Linux x64 y arm64 (pestaña Actions → ejecución → Artifacts).
-# - Cada push a main publica la Release vX.Y.Z de la versión de src-tauri/tauri.conf.json con los dos .exe,
+# - Un push a main publica la Release vX.Y.Z de la versión de src-tauri/tauri.conf.json con los dos .exe,
 #   la AppImage, el .deb, el .dmg, el .apk, los dos nebula-server y SHA256SUMS.txt, y la imagen ghcr.io/<dueño>/nebula con las etiquetas
-#   latest y vX.Y.Z (amd64 y arm64). Si esa Release ya la creó este workflow, se actualiza con la nueva compilación; si se
-#   publicó a mano, no se toca (sube la versión para publicar otra). También funciona subiendo una etiqueta vX.Y.Z.
+#   latest y vX.Y.Z (amd64 y arm64). También funciona subiendo una etiqueta vX.Y.Z.
+# - Una versión publicada no cambia: si esa Release ya existe, solo se compila y se prueba. Para publicar hay que
+#   subir la versión (docs/RELEASING.md).
 name: Build
 
 on:
@@ -16,20 +17,78 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # En main y en las etiquetas, no: cortaría una publicación a medias.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
 
 permissions:
   contents: read
 
 env:
   CARGO_TERM_COLOR: always
+  # Clave pública de las actualizaciones (docs/RELEASING.md). Vacía = las versiones no van firmadas.
+  NEBULA_UPDATE_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
 
 jobs:
-  test:
-    name: Tests
-    runs-on: windows-latest
+  # Qué versión es y si hay que publicarla.
+  plan:
+    name: Versión
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      publish: ${{ steps.plan.outputs.publish }}
     steps:
       - uses: actions/checkout@v5
+
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISHES: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
+        run: |
+          set -euo pipefail
+          v=$(jq -r .version src-tauri/tauri.conf.json)
+          npm=$(jq -r .version package.json)
+          cargo=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          if [ "$npm" != "$v" ] || [ "$cargo" != "$v" ]; then
+            echo "::error::La versión no es la misma en todas partes: tauri.conf.json $v, package.json $npm, Cargo.toml $cargo"
+            exit 1
+          fi
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$PUBLISHES" = true ] && [ "$GITHUB_REF_NAME" != "v$v" ]; then
+            echo "::error::La etiqueta $GITHUB_REF_NAME no coincide con la versión $v"
+            exit 1
+          fi
+          publish=$PUBLISHES
+          if [ "$publish" = true ]; then
+            code=$(curl -sS --retry 3 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/tags/v$v")
+            case "$code" in
+              404) echo "::notice::Se publicará la versión $v" ;;
+              200) publish=false; echo "::notice::La versión $v ya está publicada y no se toca. Para publicar esto, sube la versión." ;;
+              *) echo "::error::GitHub responde $code al preguntar por la release v$v"; exit 1 ;;
+            esac
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+
+  test:
+    name: Tests (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            runner: windows-latest
+          - name: Linux
+            runner: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      # Lo que pide Tauri para compilar, y par2 y 7-Zip para las pruebas de extremo a extremo.
+      - name: Dependencias del sistema
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
+            librsvg2-dev libdbus-1-dev libxdo-dev libssl-dev par2 7zip
 
       - uses: actions/setup-node@v5
         with:
@@ -41,7 +100,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: . -> target
-          key: test
+          key: test-${{ matrix.name }}
 
       - name: Instalar dependencias
         run: npm ci
@@ -82,16 +141,6 @@ jobs:
 
       - name: Instalar dependencias
         run: npm ci
-
-      - name: Comprobar la versión de la etiqueta
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: pwsh
-        run: |
-          $v = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
-          if ("v$v" -ne "${{ github.ref_name }}") {
-            Write-Error "La etiqueta ${{ github.ref_name }} no coincide con la versión $v de tauri.conf.json"
-            exit 1
-          }
 
       - name: Compilar (tauri build)
         run: npx tauri build --ci
@@ -239,6 +288,7 @@ jobs:
 
   android:
     name: Build Android (APK)
+    needs: plan
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -288,7 +338,7 @@ jobs:
         run: npm ci
 
       # Clave de firma: secretos ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS y
-      # ANDROID_KEY_PASSWORD. Son obligatorios para publicar (main y etiquetas). Sin ellos (PRs de forks) el APK
+      # ANDROID_KEY_PASSWORD. Son obligatorios para publicar. Sin ellos (PRs de forks) el APK
       # se firma con la clave de depuración: sirve para probar, pero no se instala encima del oficial.
       - name: Clave de firma
         env:
@@ -296,7 +346,7 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          PUBLISHES: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
+          PUBLISHES: ${{ needs.plan.outputs.publish }}
         run: |
           set -euo pipefail
           if [ -n "$KEYSTORE_B64" ]; then
@@ -348,6 +398,7 @@ jobs:
   # compilado en un runner de cada arquitectura (sin emulación).
   server:
     name: Server Linux ${{ matrix.arch }}
+    needs: plan
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -363,7 +414,7 @@ jobs:
       contents: read
       packages: write
     env:
-      PUBLISHES: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
+      PUBLISHES: ${{ needs.plan.outputs.publish }}
     steps:
       - uses: actions/checkout@v5
 
@@ -431,6 +482,11 @@ jobs:
           # La CLI dentro del contenedor encuentra el servidor y su clave sola.
           docker exec neb nebula status
           docker exec neb nebula queue --json
+          # La API key de Sonarr no abre lo demás; la clave de administración, sí.
+          admin=$(docker exec neb sh -c 'cat /config/auth.json' | jq -r .adminKey)
+          ask() { curl -s -o "$RUNNER_TEMP/out.json" -w '%{http_code}' -X POST -H "X-Api-Key: $1" http://127.0.0.1:5080/api/v1/invoke/get_settings; }
+          [ "$(ask "$admin")" = 200 ]
+          [ "$(ask "$(jq -r .apiKey "$RUNNER_TEMP/out.json")")" = 401 ]
           docker stop neb
           [ "$(docker inspect -f '{{.State.ExitCode}}' neb)" = 0 ]
 
@@ -466,10 +522,11 @@ jobs:
           path: digests/*
           if-no-files-found: error
 
+  # Después de la release: latest no apunta nunca a una versión que no ha llegado a salir.
   docker:
     name: Publicar imagen Docker
-    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
-    needs: [test, server]
+    if: "!cancelled() && needs.release.result == 'success' && needs.server.result == 'success'"
+    needs: [server, release]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -507,13 +564,16 @@ jobs:
     # El .dmg no es imprescindible: si el job de macOS falla o no llega a correr, la release sale igual
     # sin él.
     if: >-
-      !cancelled() && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+      !cancelled() && needs.plan.outputs.publish == 'true'
       && needs.test.result == 'success' && needs.build.result == 'success' && needs.linux.result == 'success'
       && needs.android.result == 'success' && needs.server.result == 'success'
-    needs: [test, build, linux, macos, android, server]
+    needs: [plan, test, build, linux, macos, android, server]
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # Para el certificado de procedencia (attest-build-provenance).
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v5
 
@@ -529,23 +589,65 @@ jobs:
           pattern: nebula-server_*
           merge-multiple: true
 
-      - name: Publicar o actualizar la release de esta versión
+      - name: Sumas SHA-256
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          cd release
+          sha256sum *.exe *.AppImage *.deb *.dmg *.apk nebula-server_* nebula_* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      # Las apps compiladas con la clave pública no aceptan una versión sin esta firma, así que se
+      # comprueba aquí con esa misma clave antes de publicar nada.
+      - name: Firmar las sumas
+        env:
+          SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SIGNING_KEY" ] && [ -z "$NEBULA_UPDATE_KEY" ]; then
+            echo "::notice::Sin firma: faltan el secreto UPDATE_SIGNING_KEY y la variable UPDATE_PUBLIC_KEY (docs/RELEASING.md)"
+            exit 0
+          fi
+          if [ -z "$SIGNING_KEY" ] || [ -z "$NEBULA_UPDATE_KEY" ]; then
+            echo "::error::Hay que poner los dos, el secreto UPDATE_SIGNING_KEY y la variable UPDATE_PUBLIC_KEY (docs/RELEASING.md)"
+            exit 1
+          fi
+          key="$RUNNER_TEMP/update.pem"
+          trap 'rm -f "$key"' EXIT
+          (umask 077; printf '%s\n' "$SIGNING_KEY" > "$key")
+          pub=$(openssl pkey -in "$key" -pubout -outform DER | tail -c 32 | base64 -w0)
+          if [ "$pub" != "$(printf '%s' "$NEBULA_UPDATE_KEY" | tr -d '[:space:]')" ]; then
+            echo "::error::UPDATE_PUBLIC_KEY no es la clave pública de UPDATE_SIGNING_KEY"
+            exit 1
+          fi
+          openssl pkeyutl -sign -rawin -inkey "$key" -in release/SHA256SUMS.txt -out "$RUNNER_TEMP/sums.sig"
+          openssl pkeyutl -verify -rawin -inkey "$key" -in release/SHA256SUMS.txt -sigfile "$RUNNER_TEMP/sums.sig"
+          base64 -w0 "$RUNNER_TEMP/sums.sig" > release/SHA256SUMS.txt.sig
+
+      # Cualquiera puede comprobar que un archivo salió de este workflow y de qué commit:
+      # gh attestation verify <archivo> --repo <este repositorio>
+      - name: Certificado de procedencia
+        continue-on-error: true
+        uses: actions/attest-build-provenance@v3
+        with:
+          subject-checksums: release/SHA256SUMS.txt
+
+      - name: Publicar la release de esta versión
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          v: ${{ needs.plan.outputs.version }}
         run: |
           set -euo pipefail
-          v=$(jq -r .version src-tauri/tauri.conf.json)
           tag="v$v"
           short="${GITHUB_SHA::7}"
-          shopt -s nullglob
-          (cd release && sha256sum *.exe *.AppImage *.deb *.dmg *.apk nebula-server_* nebula_* > SHA256SUMS.txt)
           mac_row=""
           if [ -e "release/Nebula_${v}_macos_universal.dmg" ]; then
             mac_row="| \`Nebula_${v}_macos_universal.dmg\` | macOS app (Apple Silicon and Intel, macOS 11 or later). Not signed: the first time, right-click → Open. |"$'\n'
           fi
           cat > notes.md <<EOF
           <!-- nebula-autobuild -->
+          @CHANGES@
           Automatic build of **Nebula $v** from commit [\`$short\`](https://github.com/$GITHUB_REPOSITORY/commit/$GITHUB_SHA).
 
           | File | What it's for |
@@ -557,26 +659,35 @@ jobs:
           ${mac_row}| \`Nebula_${v}_android_arm64.apk\` | Android app (arm64, Android 7.0 or later). Open it on the phone to install it. |
           | \`nebula-server_${v}_linux_x64\`, \`nebula-server_${v}_linux_arm64\` | nebula-server for Linux servers and NAS: web interface and SABnzbd/Newznab APIs. A single static binary; see [docs/SERVER.md](https://github.com/$GITHUB_REPOSITORY/blob/main/docs/SERVER.md). |
           | \`nebula_${v}_linux_x64\`, \`nebula_${v}_linux_arm64\` | The \`nebula\` command line: control nebula-server or download an NZB on its own; see [docs/CLI.md](https://github.com/$GITHUB_REPOSITORY/blob/main/docs/CLI.md). |
-          | \`SHA256SUMS.txt\` | SHA-256 checksums to verify the files. |
+          | \`SHA256SUMS.txt\` | SHA-256 checksums to verify the files. \`gh attestation verify <file> --repo $GITHUB_REPOSITORY\` proves that a file came out of this repository's build. |
 
           Docker: \`docker pull ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/nebula:v$v\` (amd64 and arm64), see [docs/DOCKER.md](https://github.com/$GITHUB_REPOSITORY/blob/main/docs/DOCKER.md).
 
           Requirements: Windows 10/11 x64 with WebView2 (included in Windows 11; the installer downloads it if missing). Linux x64 with WebKitGTK 4.1 (Ubuntu 22.04, Debian 12, Fedora 36 or later). macOS 11 or later. Android 7.0+ on a 64-bit ARM phone or tablet.
           EOF
-          if gh release view "$tag" --json body -q .body > current.md 2>/dev/null; then
-            if ! grep -q "nebula-autobuild" current.md; then
-              echo "::notice::La release $tag ya existe y se publicó a mano, así que no se modifica. Sube la versión (src-tauri/tauri.conf.json, Cargo.toml y package.json) para publicar otra."
-              exit 0
-            fi
-            # Misma versión: la etiqueta pasa a este commit y se sustituyen los archivos.
-            if [ "$GITHUB_REF" = "refs/heads/main" ]; then
-              git tag -f "$tag" "$GITHUB_SHA"
-              git push -f origin "refs/tags/$tag"
-            fi
-            gh release upload "$tag" release/* --clobber
-            gh release edit "$tag" --notes-file notes.md
-            echo "::notice::Release $tag actualizada con el commit $short"
-          else
-            gh release create "$tag" release/* --target "$GITHUB_SHA" --title "Nebula $v" --notes-file notes.md --latest
-            echo "::notice::Release $tag publicada"
+          # Las novedades de la versión, si están escritas (docs/releases/vX.Y.Z.md).
+          python3 - "docs/releases/$tag.md" <<'PY'
+          import pathlib, sys
+          news = pathlib.Path(sys.argv[1])
+          notes = pathlib.Path("notes.md")
+          text = news.read_text(encoding="utf-8").strip() + "\n\n" if news.exists() else ""
+          notes.write_text(notes.read_text(encoding="utf-8").replace("@CHANGES@\n", text), encoding="utf-8")
+          PY
+          # Un borrador que quedó de un intento fallido se tira; algo ya publicado no se toca nunca.
+          state=$(gh release view "$tag" --json isDraft -q .isDraft 2>/dev/null || true)
+          if [ "$state" = false ]; then
+            echo "::notice::La release $tag ya está publicada: no se modifica"
+            exit 0
+          elif [ "$state" = true ]; then
+            gh release delete "$tag" --yes
           fi
+          # Si la etiqueta ya existe, tiene que ser de este mismo commit.
+          at=$(git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}" | tail -1 | cut -f1)
+          if [ -n "$at" ] && [ "$at" != "$GITHUB_SHA" ]; then
+            echo "::error::La etiqueta $tag ya existe en otro commit ($at). Sube la versión."
+            exit 1
+          fi
+          # Primero en borrador con todos sus archivos y después visible: nadie ve una versión a medias.
+          gh release create "$tag" release/* --draft --target "$GITHUB_SHA" --title "Nebula $v" --notes-file notes.md
+          gh release edit "$tag" --draft=false --latest
+          echo "::notice::Release $tag publicada"

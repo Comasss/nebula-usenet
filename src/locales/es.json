@@ -405,7 +405,9 @@
       "never": "nunca"
     },
     "quotaResetDay": "Día del mes",
-    "quotaResetWeekday": "Día de la semana"
+    "quotaResetWeekday": "Día de la semana",
+    "pipelining": "Artículos por petición",
+    "pipeliningHint": "Los que pide cada conexión de una vez, sin esperar entre uno y otro. Con un servidor lejano, sube la velocidad. 1 = de uno en uno."
   },
   "servers": {
     "add": "Añadir servidor",
@@ -800,7 +802,10 @@
     "storageTitle": "Permite el acceso a tus archivos",
     "storageText": "Nebula necesita permiso para guardar las descargas en las carpetas del móvil (Descargas, tarjeta SD…).",
     "storageGrant": "Dar acceso",
-    "storageLater": "Más tarde"
+    "storageLater": "Más tarde",
+    "lanTitle": "Permiso de red local",
+    "lanText": "Sin este permiso, Android no deja que Nebula se conecte a otros equipos de tu red (tu PC, un servidor de casa…). Dáselo en los ajustes de la app, en Permisos › Dispositivos cercanos, y vuelve a intentarlo.",
+    "lanOpen": "Abrir ajustes"
   },
   "folder": {
     "title": "Elige una carpeta",
@@ -951,7 +956,7 @@
     "importTitle": "¿Importar estos ajustes?",
     "fromAndroid": "Desde un móvil Android",
     "fromWindows": "Desde un PC con Windows",
-    "importNote": "Se añaden los servidores, indexadores y servicios debrid nuevos; los que ya tienes se quedan como están. Las preferencias se sustituyen. Las carpetas, el historial y las opciones propias de cada sistema no cambian.",
+    "importNote": "Se actualizan los servidores, indexadores y servicios debrid que ya tienes, se añaden los nuevos y no se borra ninguno. Las preferencias se sustituyen. Las carpetas, el historial y las opciones propias de cada sistema no cambian.",
     "import": "Importar",
     "imported": "Ajustes importados",
     "pushTitle": "¿Enviar tus ajustes?",
@@ -962,7 +967,13 @@
     "cameraDenied": "Nebula necesita permiso para usar la cámara y escanear el QR.",
     "scanHint": "Apunta al QR que muestra Nebula en el otro dispositivo",
     "wizardLink": "¿Ya usas Nebula en otro dispositivo? Pasa tus ajustes con un QR",
-    "fromDesktop": "Desde un ordenador"
+    "fromDesktop": "Desde un ordenador",
+    "importedDetail": "Ajustes importados: {added} nuevos y {updated} actualizados",
+    "fetching": "Bajando los ajustes del otro dispositivo…",
+    "fullQr": "¿No funciona o no hay Wi-Fi? Ver el QR completo",
+    "lanQr": "Volver al QR pequeño",
+    "fullHint": "Lleva los ajustes dentro: sirve sin Wi-Fi y con versiones de Nebula anteriores a la 1.13. Acerca la cámara para que lo lea bien.",
+    "tryFull": "Si sigue sin ir, pulsa «Ver el QR completo» en el otro dispositivo y escanéalo: lleva los ajustes dentro y no necesita la Wi-Fi."
   },
   "remote": {
     "mobileTitle": "Controlar un PC",
@@ -1259,7 +1270,10 @@
     "sevenZipPath": "Programa 7-Zip",
     "toolFound": "Se usa {path}. Déjalo vacío para buscarlo solo.",
     "toolMissing": "No se encuentra ({path}). Instálalo o indica dónde está: sin él no se reparan ni se descomprimen las descargas.",
-    "notFound": "No encontrado"
+    "notFound": "No encontrado",
+    "adminKey": "Clave de administración",
+    "adminKeyDesc": "Para la línea de comandos y tus scripts (cabecera X-Api-Key). Con ella se puede hacer todo y ver tus contraseñas: en Sonarr y Radarr pon la API key de la sección API.",
+    "adminKeyRenewed": "Nueva clave de administración: actualízala en la CLI y en tus scripts."
   },
   "sched": {
     "pause": "Pausar la cola",

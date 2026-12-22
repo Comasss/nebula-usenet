@@ -2,7 +2,8 @@
 //!
 //! Por orden: `--url`/`--api-key` (o NEBULA_URL/NEBULA_API_KEY), `cli.toml` en la carpeta de
 //! configuración (`~/.config/nebula/cli.toml`, `%APPDATA%\nebula\cli.toml` en Windows) y, si
-//! falta la clave, los ajustes del nebula-server de esta misma máquina (o de este contenedor).
+//! falta la clave, la de administración del nebula-server de esta misma máquina (o de este
+//! contenedor), que está en su `auth.json`.
 use crate::client::Client;
 use crate::{Cli, Fail, Res};
 use nebula_core::config::{AppPaths, Settings};
@@ -43,13 +44,25 @@ fn server_dirs() -> Vec<PathBuf> {
     v
 }
 
+/// La clave de administración de un nebula-server local, si hay uno y su `auth.json` se puede leer
+/// (es solo del usuario que corre el servidor).
+fn local_key(dirs: &[PathBuf]) -> Option<String> {
+    #[derive(Deserialize, Default)]
+    #[serde(default, rename_all = "camelCase")]
+    struct Auth {
+        admin_key: String,
+    }
+    let key = |d: &PathBuf| nebula_core::store::peek::<Auth>(&d.join("auth.json")).map(|a| a.admin_key).filter(|k| !k.is_empty());
+    dirs.iter().find_map(key)
+}
+
 /// Ajustes de un Nebula local, si hay uno y se pueden leer (la clave de cifrado es del usuario
 /// que corre el servidor).
 pub fn local_settings(dirs: &[PathBuf]) -> Option<Settings> {
     let dir = dirs.iter().find(|d| d.join("config.json").is_file())?;
     // Sin crear nada: AppPaths::with crea subcarpetas, así que solo se usa si ya es una carpeta de Nebula.
     let paths = AppPaths::with(dir.clone(), dir.join("tools"));
-    Some(Settings::load(&paths))
+    Settings::peek(&paths)
 }
 
 fn normalize(url: &str) -> String {
@@ -68,10 +81,7 @@ pub fn connect(cli: &Cli) -> Res<Client> {
     let url = cli.url.clone().or(file.url).map(|u| normalize(&u)).unwrap_or_else(|| format!("http://localhost:{}", port));
     let key = match cli.api_key.clone().or(file.api_key).filter(|k| !k.trim().is_empty()) {
         Some(k) => k,
-        None => local_settings(&server_dirs())
-            .map(|s| s.api_key)
-            .filter(|k| !k.trim().is_empty())
-            .ok_or_else(|| Fail::new(t!("cli.noKey", path = file_path().display())))?,
+        None => local_key(&server_dirs()).ok_or_else(|| Fail::new(t!("cli.noKey", path = file_path().display())))?,
     };
     Ok(Client::new(&url, key.trim()))
 }
@@ -87,5 +97,17 @@ mod tests {
         let f: FileConfig = toml::from_str("url = \"http://nas:5080\"\napi_key = \"abc\"\n").unwrap();
         assert_eq!(f.url.as_deref(), Some("http://nas:5080"));
         assert_eq!(f.api_key.as_deref(), Some("abc"));
+    }
+
+    #[test]
+    fn the_local_key_is_the_admin_one() {
+        let dir = std::env::temp_dir().join(format!("nebula-cli-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.json"), r#"{"apiKey":"la-de-sonarr"}"#).unwrap();
+        let dirs = [dir.join("no-existe"), dir.clone()];
+        assert_eq!(local_key(&dirs), None);
+        std::fs::write(dir.join("auth.json"), r#"{"username":"admin","adminKey":"la-buena"}"#).unwrap();
+        assert_eq!(local_key(&dirs).as_deref(), Some("la-buena"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -391,7 +391,9 @@
       "never": "しない"
     },
     "quotaResetDay": "日付",
-    "quotaResetWeekday": "曜日"
+    "quotaResetWeekday": "曜日",
+    "pipelining": "リクエストあたりの記事数",
+    "pipeliningHint": "各接続が待たずにまとめて要求する数です。遠いサーバーほど速くなります。1 = 1 件ずつ。"
   },
   "servers": {
     "add": "サーバーを追加",
@@ -780,7 +782,10 @@
     "storageTitle": "ファイルへのアクセスを許可",
     "storageText": "ダウンロードをスマートフォンのフォルダー（Download、SD カードなど）に保存するには許可が必要です。",
     "storageGrant": "アクセスを許可",
-    "storageLater": "あとで"
+    "storageLater": "あとで",
+    "lanTitle": "ローカルネットワークの権限",
+    "lanText": "この権限がないと、Android は Nebula がネットワーク上の他の機器(PC や自宅サーバーなど)に接続することを許可しません。アプリの設定の「権限」›「付近のデバイス」で許可してから、もう一度お試しください。",
+    "lanOpen": "設定を開く"
   },
   "folder": {
     "title": "フォルダーを選択",
@@ -930,7 +935,7 @@
     "importTitle": "この設定を読み込みますか？",
     "fromAndroid": "Android スマートフォンから",
     "fromWindows": "Windows PC から",
-    "importNote": "新しいサーバー、インデクサー、Debrid サービスが追加され、既存のものはそのまま残ります。各種設定は置き換えられます。フォルダー、履歴、システム固有のオプションは変わりません。",
+    "importNote": "既存のサーバー、インデクサー、Debrid サービスは更新され、新しいものが追加されます。削除されるものはありません。各種設定は置き換えられます。フォルダー、履歴、システム固有のオプションは変わりません。",
     "import": "読み込む",
     "imported": "設定を読み込みました",
     "pushTitle": "設定を送りますか？",
@@ -941,7 +946,13 @@
     "cameraDenied": "QR コードをスキャンするには、Nebula にカメラの許可が必要です。",
     "scanHint": "別のデバイスの Nebula に表示された QR コードに向けてください",
     "wizardLink": "別のデバイスで Nebula を使っていますか？QR コードで設定を移行できます",
-    "fromDesktop": "パソコンから"
+    "fromDesktop": "パソコンから",
+    "importedDetail": "設定を読み込みました：新規 {added} 件、更新 {updated} 件",
+    "fetching": "もう一方のデバイスから設定を取得中…",
+    "fullQr": "うまくいかない、または Wi-Fi がない場合：完全な QR コードを表示",
+    "lanQr": "小さい QR コードに戻る",
+    "fullHint": "設定がコードに含まれているため、Wi-Fi がなくても、1.13 より前の Nebula でも使えます。読み取れるようカメラを近づけてください。",
+    "tryFull": "それでもうまくいかない場合は、もう一方のデバイスで「完全な QR コードを表示」を選んで読み取ってください。設定が含まれているため Wi-Fi は不要です。"
   },
   "remote": {
     "mobileTitle": "PC を操作",
@@ -1238,7 +1249,10 @@
     "sevenZipPath": "7-Zip プログラム",
     "toolFound": "{path} を使用中。空欄にすると自動で探します。",
     "toolMissing": "見つかりません({path})。インストールするか場所を指定してください。ないとダウンロードの修復や展開ができません。",
-    "notFound": "見つかりません"
+    "notFound": "見つかりません",
+    "adminKey": "管理キー",
+    "adminKeyDesc": "コマンドラインとスクリプト用（X-Api-Key ヘッダー）。すべての操作とパスワードの閲覧ができます。Sonarr や Radarr には API セクションの API キーを使ってください。",
+    "adminKeyRenewed": "新しい管理キーです：CLI とスクリプトで更新してください。"
   },
   "sched": {
     "pause": "キューを一時停止",

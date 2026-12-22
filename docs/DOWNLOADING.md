@@ -12,6 +12,7 @@ Options that decide how Nebula downloads and post-processes, beyond servers and 
 | [Unwanted files](#unwanted-files) | Settings → Post-processing | Warn, with `exe scr com bat cmd lnk vbs msi ps1 jar` |
 | [Scheduler](#scheduler) | Settings → Scheduler | No tasks |
 | [Download quota](#download-quota-per-server) | Servers → edit a server | No quota |
+| [Articles per request](#articles-per-request) | Servers → edit a server | 2 |
 
 ## Check before downloading
 
@@ -86,3 +87,21 @@ Some providers sell blocks of data or limit how much you can download. Each serv
 - When a server reaches its quota, it stops being used until the next period. Downloads go on with the other servers; if there are none left, they wait.
 - **Servers** shows how much of the quota is used, the **Quota used up** state and a **Reset** button that sets the count back to zero.
 - Periods start at 00:00 local time on the day they reset.
+
+## Articles per request
+
+Without pipelining, a connection asks for an article, waits for it and asks for the next one. The time the request takes to reach the server and come back is lost on every article, and the farther the server, the more is lost. With **Articles per request** each connection has the next ones already asked for (NNTP pipelining, as in SABnzbd 5).
+
+Measured with `dev/nntp-bench` and 750 KB articles, 40 ms away and 8 connections: 133 MB/s one at a time, 189 MB/s with 2 and 328 MB/s with 4. If your line is already full, nothing changes: try more only if the download doesn't reach your speed with a distant server, or before adding connections.
+
+- 1 turns it off. The maximum is 20.
+- The [check before downloading](#check-before-downloading) also uses it, with 8 times as many requests in a row, because they are one line each.
+- Nebula checks that every answer is for the article it asked for. If a server skips requests, or doesn't say which article it is sending, Nebula goes back to one at a time with that server and says so in the log.
+
+## Connections
+
+Nebula opens one connection and, once the server lets it in, the rest. A wrong password is then a single failed login, not one per connection, which some providers answer by locking the account.
+
+- **Too many connections**: Nebula keeps the ones the server accepts and tries one more after 30 seconds, then less and less often, until it's back at the number you set. If none gets in (another device is using them all), it tries again after a few seconds and, if that goes on, uses the backup servers.
+- **Rejected login**: it's tried again after 1, 5, 15 and 30 minutes, in case it was a passing problem of the provider. Saving the server tries at once.
+- **Changing a server**: the old connections are closed before opening new ones, so together they never go over your account's limit.

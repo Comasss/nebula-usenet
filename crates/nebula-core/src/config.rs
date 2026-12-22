@@ -1,5 +1,8 @@
+use crate::store::{self, Stored};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+
+pub use crate::store::write_atomic;
 
 #[derive(Clone)]
 pub struct AppPaths {
@@ -61,6 +64,9 @@ pub struct ServerConfig {
     /// Contraseña cifrada con DPAPI (solo en disco).
     pub password_enc: String,
     pub connections: u32,
+    /// Artículos que se piden seguidos por cada conexión, sin esperar a que llegue el anterior
+    /// (NNTP pipelining). 1 = de uno en uno.
+    pub pipelining: u32,
     /// 0 = máxima prioridad (principal). Los números mayores son servidores de respaldo.
     pub priority: u32,
     pub enabled: bool,
@@ -87,6 +93,7 @@ impl Default for ServerConfig {
             password: String::new(),
             password_enc: String::new(),
             connections: 10,
+            pipelining: 2,
             priority: 0,
             enabled: true,
             retention_days: 0,
@@ -562,98 +569,93 @@ pub fn default_patterns() -> Vec<String> {
     vec!["getnzb".into(), "/api?t=get".into(), "&t=get&".into(), "/nzb/".into()]
 }
 
+/// Descifra un campo guardado. Si no se puede (llavero bloqueado, ajustes de otro equipo), se queda
+/// cifrado: al volver a guardar no se pierde. Devuelve si ha ido bien.
+fn reveal(plain: &mut String, enc: &mut String) -> bool {
+    if enc.is_empty() {
+        return true;
+    }
+    match crate::secrets::unprotect(enc) {
+        Some(v) => {
+            *plain = v;
+            enc.clear();
+            true
+        }
+        None => false,
+    }
+}
+
+/// Lo contrario, para guardar: cifra el campo, o deja lo que ya estaba cifrado si no hay nada nuevo.
+fn hide(plain: &mut String, enc: &mut String) -> Result<(), String> {
+    if !plain.is_empty() {
+        *enc = crate::secrets::protect(plain).ok_or_else(|| t!("err.encrypt"))?;
+        plain.clear();
+    }
+    Ok(())
+}
+
 impl Settings {
-    pub fn load(paths: &AppPaths) -> Self {
-        let mut s: Settings = std::fs::read_to_string(paths.config_file())
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default();
-        for srv in &mut s.servers {
-            if !srv.password_enc.is_empty() {
-                if let Some(p) = crate::secrets::unprotect(&srv.password_enc) {
-                    srv.password = p;
-                }
-            }
-            srv.password_enc.clear();
+    /// Lee config.json (y lo recupera de su copia si está dañado). Si no se puede leer no se toca:
+    /// quien llama decide si se para o lo aparta y empieza de cero.
+    pub fn load(paths: &AppPaths) -> Stored<Settings> {
+        match store::read_backed::<Settings>(&paths.config_file()) {
+            Stored::Ok(s) => Stored::Ok(s.revealed()),
+            Stored::Restored(s, d) => Stored::Restored(s.revealed(), d),
+            other => other,
         }
-        for ix in &mut s.indexers {
-            if !ix.api_key_enc.is_empty() {
-                if let Some(k) = crate::secrets::unprotect(&ix.api_key_enc) {
-                    ix.api_key = k;
-                }
-            }
-            ix.api_key_enc.clear();
-        }
-        for d in &mut s.debrid {
-            if !d.api_key_enc.is_empty() {
-                if let Some(k) = crate::secrets::unprotect(&d.api_key_enc) {
-                    d.api_key = k;
-                }
-            }
-            d.api_key_enc.clear();
-        }
-        if !s.api_key_enc.is_empty() {
-            if let Some(k) = crate::secrets::unprotect(&s.api_key_enc) {
-                s.api_key = k;
+    }
+
+    /// Los ajustes guardados, sin recuperar ni cambiar nada (los lee otro programa).
+    pub fn peek(paths: &AppPaths) -> Option<Settings> {
+        store::peek::<Settings>(&paths.config_file()).map(Settings::revealed)
+    }
+
+    /// Cambia solo los campos de `patch`, con los nombres del JSON.
+    pub fn patch(&mut self, patch: serde_json::Map<String, serde_json::Value>) -> Result<(), String> {
+        let mut all = serde_json::to_value(&*self).map_err(|e| e.to_string())?;
+        for (name, value) in patch {
+            match all.get_mut(&name) {
+                Some(field) => *field = value,
+                None => return Err(t!("err.unknownSetting", name = name)),
             }
         }
-        s.api_key_enc.clear();
-        for a in &mut s.finish_actions {
-            if !a.url_enc.is_empty() {
-                if let Some(v) = crate::secrets::unprotect(&a.url_enc) {
-                    a.url = v;
-                }
-            }
-            if !a.token_enc.is_empty() {
-                if let Some(v) = crate::secrets::unprotect(&a.token_enc) {
-                    a.token = v;
-                }
-            }
-            a.url_enc.clear();
-            a.token_enc.clear();
+        *self = serde_json::from_value(all).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// Los campos con contraseñas y claves: (en claro, cifrado).
+    fn secrets(&mut self) -> Vec<(&mut String, &mut String)> {
+        let mut v = vec![(&mut self.api_key, &mut self.api_key_enc)];
+        v.extend(self.servers.iter_mut().map(|x| (&mut x.password, &mut x.password_enc)));
+        v.extend(self.indexers.iter_mut().map(|x| (&mut x.api_key, &mut x.api_key_enc)));
+        v.extend(self.debrid.iter_mut().map(|x| (&mut x.api_key, &mut x.api_key_enc)));
+        for a in &mut self.finish_actions {
+            v.push((&mut a.url, &mut a.url_enc));
+            v.push((&mut a.token, &mut a.token_enc));
+        }
+        v
+    }
+
+    fn revealed(mut self) -> Self {
+        let locked = self.secrets().into_iter().map(|(plain, enc)| reveal(plain, enc)).filter(|ok| !ok).count();
+        if locked > 0 {
+            crate::lwarn!("{}", t!("log.secretsLocked", n = locked));
         }
         // Siempre debe quedar al menos una función activa.
-        if !s.feature_nntp && !s.feature_indexers {
-            s.feature_nntp = true;
+        if !self.feature_nntp && !self.feature_indexers {
+            self.feature_nntp = true;
         }
-        s
+        self
     }
 
     pub fn save(&self, paths: &AppPaths) -> Result<(), String> {
         let mut disk = self.clone();
-        for srv in &mut disk.servers {
-            srv.password_enc = if srv.password.is_empty() {
-                String::new()
-            } else {
-                crate::secrets::protect(&srv.password).unwrap_or_default()
-            };
-            srv.password.clear();
-        }
-        for ix in &mut disk.indexers {
-            ix.api_key_enc = if ix.api_key.is_empty() { String::new() } else { crate::secrets::protect(&ix.api_key).unwrap_or_default() };
-            ix.api_key.clear();
-        }
-        for d in &mut disk.debrid {
-            d.api_key_enc = if d.api_key.is_empty() { String::new() } else { crate::secrets::protect(&d.api_key).unwrap_or_default() };
-            d.api_key.clear();
-        }
-        disk.api_key_enc = if disk.api_key.is_empty() { String::new() } else { crate::secrets::protect(&disk.api_key).unwrap_or_default() };
-        disk.api_key.clear();
-        for a in &mut disk.finish_actions {
-            a.url_enc = if a.url.is_empty() { String::new() } else { crate::secrets::protect(&a.url).unwrap_or_default() };
-            a.url.clear();
-            a.token_enc = if a.token.is_empty() { String::new() } else { crate::secrets::protect(&a.token).unwrap_or_default() };
-            a.token.clear();
+        for (plain, enc) in disk.secrets() {
+            hide(plain, enc)?;
         }
         let json = serde_json::to_string_pretty(&disk).map_err(|e| e.to_string())?;
-        write_atomic(&paths.config_file(), json.as_bytes())
+        store::write_backed(&paths.config_file(), json.as_bytes(), false)
     }
-}
-
-pub fn write_atomic(path: &std::path::Path, data: &[u8]) -> Result<(), String> {
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, data).map_err(|e| t!("err.writeFile", path = tmp.display(), error = e))?;
-    std::fs::rename(&tmp, path).map_err(|e| t!("err.saveFile", path = path.display(), error = e))
 }
 
 #[cfg(not(target_os = "android"))]
@@ -667,3 +669,49 @@ fn default_download_root() -> PathBuf {
     PathBuf::from("/storage/emulated/0/Download")
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_locked_password_survives_a_save() {
+        let dir = std::env::temp_dir().join(format!("nebula-config-{}", uuid::Uuid::new_v4()));
+        let paths = AppPaths::with(dir.clone(), dir.join("tools"));
+        assert!(matches!(Settings::load(&paths), Stored::Missing));
+        let mut s = Settings { api_key: "clave".into(), ..Default::default() };
+        s.servers.push(ServerConfig { id: "a".into(), password: "secreta".into(), ..Default::default() });
+        s.servers.push(ServerConfig { id: "b".into(), password: "otra".into(), ..Default::default() });
+        s.save(&paths).unwrap();
+        // En disco no hay nada en claro.
+        let raw = std::fs::read_to_string(paths.config_file()).unwrap();
+        assert!(!raw.contains("secreta") && !raw.contains("\"clave\""));
+
+        // Una contraseña cifrada con una clave que ya no está (otro equipo, llavero bloqueado).
+        let mut disk: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        #[cfg(windows)]
+        let foreign = "AQAAANCMnd8BFdERjHoAwE/Cl+sBAAAA";
+        #[cfg(not(windows))]
+        let foreign = "v1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        disk["servers"][0]["passwordEnc"] = foreign.into();
+        std::fs::write(paths.config_file(), disk.to_string()).unwrap();
+        let Stored::Ok(mut s) = Settings::load(&paths) else { panic!("no se lee") };
+        assert_eq!((s.servers[0].password.as_str(), s.servers[1].password.as_str(), s.api_key.as_str()), ("", "otra", "clave"));
+        assert!(s.servers[1].password_enc.is_empty() && s.api_key_enc.is_empty());
+        // Guardar otra cosa no la pierde; escribirla de nuevo la sustituye.
+        s.history_limit = 7;
+        s.save(&paths).unwrap();
+        let raw = std::fs::read_to_string(paths.config_file()).unwrap();
+        assert!(raw.contains(foreign));
+        s.servers[0].password = "nueva".into();
+        s.save(&paths).unwrap();
+        let Stored::Ok(s) = Settings::load(&paths) else { panic!("no se lee") };
+        assert_eq!((s.servers[0].password.as_str(), s.history_limit), ("nueva", 7));
+
+        // Un config.json cortado a medias vuelve de la copia, con sus contraseñas.
+        let half = std::fs::read(paths.config_file()).unwrap();
+        std::fs::write(paths.config_file(), &half[..half.len() / 2]).unwrap();
+        let Stored::Restored(s, _) = Settings::load(&paths) else { panic!("sin recuperar") };
+        assert_eq!(s.servers[1].password, "otra");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

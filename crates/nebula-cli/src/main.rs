@@ -56,7 +56,7 @@ pub struct Cli {
     /// Address of nebula-server (default: cli.toml, or http://localhost:5080).
     #[arg(long, env = "NEBULA_URL", global = true)]
     pub url: Option<String>,
-    /// Nebula's API key (Settings → API). Default: cli.toml, or the local server's settings.
+    /// Nebula's admin key (Settings → Web account). Default: cli.toml, or the local server's own key.
     #[arg(long, env = "NEBULA_API_KEY", global = true, hide_env_values = true)]
     pub api_key: Option<String>,
     /// Print JSON instead of text (for scripts).

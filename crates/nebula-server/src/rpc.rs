@@ -30,6 +30,7 @@ pub async fn call(e: &Arc<Engine>, cmd: &str, a: &Value) -> Result<Value, String
         // ---- Ajustes y aplicación ----
         "get_settings" => ok(e.settings.read().clone()),
         "save_settings" => ok(e.save_settings(arg::<Settings>(a, "settings")?)?),
+        "patch_settings" => ok(e.patch_settings(arg(a, "patch")?)?),
         "set_language" => ok(e.set_language(&arg::<String>(a, "lang")?)),
         "app_info" => ok(e.app_info()),
         "app_ready" => {
@@ -105,7 +106,12 @@ pub async fn call(e: &Arc<Engine>, cmd: &str, a: &Value) -> Result<Value, String
         "transfer_preview" => ok(transfer::preview(&arg::<String>(a, "code")?)?),
         "transfer_import" => ok(e.transfer_import(&arg::<String>(a, "code")?)?),
         "transfer_receive_start" => ok(transfer::start_receive().await?),
-        "transfer_receive_stop" => ok(transfer::stop_receive()),
+        "transfer_offer_start" => {
+            let s = e.settings.read().clone();
+            ok(transfer::start_offer(&s).await?)
+        }
+        "transfer_stop" => ok(transfer::stop()),
+        "transfer_fetch" => ok(transfer::fetch(&arg::<String>(a, "code")?).await?),
         "transfer_send" => {
             let s = e.settings.read().clone();
             ok(transfer::send(&s, &arg::<String>(a, "target")?).await?)

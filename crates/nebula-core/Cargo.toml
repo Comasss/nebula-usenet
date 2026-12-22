@@ -55,3 +55,7 @@ libc.workspace = true
 [target.'cfg(target_os = "android")'.dependencies]
 # Android no trae OpenSSL: se compila junto a la app.
 openssl = { version = "0.10", features = ["vendored"] }
+
+[dev-dependencies]
+# Servidor NNTP simulado para las pruebas de extremo a extremo.
+nntp-bench = { path = "../../dev/nntp-bench" }

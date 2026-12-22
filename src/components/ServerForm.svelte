@@ -2,6 +2,7 @@
   import Select from './Select.svelte';
   import { t, locale } from '../lib/i18n.svelte.js';
   import { invoke } from '../lib/transport.js';
+  import { ensureLanFor } from '../lib/lan.js';
   import { fly } from 'svelte/transition';
   import Icon from './Icon.svelte';
   import Switch from './Switch.svelte';
@@ -23,6 +24,7 @@
       result = { ok: false, message: t('server.hostRequired') };
       return false;
     }
+    if (!(await ensureLanFor(server.host))) return false;
     testing = true;
     result = null;
     try {
@@ -104,6 +106,12 @@
           </div>
         {/if}
       {/if}
+      <div class="field span2">
+        <label for="sf-pipe">{t('server.pipelining')}</label>
+        <input id="sf-pipe" class="input" type="number" min="1" max="20" value={server.pipelining ?? 2}
+          onchange={(e) => (e.target.value = server.pipelining = Math.min(20, Math.max(1, Math.round(+e.target.value) || 2)))} />
+        <span class="hint">{t('server.pipeliningHint')}</span>
+      </div>
     {/if}
   </div>
 

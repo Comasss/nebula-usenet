@@ -1,6 +1,7 @@
 <script>
   import { t } from '../lib/i18n.svelte.js';
   import { invoke } from '../lib/transport.js';
+  import { ensureLanFor } from '../lib/lan.js';
   import Icon from './Icon.svelte';
   import Modal from './Modal.svelte';
   import Switch from './Switch.svelte';
@@ -22,6 +23,7 @@
   const count = $derived(Object.values(picked).filter(Boolean).length);
 
   async function discover() {
+    if (!(await ensureLanFor(url))) return;
     busy = true;
     error = '';
     found = null;

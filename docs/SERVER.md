@@ -36,11 +36,13 @@ The interface is the same, minus what only makes sense with a window on your own
 
 ## Signing in
 
-`auth.json` in the data folder holds the user name, the password's argon2 hash and the key that signs the session cookies. It's written with permissions `600`. A session lasts 30 days in each browser and survives restarts; changing the password signs out every session.
+`auth.json` in the data folder holds the user name, the password's argon2 hash, the key that signs the session cookies and the admin key. It's written with permissions `600`. A session lasts 30 days in each browser and survives restarts; changing the password signs out every session.
 
-Forgot the password? Stop Nebula, delete `auth.json` and start it again: it asks you to create the user again. Nothing else is lost.
+Forgot the password? Stop Nebula, delete `auth.json` and start it again: it asks you to create the user again. Nothing else is lost, but the admin key changes too.
 
-Scripts and the [`nebula` command line](CLI.md) can call the interface's commands without a cookie by sending Nebula's API key (from **Settings → API**) in an `X-Api-Key` header. That works even before the web user exists. nebula-server creates a key on first start if there is none; the API for Sonarr and Radarr stays off until you turn it on.
+Scripts and the [`nebula` command line](CLI.md) can call the interface's commands without a cookie by sending the **admin key** in an `X-Api-Key` header. nebula-server creates it on first start, even before the web user exists, and **Settings → Web account** shows it and can replace it. It can do everything the interface can, including reading your passwords, so keep it to yourself.
+
+The **API key** in **Settings → API** is another one: it only works for the Newznab and SABnzbd APIs. That's the one for Sonarr, Radarr and Prowlarr, which send it in every request and keep it in download links. Up to 1.12 the same key opened everything; scripts that used it need the admin key now.
 
 ## Sonarr, Radarr and Prowlarr
 
@@ -62,6 +64,12 @@ If one is missing, **Settings → Post-processing** says so and lets you type th
 
 On Linux and macOS, passwords and API keys in `config.json` are encrypted with ChaCha20-Poly1305. The key is `secret.key` in the data folder, created with permissions `600` the first time something is encrypted. Keep it with `config.json` when you move or back up the data folder: without it the passwords have to be typed again. Settings written by an older version (base64) are still read and get encrypted the next time they are saved.
 
+## If a file is damaged
+
+The settings (`config.json`), the web user (`auth.json`) and the paired phones (`remote.json`) are saved so that a power cut leaves the old version or the new one, never half of it, and the previous version is kept in a `.bak` next to each one. If a file can't be read, Nebula restores it from the copy, says so in the log and keeps the damaged one as `<name>.damaged-<date>`.
+
+If there is no usable copy, nebula-server doesn't start and says why. Starting from scratch would overwrite your settings, and without `auth.json` anyone on the network could create the user. Restore the file from a backup, or delete it to start over.
+
 ## Stopping
 
 `Ctrl+C`, `docker stop` and `systemctl stop` (SIGINT or SIGTERM) stop Nebula cleanly: it stops accepting connections, gives open browser tabs up to 3 seconds, saves the queue and the history and exits. Downloads in progress continue where they were on the next start.
@@ -82,7 +90,7 @@ What the browser uses, also useful for scripts:
 | `GET /api/v1/events/sse` | The same events as Server-Sent Events. |
 | `/api`, `/sabnzbd/api`, `/newznab/api` | The Newznab and SABnzbd APIs. |
 
-Everything under `/api/v1/` except `/health` and `/api/v1/auth*` needs the session cookie or `X-Api-Key`. Request bodies are limited to 100 MB.
+Everything under `/api/v1/` except `/health` and `/api/v1/auth*` needs the session cookie or the admin key in `X-Api-Key`. Request bodies are limited to 100 MB.
 
 ## Installing as a service (systemd)
 

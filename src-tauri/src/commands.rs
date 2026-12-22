@@ -28,9 +28,15 @@ pub fn set_language(app: AppHandle, e: Eng, lang: String) {
     }
 }
 
-#[tauri::command]
-pub fn save_settings(e: Eng, settings: Settings) -> Result<(), String> {
+#[tauri::command(async)]
+pub fn save_settings(e: Eng<'_>, settings: Settings) -> Result<(), String> {
     e.save_settings(settings)
+}
+
+/// Cambia solo los ajustes de `patch` y devuelve cómo quedan todos.
+#[tauri::command(async)]
+pub fn patch_settings(e: Eng<'_>, patch: serde_json::Map<String, serde_json::Value>) -> Result<Settings, String> {
+    e.patch_settings(patch)
 }
 
 #[tauri::command]
@@ -346,6 +352,26 @@ pub async fn request_storage_access() -> bool {
     true
 }
 
+/// Android 17: si se puede hablar con otros equipos de la red local. Con `ask`, pide el permiso si
+/// falta y espera la respuesta. En los demás sistemas no hay nada que pedir.
+#[tauri::command]
+pub async fn local_network(ask: bool) -> Result<bool, String> {
+    #[cfg(target_os = "android")]
+    return crate::android::local_network(ask).await;
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = ask;
+        Ok(true)
+    }
+}
+
+/// Android: abre la ficha de Nebula en los ajustes del sistema, donde se cambian sus permisos.
+#[tauri::command]
+pub fn open_app_settings() {
+    #[cfg(target_os = "android")]
+    crate::android::open_app_settings();
+}
+
 /// Guarda un .nzb elegido con el selector de archivos del sistema (llega su contenido, no una
 /// ruta) y devuelve la ruta donde ha quedado. El nombre va en la cabecera `x-name`, codificado
 /// con encodeURIComponent.
@@ -428,8 +454,8 @@ pub fn transfer_preview(code: String) -> Result<crate::transfer::Preview, String
 }
 
 /// Importa un código de ajustes y devuelve los ajustes resultantes.
-#[tauri::command]
-pub fn transfer_import(e: Eng, code: String) -> Result<Settings, String> {
+#[tauri::command(async)]
+pub fn transfer_import(e: Eng<'_>, code: String) -> Result<Settings, String> {
     e.transfer_import(&code)
 }
 
@@ -438,9 +464,23 @@ pub async fn transfer_receive_start() -> Result<nebula_core::transfer::QrCode, S
     nebula_core::transfer::start_receive().await
 }
 
+/// Ofrece los ajustes en la red local: el otro dispositivo escanea el QR y los baja.
 #[tauri::command]
-pub fn transfer_receive_stop() {
-    crate::transfer::stop_receive();
+pub async fn transfer_offer_start(e: Eng<'_>) -> Result<nebula_core::transfer::QrCode, String> {
+    let s = e.settings.read().clone();
+    nebula_core::transfer::start_offer(&s).await
+}
+
+/// Cierra el puerto abierto para recibir o para ofrecer los ajustes.
+#[tauri::command]
+pub fn transfer_stop() {
+    crate::transfer::stop();
+}
+
+/// Baja los ajustes del equipo que muestra el QR `code`, para confirmarlos aquí.
+#[tauri::command]
+pub async fn transfer_fetch(code: String) -> Result<crate::transfer::Received, String> {
+    crate::transfer::fetch(&code).await
 }
 
 #[tauri::command]
@@ -488,6 +528,9 @@ pub fn remote_pcs() -> Vec<crate::remote::PcView> {
 
 #[tauri::command]
 pub async fn remote_pair(addr: String, name: String) -> Result<crate::remote::PcView, String> {
+    // Desde Android 17 el WebView no dice qué móvil es, y en el PC saldrían todos como «Android».
+    #[cfg(target_os = "android")]
+    let name = if name == "Android" { crate::android::model().unwrap_or(name) } else { name };
     crate::remote::pair(&addr, &name).await
 }
 

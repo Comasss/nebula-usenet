@@ -339,7 +339,7 @@ pub fn start(e: Arc<Engine>) {
     {
         let mut st = STATE.lock();
         let path = e.paths.data.join("rss.json");
-        st.saved = std::fs::read(&path).ok().and_then(|d| serde_json::from_slice(&d).ok()).unwrap_or_default();
+        st.saved = crate::store::read_or_aside(&path).unwrap_or_default();
         st.seen = st.saved.seen.iter().cloned().collect();
         st.path = Some(path);
     }
