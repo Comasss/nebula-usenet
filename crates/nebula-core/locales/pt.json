@@ -460,7 +460,7 @@
   "transfer.noLan": "Este dispositivo não está ligado a nenhuma rede local.",
   "transfer.rejected": "O outro dispositivo rejeitou as configurações. Leia de novo o QR que ele mostra agora.",
   "transfer.tooBig": "As configurações não cabem num QR. Copie o código e cole-o no outro dispositivo.",
-  "transfer.unreachable": "Não foi possível ligar a {address}. Verifique se os dois dispositivos estão na mesma Wi-Fi e, se o Windows mostrou um aviso da firewall, permita o acesso e volte a ler o código.",
+  "transfer.unreachable": "Não foi possível ligar a {address}. Verifique se os dois dispositivos estão na mesma Wi-Fi e sem VPN e, se o Windows mostrou um aviso da firewall, permita o acesso e volte a ler o código.",
   "tray.pause": "Pausar downloads",
   "tray.paused": "Pausado ({n} na fila)",
   "tray.power.hibernate": "Hibernar quando a fila esvaziar",

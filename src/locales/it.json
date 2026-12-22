@@ -951,7 +951,7 @@
     "importTitle": "Importare queste impostazioni?",
     "fromAndroid": "Da un telefono Android",
     "fromWindows": "Da un PC Windows",
-    "importNote": "Vengono aggiunti i nuovi server, indexer e servizi debrid; quelli che hai già restano come sono. Le preferenze vengono sostituite. Cartelle, cronologia e opzioni specifiche del sistema restano invariate.",
+    "importNote": "I server, gli indexer e i servizi debrid che hai già vengono aggiornati, quelli nuovi vengono aggiunti e nessuno viene eliminato. Le preferenze vengono sostituite. Cartelle, cronologia e opzioni specifiche del sistema restano invariate.",
     "import": "Importa",
     "imported": "Impostazioni importate",
     "pushTitle": "Inviare le tue impostazioni?",
@@ -962,7 +962,12 @@
     "cameraDenied": "Nebula ha bisogno del permesso della fotocamera per scansionare il QR.",
     "scanHint": "Inquadra il QR che Nebula mostra sull'altro dispositivo",
     "wizardLink": "Usi già Nebula su un altro dispositivo? Porta qui le impostazioni con un QR",
-    "fromDesktop": "Da un computer"
+    "fromDesktop": "Da un computer",
+    "importedDetail": "Impostazioni importate: {added} nuovi, {updated} aggiornati",
+    "fetching": "Recupero delle impostazioni dall'altro dispositivo…",
+    "fullQr": "Non funziona o non c'è Wi-Fi? Mostra il QR completo",
+    "lanQr": "Torna al QR piccolo",
+    "fullHint": "Le impostazioni sono dentro il codice: funziona senza Wi-Fi e con versioni di Nebula precedenti alla 1.13. Avvicina la fotocamera per leggerlo bene."
   },
   "remote": {
     "mobileTitle": "Controlla un PC",

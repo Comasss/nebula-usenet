@@ -460,7 +460,7 @@
   "transfer.noLan": "此设备未连接到局域网。",
   "transfer.rejected": "另一台设备拒绝了设置。请重新扫描它现在显示的二维码。",
   "transfer.tooBig": "设置太多，无法放入二维码。请复制代码并粘贴到另一台设备。",
-  "transfer.unreachable": "无法连接到 {address}。请确认两台设备在同一 Wi-Fi 下；如果 Windows 显示了防火墙提示，请允许访问后重新扫描。",
+  "transfer.unreachable": "无法连接到 {address}。请确认两台设备在同一 Wi-Fi 下且未使用 VPN；如果 Windows 显示了防火墙提示，请允许访问后重新扫描。",
   "tray.pause": "暂停下载",
   "tray.paused": "已暂停（{n} 个排队中）",
   "tray.power.hibernate": "队列清空后休眠",

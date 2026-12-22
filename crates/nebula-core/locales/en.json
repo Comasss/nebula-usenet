@@ -460,7 +460,7 @@
   "transfer.noLan": "This device isn't connected to a local network.",
   "transfer.rejected": "The other device rejected the settings. Scan the QR code it shows now again.",
   "transfer.tooBig": "The settings don't fit in a QR code. Copy the code and paste it on the other device.",
-  "transfer.unreachable": "Couldn't connect to {address}. Check that both devices are on the same Wi-Fi and, if Windows showed a firewall prompt, allow access and scan again.",
+  "transfer.unreachable": "Couldn't connect to {address}. Check that both devices are on the same Wi-Fi with no VPN and, if Windows showed a firewall prompt, allow access and scan again.",
   "tray.pause": "Pause downloads",
   "tray.paused": "Paused ({n} queued)",
   "tray.power.hibernate": "Hibernate when the queue is empty",

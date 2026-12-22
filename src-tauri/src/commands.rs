@@ -438,9 +438,23 @@ pub async fn transfer_receive_start() -> Result<nebula_core::transfer::QrCode, S
     nebula_core::transfer::start_receive().await
 }
 
+/// Ofrece los ajustes en la red local: el otro dispositivo escanea el QR y los baja.
 #[tauri::command]
-pub fn transfer_receive_stop() {
-    crate::transfer::stop_receive();
+pub async fn transfer_offer_start(e: Eng<'_>) -> Result<nebula_core::transfer::QrCode, String> {
+    let s = e.settings.read().clone();
+    nebula_core::transfer::start_offer(&s).await
+}
+
+/// Cierra el puerto abierto para recibir o para ofrecer los ajustes.
+#[tauri::command]
+pub fn transfer_stop() {
+    crate::transfer::stop();
+}
+
+/// Baja los ajustes del equipo que muestra el QR `code`, para confirmarlos aquí.
+#[tauri::command]
+pub async fn transfer_fetch(code: String) -> Result<crate::transfer::Received, String> {
+    crate::transfer::fetch(&code).await
 }
 
 #[tauri::command]

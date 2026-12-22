@@ -951,7 +951,7 @@
     "importTitle": "¿Importar estos ajustes?",
     "fromAndroid": "Desde un móvil Android",
     "fromWindows": "Desde un PC con Windows",
-    "importNote": "Se añaden los servidores, indexadores y servicios debrid nuevos; los que ya tienes se quedan como están. Las preferencias se sustituyen. Las carpetas, el historial y las opciones propias de cada sistema no cambian.",
+    "importNote": "Se actualizan los servidores, indexadores y servicios debrid que ya tienes, se añaden los nuevos y no se borra ninguno. Las preferencias se sustituyen. Las carpetas, el historial y las opciones propias de cada sistema no cambian.",
     "import": "Importar",
     "imported": "Ajustes importados",
     "pushTitle": "¿Enviar tus ajustes?",
@@ -962,7 +962,12 @@
     "cameraDenied": "Nebula necesita permiso para usar la cámara y escanear el QR.",
     "scanHint": "Apunta al QR que muestra Nebula en el otro dispositivo",
     "wizardLink": "¿Ya usas Nebula en otro dispositivo? Pasa tus ajustes con un QR",
-    "fromDesktop": "Desde un ordenador"
+    "fromDesktop": "Desde un ordenador",
+    "importedDetail": "Ajustes importados: {added} nuevos y {updated} actualizados",
+    "fetching": "Bajando los ajustes del otro dispositivo…",
+    "fullQr": "¿No funciona o no hay Wi-Fi? Ver el QR completo",
+    "lanQr": "Volver al QR pequeño",
+    "fullHint": "Lleva los ajustes dentro: sirve sin Wi-Fi y con versiones de Nebula anteriores a la 1.13. Acerca la cámara para que lo lea bien."
   },
   "remote": {
     "mobileTitle": "Controlar un PC",

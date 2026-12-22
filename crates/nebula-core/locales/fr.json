@@ -460,7 +460,7 @@
   "transfer.noLan": "Cet appareil n'est connecté à aucun réseau local.",
   "transfer.rejected": "L'autre appareil a refusé les réglages. Scannez à nouveau le QR code qu'il affiche maintenant.",
   "transfer.tooBig": "Les réglages ne tiennent pas dans un QR code. Copiez le code et collez-le sur l'autre appareil.",
-  "transfer.unreachable": "Impossible de se connecter à {address}. Vérifiez que les deux appareils sont sur le même Wi-Fi et, si Windows a affiché une alerte du pare-feu, autorisez l'accès puis scannez à nouveau.",
+  "transfer.unreachable": "Impossible de se connecter à {address}. Vérifiez que les deux appareils sont sur le même Wi-Fi et sans VPN et, si Windows a affiché une alerte du pare-feu, autorisez l'accès puis scannez à nouveau.",
   "tray.pause": "Suspendre les téléchargements",
   "tray.paused": "En pause ({n} en file)",
   "tray.power.hibernate": "Veille prolongée quand la file est vide",

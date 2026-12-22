@@ -1,42 +1,58 @@
 <script>
   // Pasar los ajustes a otro dispositivo: QR para enviar o recibir, pegar el código y confirmar.
   import { t } from '../lib/i18n.svelte.js';
-  import { isAndroid } from '../lib/platform.js';
+  import { isWindows } from '../lib/platform.js';
   import Modal from './Modal.svelte';
   import Icon from './Icon.svelte';
-  import { tr, closeTransfer, showReceive, handleCode, confirmImport, confirmPush, copyCode, cancelScan } from '../lib/transfer.svelte.js';
+  import { tr, closeTransfer, showSend, showReceive, handleCode, confirmImport, confirmPush, copyCode, cancelScan } from '../lib/transfer.svelte.js';
 
   const TITLES = {
     send: ['transfer.sendTitle', 'qr'],
     receive: ['transfer.receiveTitle', 'wifi'],
     paste: ['transfer.pasteTitle', 'clipboard'],
+    fetch: ['transfer.receiveLabel', 'download'],
     import: ['transfer.importTitle', 'download'],
     push: ['transfer.pushTitle', 'wifi'],
   };
   const head = $derived(TITLES[tr.mode] ?? ['', 'info']);
   const p = $derived(tr.preview);
+  // Al enviar: el QR pequeño (por la Wi-Fi) o el que lleva los ajustes enteros.
+  const big = $derived(tr.mode === 'send' && tr.big);
+  const qr = $derived(big ? tr.full : tr.qr);
   const from = $derived(p?.from === 'android' ? t('transfer.fromAndroid') : p?.from === 'windows' ? t('transfer.fromWindows') : p?.from ? t('transfer.fromDesktop') : '');
 </script>
 
 {#if tr.mode}
   <div class="layer">
-    <Modal title={t(head[0])} subtitle={tr.mode === 'import' ? from : ''} icon={head[1]} width={440} onclose={closeTransfer} dismissable={!tr.busy}>
+    <Modal title={t(head[0])} subtitle={tr.mode === 'import' ? from : ''} icon={head[1]} width={big ? 500 : 440} onclose={closeTransfer} dismissable={!tr.busy}>
       {#if tr.mode === 'send' || tr.mode === 'receive'}
         {#if tr.loading}
           <div class="qr-box"><div class="spinner"></div></div>
-        {:else if tr.qr?.svg && !tr.error}
-          <div class="qr-box"><div class="qr">{@html tr.qr.svg}</div></div>
-          <p class="hint">{tr.mode === 'send' ? t('transfer.sendHint') : t('transfer.receiveHint')}</p>
+        {:else if big && qr && !qr.svg}
+          <div class="alert info"><Icon name="alert-triangle" size={15} /> <span>{t('transfer.tooBig')}</span></div>
+        {:else if qr?.svg && !tr.error}
+          <div class="qr-box"><div class="qr" class:big>{@html qr.svg}</div></div>
+          <p class="hint">{big ? t('transfer.sendHint') : t('transfer.receiveHint')}</p>
+          {#if big}<p class="hint small">{t('transfer.fullHint')}</p>{/if}
           {#if tr.mode === 'send'}
             <div class="alert warn"><Icon name="key" size={15} /> <span>{t('transfer.secret')}</span></div>
           {:else}
             <p class="waiting"><span class="dot"></span> {t('transfer.waiting')}</p>
-            {#if !isAndroid}<p class="hint small">{t('transfer.firewall')}</p>{/if}
           {/if}
+          {#if isWindows && !big}<p class="hint small">{t('transfer.firewall')}</p>{/if}
         {/if}
         {#if tr.error}
-          <div class="alert {tr.mode === 'send' ? 'info' : 'err'}"><Icon name="alert-triangle" size={15} /> <span>{tr.error}</span></div>
+          <div class="alert err"><Icon name="alert-triangle" size={15} /> <span>{tr.error}</span></div>
         {/if}
+        {#if tr.mode === 'send' && !tr.loading && tr.full && (tr.qr || !big)}
+          <button class="swap" onclick={() => { tr.big = !tr.big; tr.error = ''; }}>{big ? t('transfer.lanQr') : t('transfer.fullQr')}</button>
+        {/if}
+      {:else if tr.mode === 'fetch'}
+        {#if tr.loading}
+          <div class="qr-box"><div class="spinner"></div></div>
+          <p class="hint">{t('transfer.fetching')}</p>
+        {/if}
+        {#if tr.error}<div class="alert err"><Icon name="alert-triangle" size={15} /> <span>{tr.error}</span></div>{/if}
       {:else if tr.mode === 'paste'}
         <p class="hint left">{t('transfer.pasteDesc')}</p>
         <!-- svelte-ignore a11y_autofocus -->
@@ -60,10 +76,14 @@
       {#snippet footer()}
         {#if tr.mode === 'send'}
           <button class="btn ghost" onclick={closeTransfer}>{t('common.close')}</button>
-          <button class="btn primary" onclick={copyCode} disabled={!tr.qr?.code}><Icon name="copy" size={15} /> {t('transfer.copyCode')}</button>
+          {#if tr.error}<button class="btn" onclick={showSend}><Icon name="refresh" size={15} /> {t('common.retry')}</button>{/if}
+          <button class="btn primary" onclick={copyCode} disabled={!tr.full?.code}><Icon name="copy" size={15} /> {t('transfer.copyCode')}</button>
         {:else if tr.mode === 'receive'}
           <button class="btn ghost" onclick={closeTransfer}>{t('common.close')}</button>
           {#if tr.error}<button class="btn primary" onclick={showReceive}><Icon name="refresh" size={15} /> {t('common.retry')}</button>{/if}
+        {:else if tr.mode === 'fetch'}
+          <button class="btn ghost" onclick={closeTransfer}>{t('common.cancel')}</button>
+          {#if tr.error}<button class="btn primary" onclick={() => handleCode(tr.code)}><Icon name="refresh" size={15} /> {t('common.retry')}</button>{/if}
         {:else if tr.mode === 'paste'}
           <button class="btn ghost" onclick={closeTransfer}>{t('common.cancel')}</button>
           <button class="btn primary" onclick={() => handleCode(tr.text)} disabled={!tr.text.trim()}>{t('transfer.continue')}</button>
@@ -92,7 +112,11 @@
   .layer { position: relative; z-index: 250; }
   .qr-box { display: grid; place-items: center; min-height: 220px; }
   .qr { width: min(300px, 72vw); padding: 10px; border-radius: 14px; background: #fff; line-height: 0; }
+  /* El completo tiene muchos cuadros: cuanto más grande, mejor lo lee la cámara. */
+  .qr.big { width: min(430px, 86vw); }
   .qr :global(svg) { width: 100%; height: auto; }
+  .swap { display: block; margin: 12px auto 0; padding: 6px 10px; border: none; background: none; color: var(--accent-2); font-size: 13px; cursor: pointer; }
+  .swap:hover { text-decoration: underline; }
   .hint { margin: 14px 0 0; text-align: center; color: var(--text-2); font-size: 13px; }
   .hint.left { text-align: left; margin: 0 0 12px; }
   .hint.small { font-size: 12px; color: var(--muted); margin-top: 6px; }

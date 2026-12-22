@@ -951,7 +951,7 @@
     "importTitle": "Diese Einstellungen importieren?",
     "fromAndroid": "Von einem Android-Handy",
     "fromWindows": "Von einem Windows-PC",
-    "importNote": "Neue Server, Indexer und Debrid-Dienste werden hinzugefügt; vorhandene bleiben unverändert. Die Einstellungen werden ersetzt. Ordner, Verlauf und systemspezifische Optionen bleiben unverändert.",
+    "importNote": "Vorhandene Server, Indexer und Debrid-Dienste werden aktualisiert, neue hinzugefügt und keine gelöscht. Die Einstellungen werden ersetzt. Ordner, Verlauf und systemspezifische Optionen bleiben unverändert.",
     "import": "Importieren",
     "imported": "Einstellungen importiert",
     "pushTitle": "Deine Einstellungen senden?",
@@ -962,7 +962,12 @@
     "cameraDenied": "Nebula braucht Zugriff auf die Kamera, um den QR-Code zu scannen.",
     "scanHint": "Richte die Kamera auf den QR-Code, den Nebula auf dem anderen Gerät zeigt",
     "wizardLink": "Nutzt du Nebula schon auf einem anderen Gerät? Übertrage deine Einstellungen per QR-Code",
-    "fromDesktop": "Von einem Computer"
+    "fromDesktop": "Von einem Computer",
+    "importedDetail": "Einstellungen importiert: {added} neu, {updated} aktualisiert",
+    "fetching": "Einstellungen werden vom anderen Gerät geladen…",
+    "fullQr": "Klappt nicht oder kein WLAN? Vollständigen QR-Code zeigen",
+    "lanQr": "Zurück zum kleinen QR-Code",
+    "fullHint": "Die Einstellungen stecken im Code: Er funktioniert ohne WLAN und mit Nebula-Versionen vor 1.13. Halte die Kamera nah heran, damit sie ihn lesen kann."
   },
   "remote": {
     "mobileTitle": "PC steuern",

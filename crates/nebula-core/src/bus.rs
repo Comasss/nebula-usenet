@@ -34,6 +34,8 @@ pub enum Event {
     PowerCountdown(Countdown),
     PowerCancelled,
     TransferReceived(Received),
+    /// Otro dispositivo ha bajado los ajustes que se ofrecían.
+    TransferDelivered,
     TransferClosed,
     RemoteStatus(RemoteStatus),
     RemoteDevices(Vec<DeviceView>),
@@ -61,6 +63,7 @@ impl Event {
             Event::PowerCountdown(_) => "power-countdown",
             Event::PowerCancelled => "power-cancelled",
             Event::TransferReceived(_) => "transfer-received",
+            Event::TransferDelivered => "transfer-delivered",
             Event::TransferClosed => "transfer-closed",
             Event::RemoteStatus(_) => "remote-status",
             Event::RemoteDevices(_) => "remote-devices",

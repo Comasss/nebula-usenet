@@ -914,12 +914,7 @@ fn parse_found(data: &[u8], from: SocketAddr) -> Option<Found> {
 pub async fn discover(wait: Duration) -> Vec<Found> {
     let Ok(sock) = bind_udp(0).await else { return Vec::new() };
     let _ = sock.set_broadcast(true);
-    let mut targets: Vec<SocketAddr> = vec![SocketAddr::new(IpAddr::V4(Ipv4Addr::BROADCAST), DISCOVERY_PORT)];
-    // Algunas redes no dejan pasar 255.255.255.255: también a la difusión de la subred (/24).
-    if let Some(IpAddr::V4(ip)) = crate::api::lan_ip() {
-        let o = ip.octets();
-        targets.push(SocketAddr::new(IpAddr::V4(Ipv4Addr::new(o[0], o[1], o[2], 255)), DISCOVERY_PORT));
-    }
+    let targets = crate::transfer::broadcast_targets(DISCOVERY_PORT);
     let me = my_id();
     let mut found: Vec<Found> = Vec::new();
     let deadline = Instant::now() + wait;

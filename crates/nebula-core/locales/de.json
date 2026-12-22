@@ -460,7 +460,7 @@
   "transfer.noLan": "Dieses Gerät ist mit keinem lokalen Netzwerk verbunden.",
   "transfer.rejected": "Das andere Gerät hat die Einstellungen abgelehnt. Scanne den QR-Code, den es jetzt zeigt, erneut.",
   "transfer.tooBig": "Die Einstellungen passen nicht in einen QR-Code. Kopiere den Code und füge ihn auf dem anderen Gerät ein.",
-  "transfer.unreachable": "Keine Verbindung zu {address}. Prüfe, ob beide Geräte im selben WLAN sind, und erlaube den Zugriff, falls Windows eine Firewall-Meldung gezeigt hat. Dann erneut scannen.",
+  "transfer.unreachable": "Keine Verbindung zu {address}. Prüfe, ob beide Geräte im selben WLAN und ohne VPN sind, und erlaube den Zugriff, falls Windows eine Firewall-Meldung gezeigt hat. Dann erneut scannen.",
   "tray.pause": "Downloads pausieren",
   "tray.paused": "Pausiert ({n} in der Warteschlange)",
   "tray.power.hibernate": "Ruhezustand, wenn die Warteschlange leer ist",

@@ -460,7 +460,7 @@
   "transfer.noLan": "Questo dispositivo non è connesso a nessuna rete locale.",
   "transfer.rejected": "L'altro dispositivo ha rifiutato le impostazioni. Scansiona di nuovo il QR che mostra adesso.",
   "transfer.tooBig": "Le impostazioni non entrano in un QR. Copia il codice e incollalo sull'altro dispositivo.",
-  "transfer.unreachable": "Impossibile connettersi a {address}. Controlla che i due dispositivi siano sulla stessa Wi-Fi e, se Windows ha mostrato un avviso del firewall, consenti l'accesso e scansiona di nuovo.",
+  "transfer.unreachable": "Impossibile connettersi a {address}. Controlla che i due dispositivi siano sulla stessa Wi-Fi e senza VPN e, se Windows ha mostrato un avviso del firewall, consenti l'accesso e scansiona di nuovo.",
   "tray.pause": "Metti in pausa i download",
   "tray.paused": "In pausa ({n} in coda)",
   "tray.power.hibernate": "Iberna quando la coda è vuota",

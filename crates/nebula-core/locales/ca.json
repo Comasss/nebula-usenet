@@ -460,7 +460,7 @@
   "transfer.noLan": "Aquest dispositiu no està connectat a cap xarxa local.",
   "transfer.rejected": "L'altre dispositiu ha rebutjat els ajustos. Torna a escanejar el QR que mostra ara.",
   "transfer.tooBig": "Els ajustos no caben en un QR. Copia el codi i enganxa'l a l'altre dispositiu.",
-  "transfer.unreachable": "No s'ha pogut connectar amb {address}. Comprova que els dos dispositius són a la mateixa Wi-Fi i, si Windows ha mostrat un avís del tallafoc, permet l'accés i torna a escanejar.",
+  "transfer.unreachable": "No s'ha pogut connectar amb {address}. Comprova que els dos dispositius són a la mateixa Wi-Fi i sense VPN i, si Windows ha mostrat un avís del tallafoc, permet l'accés i torna a escanejar.",
   "tray.pause": "Posa en pausa les baixades",
   "tray.paused": "En pausa ({n} a la cua)",
   "tray.power.hibernate": "Hibernar en buidar-se la cua",

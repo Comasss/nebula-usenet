@@ -930,7 +930,7 @@
     "importTitle": "この設定を読み込みますか？",
     "fromAndroid": "Android スマートフォンから",
     "fromWindows": "Windows PC から",
-    "importNote": "新しいサーバー、インデクサー、Debrid サービスが追加され、既存のものはそのまま残ります。各種設定は置き換えられます。フォルダー、履歴、システム固有のオプションは変わりません。",
+    "importNote": "既存のサーバー、インデクサー、Debrid サービスは更新され、新しいものが追加されます。削除されるものはありません。各種設定は置き換えられます。フォルダー、履歴、システム固有のオプションは変わりません。",
     "import": "読み込む",
     "imported": "設定を読み込みました",
     "pushTitle": "設定を送りますか？",
@@ -941,7 +941,12 @@
     "cameraDenied": "QR コードをスキャンするには、Nebula にカメラの許可が必要です。",
     "scanHint": "別のデバイスの Nebula に表示された QR コードに向けてください",
     "wizardLink": "別のデバイスで Nebula を使っていますか？QR コードで設定を移行できます",
-    "fromDesktop": "パソコンから"
+    "fromDesktop": "パソコンから",
+    "importedDetail": "設定を読み込みました：新規 {added} 件、更新 {updated} 件",
+    "fetching": "もう一方のデバイスから設定を取得中…",
+    "fullQr": "うまくいかない、または Wi-Fi がない場合：完全な QR コードを表示",
+    "lanQr": "小さい QR コードに戻る",
+    "fullHint": "設定がコードに含まれているため、Wi-Fi がなくても、1.13 より前の Nebula でも使えます。読み取れるようカメラを近づけてください。"
   },
   "remote": {
     "mobileTitle": "PC を操作",
