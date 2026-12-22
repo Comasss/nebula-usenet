@@ -540,7 +540,7 @@
             <input class="input" type="password" placeholder={t('web.newPassword')} bind:value={account.next} autocomplete="new-password" />
             <button class="btn sm" type="submit" disabled={!account.current || !account.next}>{t('common.save')}</button>
           </form>
-          <SettingRow icon="key" label={t('web.adminKey')} description={t('web.adminKeyDesc')}>
+          <SettingRow icon="key" label={t('web.adminKey')} description={t('web.adminKeyDesc')} wide>
             <input class="input key" readonly type={showAdminKey ? 'text' : 'password'} value={adminKey} onfocus={(e) => e.target.select()} />
             <button class="btn ghost sm icon" onclick={() => (showAdminKey = !showAdminKey)} aria-label={t('common.showApiKey')} title={t('common.showApiKey')}><Icon name={showAdminKey ? 'eye-off' : 'eye'} size={14} /></button>
             <button class="btn ghost sm icon" onclick={() => copy(adminKey)} aria-label={t('api.copy')} title={t('api.copy')}><Icon name="copy" size={14} /></button>

@@ -26,14 +26,21 @@
   <div class="layer">
     <Modal title={t(head[0])} subtitle={tr.mode === 'import' ? from : ''} icon={head[1]} width={big ? 500 : 440} onclose={closeTransfer} dismissable={!tr.busy}>
       {#if tr.mode === 'send' || tr.mode === 'receive'}
+        {#snippet swap()}
+          {#if tr.mode === 'send' && tr.full && (tr.qr || !big)}
+            <button class="swap" onclick={() => { tr.big = !tr.big; tr.error = ''; }}>{big ? t('transfer.lanQr') : t('transfer.fullQr')}</button>
+          {/if}
+        {/snippet}
         {#if tr.loading}
           <div class="qr-box"><div class="spinner"></div></div>
         {:else if big && qr && !qr.svg}
           <div class="alert info"><Icon name="alert-triangle" size={15} /> <span>{t('transfer.tooBig')}</span></div>
+          {@render swap()}
         {:else if qr?.svg && !tr.error}
           <div class="qr-box"><div class="qr" class:big>{@html qr.svg}</div></div>
           <p class="hint">{big ? t('transfer.sendHint') : t('transfer.receiveHint')}</p>
           {#if big}<p class="hint small">{t('transfer.fullHint')}</p>{/if}
+          {@render swap()}
           {#if tr.mode === 'send'}
             <div class="alert warn"><Icon name="key" size={15} /> <span>{t('transfer.secret')}</span></div>
           {:else}
@@ -43,9 +50,7 @@
         {/if}
         {#if tr.error}
           <div class="alert err"><Icon name="alert-triangle" size={15} /> <span>{tr.error}</span></div>
-        {/if}
-        {#if tr.mode === 'send' && !tr.loading && tr.full && (tr.qr || !big)}
-          <button class="swap" onclick={() => { tr.big = !tr.big; tr.error = ''; }}>{big ? t('transfer.lanQr') : t('transfer.fullQr')}</button>
+          {@render swap()}
         {/if}
       {:else if tr.mode === 'fetch'}
         {#if tr.loading}
@@ -115,7 +120,7 @@
   /* El completo tiene muchos cuadros: cuanto más grande, mejor lo lee la cámara. */
   .qr.big { width: min(430px, 86vw); }
   .qr :global(svg) { width: 100%; height: auto; }
-  .swap { display: block; margin: 12px auto 0; padding: 6px 10px; border: none; background: none; color: var(--accent-2); font-size: 13px; cursor: pointer; }
+  .swap { display: block; margin: 6px auto 0; padding: 6px 10px; border: none; background: none; color: var(--accent-2); font-size: 13px; cursor: pointer; }
   .swap:hover { text-decoration: underline; }
   .hint { margin: 14px 0 0; text-align: center; color: var(--text-2); font-size: 13px; }
   .hint.left { text-align: left; margin: 0 0 12px; }

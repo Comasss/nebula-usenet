@@ -76,12 +76,6 @@
         <label for="sf-ret">{t('server.retention')}</label>
         <input id="sf-ret" class="input" type="number" min="0" bind:value={server.retentionDays} placeholder={t('server.retentionPlaceholder')} />
       </div>
-      <div class="field span2">
-        <label for="sf-pipe">{t('server.pipelining')}</label>
-        <input id="sf-pipe" class="input" type="number" min="1" max="20" value={server.pipelining ?? 2}
-          onchange={(e) => (e.target.value = server.pipelining = Math.min(20, Math.max(1, Math.round(+e.target.value) || 2)))} />
-        <span class="hint">{t('server.pipeliningHint')}</span>
-      </div>
       <div class="field">
         <label for="sf-quota">{t('server.quota')}</label>
         <div class="with-unit">
@@ -110,6 +104,12 @@
           </div>
         {/if}
       {/if}
+      <div class="field span2">
+        <label for="sf-pipe">{t('server.pipelining')}</label>
+        <input id="sf-pipe" class="input" type="number" min="1" max="20" value={server.pipelining ?? 2}
+          onchange={(e) => (e.target.value = server.pipelining = Math.min(20, Math.max(1, Math.round(+e.target.value) || 2)))} />
+        <span class="hint">{t('server.pipeliningHint')}</span>
+      </div>
     {/if}
   </div>
 

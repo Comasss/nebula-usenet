@@ -4,7 +4,7 @@
   import { getContext } from 'svelte';
   import { fold } from '../lib/format.js';
 
-  let { label, description = '', checked = undefined, onchange = null, disabled = false, icon = null, keywords = '', children } = $props();
+  let { label, description = '', checked = undefined, onchange = null, disabled = false, icon = null, keywords = '', wide = false, children } = $props();
   const isToggle = $derived(checked !== undefined);
   // Buscador de Ajustes: la fila se oculta si no coincide con lo escrito.
   const search = getContext('settings-search');
@@ -16,6 +16,7 @@
   class:clickable={isToggle && !disabled}
   class:disabled
   class:custom={!isToggle}
+  class:wide
   class:miss
   onclick={() => isToggle && !disabled && onchange?.(!checked)}
   role="presentation">
@@ -61,11 +62,15 @@
   .s-label { font-weight: 560; }
   .s-desc { font-size: 12.5px; color: var(--muted); margin-top: 2px; line-height: 1.4; }
   .control { flex-shrink: 0; display: flex; align-items: center; gap: 8px; }
+  /* Con mucho texto y controles anchos: los controles, debajo. */
+  .srow.wide { flex-wrap: wrap; }
+  .srow.wide .control { width: 100%; padding-left: 46px; }
+  .srow.wide .control :global(.input) { flex: 1; min-width: 0; }
   /* Móvil: los controles que no son interruptores (campos, botones) bajan bajo el texto. */
   @media (max-width: 720px) {
     .srow { padding: 12px 14px; gap: 12px; }
     .srow.custom { flex-wrap: wrap; }
-    .srow.custom .control { width: 100%; justify-content: flex-end; }
+    .srow.custom .control { width: 100%; padding-left: 0; justify-content: flex-end; }
     .srow.custom .control :global(.input:not(.small)) { flex: 1; min-width: 0; }
     .srow.custom .control :global(.select) { flex: 1; }
   }
