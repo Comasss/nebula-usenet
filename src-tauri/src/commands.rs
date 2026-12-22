@@ -528,6 +528,9 @@ pub fn remote_pcs() -> Vec<crate::remote::PcView> {
 
 #[tauri::command]
 pub async fn remote_pair(addr: String, name: String) -> Result<crate::remote::PcView, String> {
+    // Desde Android 17 el WebView no dice qué móvil es, y en el PC saldrían todos como «Android».
+    #[cfg(target_os = "android")]
+    let name = if name == "Android" { crate::android::model().unwrap_or(name) } else { name };
     crate::remote::pair(&addr, &name).await
 }
 

@@ -140,6 +140,14 @@ pub fn open_app_settings() {
     fire("openAppSettings", json!({}));
 }
 
+/// El modelo del móvil («Pixel 9», «SM-S931B»…).
+pub fn model() -> Option<String> {
+    let mut buf = [0u8; libc::PROP_VALUE_MAX as usize];
+    let len = unsafe { libc::__system_property_get(c"ro.product.model".as_ptr(), buf.as_mut_ptr().cast()) };
+    let name = String::from_utf8_lossy(buf.get(..usize::try_from(len).ok()?)?).trim().to_string();
+    (!name.is_empty()).then_some(name)
+}
+
 /// Carpeta de las bibliotecas nativas del APK, donde también van 7-Zip y par2 (lib7zz.so y
 /// libpar2.so). Es la carpeta de este mismo .so, que Android extrae al instalar la app.
 pub fn native_lib_dir() -> PathBuf {
