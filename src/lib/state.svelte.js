@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 import { invoke, listen } from './transport.js';
 import { t, setLanguage } from './i18n.svelte.js';
 import { haptic } from './feedback.js';

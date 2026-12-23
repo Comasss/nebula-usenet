@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 //! Pasar los ajustes a otro dispositivo (del PC al móvil y al revés) escaneando un QR con el móvil.
 //! - Enviar: el QR lleva la dirección de este equipo en la red local y una clave de un solo uso; el
 //!   móvil lo escanea y baja los ajustes cifrados con ella. Al ser corto, se escanea a la primera.

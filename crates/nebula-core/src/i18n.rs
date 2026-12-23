@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 //! Traducciones de los textos que genera el motor (errores, avisos, menú de la bandeja y
 //! notificaciones). Los textos están en `crates/nebula-core/locales/<código>.json`; `es` es el original y
 //! `en` el idioma de reserva cuando falta una cadena.

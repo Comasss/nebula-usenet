@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 //! Descarga automática por RSS.
 //!
 //! - Feeds: cada indexador tiene el suyo (sus novedades, `t=search` sin texto) y se pueden añadir

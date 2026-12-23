@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 //! Motor de Nebula sin interfaz: cola y descarga NNTP, post-procesado, categorías, debrid,
 //! indexadores, RSS, APIs Newznab y SABnzbd, control remoto y paso de ajustes entre equipos.
 //!

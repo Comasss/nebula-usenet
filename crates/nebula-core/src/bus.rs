@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 //! Bus de eventos del motor: lo que antes eran eventos de Tauri (`app.emit`). Quien muestre la
 //! interfaz (la app Tauri, el servidor web) se suscribe y reenvía cada evento con su nombre y
 //! sus datos, que son los mismos que espera el frontend.

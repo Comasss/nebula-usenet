@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 // Traducciones de la interfaz. Los textos están en src/locales/<código>.json; `es` es el original
 // y `en` el idioma de reserva cuando falta una cadena o el idioma del sistema no está disponible.
 import { invoke } from './transport.js';

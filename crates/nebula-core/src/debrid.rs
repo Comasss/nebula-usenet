@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 //! Servicios debrid que descargan NZB en sus propios servidores (TorBox Pro, Premiumize).
 //!
 //! Nebula les envía el NZB, espera a que terminen (ellos reparan y extraen) y después baja los

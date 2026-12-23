@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 //! Actualizaciones desde las Releases de GitHub: comprueba si hay una versión más nueva, descarga
 //! el archivo que corresponde a esta instalación (instalador, ejecutable portable o APK), lo
 //! verifica con SHA256SUMS.txt y lo instala. Sin esa suma no se instala nada.

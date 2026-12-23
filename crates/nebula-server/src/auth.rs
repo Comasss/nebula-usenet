@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 //! Acceso a la interfaz web: un usuario con contraseña, creado en el primer arranque.
 //!
 //! `auth.json` (en la carpeta de datos, 600) guarda el usuario, el hash argon2 de la contraseña, la

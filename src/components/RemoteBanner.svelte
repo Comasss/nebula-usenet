@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only
+     Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE. -->
 <script>
   // Aviso fijo mientras el móvil controla un PC: a quién, si hay conexión y cómo volver al móvil.
   import { t } from '../lib/i18n.svelte.js';

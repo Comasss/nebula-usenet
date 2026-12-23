@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 //! Runtime de tokio del motor. La app Tauri le pasa el suyo (`set_handle`) para que todo corra
 //! donde antes; fuera de un runtime (pruebas, arranque) se usa uno propio creado al vuelo.
 use std::future::Future;

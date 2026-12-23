@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 //! Servidor NNTP simulado: el de dev/bench.py (rápido, sin límite de velocidad) y el de las pruebas
 //! de extremo a extremo del motor (`crates/nebula-core/tests`), donde además puede fallar a propósito.
 //!

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 // Vista previa de la interfaz en un navegador normal, con la API de Tauri simulada.
 // Uso: npm run dev  →  http://localhost:1420/dev/preview.html  (?setup=1 muestra el asistente, ?nodebrid sin servicios debrid, ?lang=en fija el idioma)
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';

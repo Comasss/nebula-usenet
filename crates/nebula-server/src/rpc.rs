@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 //! Los comandos de la interfaz por HTTP: `POST /api/v1/invoke/<comando>` con los mismos nombres y
 //! argumentos (en camelCase) que los comandos de la app Tauri, para que la interfaz sea la misma.
 //! Lo que solo tiene sentido con ventana (minimizar, abrir carpetas en el Explorador, actualizar

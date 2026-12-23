@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only
+     Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE. -->
 <script module>
   // Ventanas abiertas, de abajo arriba: Escape (y el botón Atrás de Android) cierra solo la de encima.
   const opened = [];

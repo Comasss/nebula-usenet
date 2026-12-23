@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only
+     Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE. -->
 <script>
   // Desplegable con el estilo de Nebula (el <select> nativo abre la lista del sistema, con
   // otro aspecto en cada plataforma). En el móvil la lista sale como hoja desde abajo.

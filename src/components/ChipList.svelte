@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only
+     Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE. -->
 <script>
   // Lista editable de textos cortos (contraseñas, extensiones…): una ficha por elemento y un
   // campo para añadir más.

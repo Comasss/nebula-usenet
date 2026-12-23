@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 //! Integración con Android. La parte nativa está en
 //! gen/android/app/src/main/java/com/nebula/downloader/NebulaPlugin.kt: notificaciones, el
 //! servicio que mantiene las descargas con la pantalla apagada, abrir carpetas y enlaces,

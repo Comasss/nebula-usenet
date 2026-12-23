@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 // Actualizaciones de Nebula: comprueba las Releases de GitHub al abrir la app (y cada pocas horas),
 // avisa con una ventana que se puede cerrar u omitir y deja actualizar también desde Configuración.
 // La descarga y la instalación las hace el motor (src-tauri/src/updater.rs, en la app).

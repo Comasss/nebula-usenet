@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 // Dónde corre la interfaz. Es la misma en todos los casos; aquí se resuelve lo que cambia:
 // - App de escritorio (Windows, Linux y macOS, Tauri): ventana propia, bandeja, diálogos del sistema.
 // - App de Android (Tauri): diseño móvil, selector de carpetas propio, permisos, vibración.

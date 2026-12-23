@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only
+     Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE. -->
 <script>
   // Configuración en el móvil: una portada con secciones (fuentes de descarga, preferencias y
   // sistema) y cada una se abre como una página con su botón Atrás.

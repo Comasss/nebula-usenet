@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 //! `nebula get`: descarga un NZB sin servidor. Arranca el motor dentro del programa con una
 //! carpeta de datos temporal, lo descarga (con reparación y extracción) y sale con un código
 //! que dice cómo fue.

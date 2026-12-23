@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 //! nebula-server: el motor de Nebula sin ventana, con la interfaz en el navegador y las APIs
 //! Newznab y SABnzbd en el mismo puerto. Para servidores, NAS y Docker.
 #[macro_use]

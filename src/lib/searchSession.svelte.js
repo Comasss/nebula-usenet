@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 // Última búsqueda: vive fuera de la vista para que, al ir a otra pestaña y volver, sigan ahí
 // los resultados (y las búsquedas en curso terminen) sin tener que buscar de nuevo.
 export const session = $state({

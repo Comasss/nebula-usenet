@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 // Genera los iconos de Android a partir de app-icon.svg, el mismo icono que en Windows.
 // Uso: npx -y -p playwright node dev/android-icons.mjs (necesita Chromium de Playwright).
 import { chromium } from 'playwright';

@@ -1,3 +1,6 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only
+     Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+     Many of the icons come from Lucide (ISC) and Feather (MIT): their licenses are in NOTICE too. -->
 <script>
   let { name, size = 18, stroke = 2, class: cls = '' } = $props();
 

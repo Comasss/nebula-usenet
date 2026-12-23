@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 //! Integración con Linux y macOS: notificaciones, inicio con el sistema, abrir .nzb con Nebula,
 //! apagar o suspender al terminar y vigilar el portapapeles. Lo equivalente en Windows está en
 //! `winint.rs`.

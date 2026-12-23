@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only
+     Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE. -->
 <script>
   // Navegación de la versión móvil: barra flotante de cristal líquido con las vistas principales.
   // Una "lente" de cristal marca la pestaña activa y se desliza con un muelle; se puede arrastrar

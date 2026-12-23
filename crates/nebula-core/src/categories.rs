@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 //! Categorías: cada trabajo de la cola y del historial pertenece a una (tv, movies…), que decide
 //! su carpeta, su método de descarga, su prioridad y su post-procesado.
 //!

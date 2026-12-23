@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 //! Descargas de extremo a extremo contra un servidor NNTP simulado (`dev/nntp-bench`) que puede
 //! fallar a propósito: el motor de verdad, sin interfaz, desde el NZB hasta el archivo en su carpeta.
 use nebula_core::categories::PRIO_FORCE;

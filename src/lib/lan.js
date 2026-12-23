@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 // Permiso de red local (Android 17 y posteriores). Sin él, las conexiones con otros equipos de la red
 // (el PC que se controla o con el que se pasan los ajustes, un Prowlarr en casa…) se quedan sin
 // respuesta. Se pide justo antes de necesitarlo; en los demás sistemas no hay nada que pedir.

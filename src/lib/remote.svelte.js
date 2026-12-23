@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 // Control remoto.
 // - En el PC: avisos de emparejamiento (código de 6 dígitos que hay que aprobar).
 // - En Android: buscar PCs, emparejarlos y controlarlos. Mientras se controla un PC, Descargas,

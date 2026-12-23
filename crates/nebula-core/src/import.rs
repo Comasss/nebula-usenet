@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 //! Importar la configuración de SABnzbd (`sabnzbd.ini`) y NZBGet (`nzbget.conf`), y los
 //! indexadores de Prowlarr o NZBHydra2.
 //!

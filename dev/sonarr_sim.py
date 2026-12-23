@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 """
 Repite contra un Nebula real lo que hace Sonarr/Radarr con un cliente de descargas «SABnzbd»:
 probar la conexión, mandar un NZB, seguirlo en la cola y esperar a que el historial lo dé por

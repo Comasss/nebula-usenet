@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 //! Control remoto: la app de Android maneja el Nebula de un PC por la red local (o por Tailscale).
 //!
 //! - Descubrimiento: el PC responde a una sonda UDP en el puerto 5078 con su nombre, versión y

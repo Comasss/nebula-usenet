@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 //! Escritura a disco de los artículos descargados.
 //!
 //! Antes cada conexión escribía su artículo con `spawn_blocking` y esperaba: con 20 o más

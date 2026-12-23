@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 //! Servidor NNTP simulado para medir el rendimiento (dev/bench.py).
 //!
 //! Lee todos los archivos de una carpeta, los parte en artículos yEnc de `--part` bytes, los

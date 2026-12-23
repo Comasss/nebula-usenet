@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only
+     Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE. -->
 <script>
   // Menú "Descargar con": se abre al mantener pulsado Descargar y deja elegir todos los
   // servidores NNTP, uno en concreto o un servicio debrid. En el móvil sale como hoja de cristal.

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 // Pasar los ajustes a otro dispositivo con un QR que se escanea con el móvil:
 // - Enviar: el QR lleva la dirección de este equipo en la Wi-Fi; el otro lo escanea y baja los ajustes.
 //   Sin Wi-Fi hay un QR completo, con los ajustes dentro.
