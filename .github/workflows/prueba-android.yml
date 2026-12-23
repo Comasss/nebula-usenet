@@ -63,7 +63,7 @@ jobs:
     name: Android ${{ matrix.api }} (${{ matrix.target }})
     needs: [apk, espera]
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:

@@ -204,6 +204,8 @@ if (API >= 37)
     await click(L.mobile.lanOpen, '.modal footer button'); await sleep(2500); photo('ajustes-de-la-app');
     return { aviso: texts, ventana: adb('shell', 'dumpsys window | grep mCurrentFocus') };
   });
+// La prueba anterior deja delante los ajustes de Android y el permiso denegado (vuelve a pedirlo).
+if (API >= 37) { adb('shell', 'pm', 'grant', APP, LAN); await start(); await sleep(1500); }
 await test('ajustes: entrar, y Atrás (el botón del móvil) vuelve por donde se vino', async () => {
   await home(); photo('ajustes-portada'); const seen = [await where()];
   await click(L.nav.downloads, '.ms .row'); await sleep(700); photo('ajustes-descargas'); seen.push(await where());

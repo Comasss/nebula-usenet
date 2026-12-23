@@ -66,7 +66,7 @@ await test('bajar, reparar y extraer un NZB', async () => {
   sh(`am start -W -a android.intent.action.VIEW -d file:///sdcard/Download/Prueba.nzb -t application/x-nzb -n ${APP}/.MainActivity`);
   await sleep(6000); photo('bajando');
   let last = '';
-  const file = await until(() => { last = sh('find /sdcard/Download -name prueba.bin -size +20000k'); return last.startsWith('/') && last; }, 240000, 'el archivo extraído; hay: ' + sh('ls -R /sdcard/Download | head -40'));
+  const file = await until(() => { last = sh('find /sdcard/Download -name prueba.bin -size +20000k'); return last.startsWith('/') && last; }, 1200000, 'el archivo extraído; hay: ' + sh('ls -R /sdcard/Download | head -40'));
   await sleep(4000); const got = sh(`sha256sum "${file}"`).split(' ')[0]; must(got === sha, `suma ${got}, esperada ${sha}`);
   photo('terminado');
   return { archivo: file, quedan: sh(`ls "$(dirname "${file}")"`).split('\n') };

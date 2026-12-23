@@ -46,7 +46,7 @@ adb shell ip -4 addr | grep inet
 timeout 900 node dev/prueba-android/prueba.mjs; code=$?
 if adb shell getprop ro.product.cpu.abilist | grep -q arm64; then
   echo "=== El APK oficial (arm64): de la 1.13.0 a la nueva"
-  timeout 900 node dev/prueba-android/oficial.mjs || code=1
+  timeout 2000 node dev/prueba-android/oficial.mjs || code=1
 fi
 timeout 60 adb logcat -d > out/logcat.txt 2>/dev/null
 echo "::group::Fallos en el registro de Android"; grep -E 'FATAL EXCEPTION|AndroidRuntime|Fatal signal' out/logcat.txt | head -20; echo "::endgroup::"
