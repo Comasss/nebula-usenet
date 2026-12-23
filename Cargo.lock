@@ -2943,7 +2943,7 @@ dependencies = [
 
 [[package]]
 name = "nebula"
-version = "1.13.0"
+version = "1.13.1"
 dependencies = [
  "arboard",
  "base64 0.22.1",
@@ -2972,7 +2972,7 @@ dependencies = [
 
 [[package]]
 name = "nebula-cli"
-version = "1.13.0"
+version = "1.13.1"
 dependencies = [
  "clap",
  "clap_complete",
@@ -2991,7 +2991,7 @@ dependencies = [
 
 [[package]]
 name = "nebula-core"
-version = "1.13.0"
+version = "1.13.1"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -3024,7 +3024,7 @@ dependencies = [
 
 [[package]]
 name = "nebula-server"
-version = "1.13.0"
+version = "1.13.1"
 dependencies = [
  "argon2",
  "axum",
