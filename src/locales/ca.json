@@ -612,7 +612,12 @@
       "skip": "No afegir"
     },
     "systemTitle": "Integració amb el sistema",
-    "startWithSystem": "Iniciar amb el sistema"
+    "startWithSystem": "Iniciar amb el sistema",
+    "license": {
+      "notice": "Programari lliure amb llicència GNU AGPL v3, sense cap garantia. Pots modificar-lo i compartir-lo amb aquesta mateixa llicència.",
+      "source": "Codi font",
+      "view": "Llicència"
+    }
   },
   "sidebar": {
     "activeConns": {

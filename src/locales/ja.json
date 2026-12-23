@@ -594,7 +594,12 @@
       "skip": "追加しない"
     },
     "systemTitle": "システムとの連携",
-    "startWithSystem": "システム起動時に開始"
+    "startWithSystem": "システム起動時に開始",
+    "license": {
+      "notice": "GNU AGPL v3 ライセンスの自由ソフトウェアで、一切の保証はありません。同じライセンスのもとで改変や再配布ができます。",
+      "source": "ソースコード",
+      "view": "ライセンス"
+    }
   },
   "sidebar": {
     "activeConns": {

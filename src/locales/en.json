@@ -612,7 +612,12 @@
       "skip": "Don't add"
     },
     "systemTitle": "System integration",
-    "startWithSystem": "Start with the system"
+    "startWithSystem": "Start with the system",
+    "license": {
+      "notice": "Free software under the GNU AGPL v3, without any warranty. You can modify it and share it under that same license.",
+      "source": "Source code",
+      "view": "License"
+    }
   },
   "sidebar": {
     "activeConns": {

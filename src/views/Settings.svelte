@@ -21,6 +21,7 @@
   import ChipList from '../components/ChipList.svelte';
   import Schedule from '../components/Schedule.svelte';
   import ImportDialog from '../components/ImportDialog.svelte';
+  import LicenseDialog from '../components/LicenseDialog.svelte';
 
   // `only`: muestra solo esa sección (el móvil abre cada sección como una página).
   // `query`: búsqueda que llega de fuera (la portada de Ajustes del móvil); sin ella se usa el buscador propio.
@@ -164,6 +165,13 @@
     saveSettings({ clipboardPatterns: await invoke('default_patterns') });
   }
 
+  // ---- Acerca de ----
+  // Autoría: las versiones modificadas tienen que conservarla, con su enlace (NOTICE, apartado 1).
+  const AUTHOR = { text: 'Nebula Usenet © 2026 Genis', url: 'https://github.com/Comasss/nebula-usenet' };
+  // El código de esta versión. Si repartes una modificada, o la ofreces por la red, pon aquí el del tuyo.
+  const SOURCE_URL = AUTHOR.url;
+  let license = $state(false);
+
   // ---- API Newznab ----
   const DOCS_URL = 'https://github.com/Comasss/nebula-usenet/blob/main/docs/API.md';
   const SAB_DOCS_URL = 'https://github.com/Comasss/nebula-usenet/blob/main/docs/SABNZBD.md';
@@ -295,6 +303,9 @@
 
 {#if imported}
   <ImportDialog {imported} onclose={() => (imported = null)} />
+{/if}
+{#if license}
+  <LicenseDialog onclose={() => (license = false)} />
 {/if}
 
 {#if s}
@@ -791,12 +802,18 @@
           {#if isServer}
             <p class="muted data-path"><Icon name="folder" size={13} /> <code class="selectable">{ui.info?.dataDir}</code></p>
           {/if}
-          {#if isDesktopApp}
-            <div class="links">
+          <p class="legal">
+            <button type="button" class="author" onclick={() => openUrl(AUTHOR.url)}>{AUTHOR.text}</button><br />
+            {t('settings.license.notice')}
+          </p>
+          <div class="links">
+            <button class="btn sm" onclick={() => openUrl(SOURCE_URL)}><Icon name="external" size={14} /> {t('settings.license.source')}</button>
+            <button class="btn sm" onclick={() => (license = true)}><Icon name="book" size={14} /> {t('settings.license.view')}</button>
+            {#if isDesktopApp}
               <button class="btn sm" onclick={() => invoke('open_path', { path: ui.info.dataDir })}><Icon name="folder" size={14} /> {t('settings.dataDir')}</button>
               <button class="btn sm" onclick={() => invoke('open_path', { path: ui.info.logDir })}><Icon name="logs" size={14} /> {t('settings.logsDir')}</button>
-            </div>
-          {/if}
+            {/if}
+          </div>
           <p class="legal">{@html th('settings.legal')}</p>
         </div>
       </section>
@@ -892,6 +909,8 @@
   .upd-progress span { flex-shrink: 0; }
   .spin-wrap { display: inline-flex; }
   .legal { font-size: 12px; color: var(--muted); line-height: 1.6; margin: 16px 0 0; }
+  .author { border: none; background: none; padding: 0; font: inherit; font-size: 13px; font-weight: 600; color: var(--text); cursor: pointer; }
+  .author:hover { color: var(--accent-2); }
 
   .find {
     display: flex; align-items: center; gap: 8px;

@@ -594,7 +594,12 @@
       "skip": "不添加"
     },
     "systemTitle": "系统集成",
-    "startWithSystem": "开机时启动"
+    "startWithSystem": "开机时启动",
+    "license": {
+      "notice": "采用 GNU AGPL v3 许可证的自由软件，不提供任何担保。你可以在同一许可证下修改和分享它。",
+      "source": "源代码",
+      "view": "许可证"
+    }
   },
   "sidebar": {
     "activeConns": {
