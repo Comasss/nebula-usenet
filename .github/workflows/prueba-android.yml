@@ -1,0 +1,178 @@
+# TEMPORAL (se quita antes de fusionar): la app en un emulador de Android con un nebula-server haciendo de PC.
+name: Prueba Android
+on:
+  push:
+    branches: ['claude/licencia-agpl']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: prueba-android
+  cancel-in-progress: true
+jobs:
+  espera:
+    name: Instaladores de este commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env: { GH_TOKEN: '${{ github.token }}' }
+    outputs: { run: '${{ steps.e.outputs.run }}' }
+    steps:
+      - id: e
+        run: |
+          for i in $(seq 1 160); do
+            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?head_sha=$GITHUB_SHA&event=push" --jq '.workflow_runs[0].id // empty')
+            have=$([ -n "$run" ] && gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?per_page=60" --jq '.artifacts[].name' || true)
+            ok=1; for a in android x64 macos linux_x64; do echo "$have" | grep -qx "Nebula_1.13.1_$a" || ok=0; done
+            [ $ok = 1 ] && { echo "run=$run" >> "$GITHUB_OUTPUT"; echo "$have"; exit 0; }
+            c=$([ -n "$run" ] && gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '.conclusion // empty' || true); [ "$c" = failure ] && { echo 'La compilación ha fallado'; exit 1; }
+            sleep 30
+          done; echo "$have"; exit 1
+  apk:
+    name: APK x86_64
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - id: previo
+        run: echo "run=$(cat dev/prueba-android/apk-run 2>/dev/null || true)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v5
+        if: steps.previo.outputs.run == ''
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-java@v5
+        if: steps.previo.outputs.run == ''
+        with: { distribution: temurin, java-version: 21 }
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.previo.outputs.run == ''
+        with: { targets: x86_64-linux-android }
+      - uses: Swatinem/rust-cache@v2
+        if: steps.previo.outputs.run == ''
+        with: { workspaces: '. -> target', key: android-x64 }
+      - name: Compilar
+        if: steps.previo.outputs.run == ''
+        run: |
+          set -euo pipefail
+          tc="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export NDK_HOME=$ANDROID_NDK_LATEST_HOME AR_x86_64_linux_android=$tc/llvm-ar RANLIB_x86_64_linux_android=$tc/llvm-ranlib
+          npm ci
+          npx tauri android build --apk --target x86_64 --ci --features tauri/devtools
+          mkdir -p apk && cp "$(find src-tauri/gen/android/app/build/outputs/apk -name '*-release.apk' | head -1)" apk/nebula.apk
+          ls -la apk; unzip -l apk/nebula.apk | grep '\.so'
+      - uses: actions/upload-artifact@v4
+        if: steps.previo.outputs.run == ''
+        with: { name: apk-x64, path: apk/nebula.apk }
+  emulador:
+    name: Android ${{ matrix.api }} (${{ matrix.target }})
+    needs: [apk, espera]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { api: 37, target: google_apis }
+          - { api: 34, target: default }
+    env:
+      API: ${{ matrix.api }}
+      TARGET: ${{ matrix.target }}
+      GH_TOKEN: ${{ github.token }}
+      BUILD_RUN: ${{ needs.espera.outputs.run }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 21 }
+      - name: APK y servidor
+        run: |
+          run=$(cat dev/prueba-android/apk-run 2>/dev/null || echo ${{ github.run_id }})
+          gh run download "$run" -n apk-x64 -D apk
+          gh release download v1.13.0 -p 'nebula-server_1.13.0_linux_x64' -D server
+          gh release download v1.13.0 -p '*android_arm64.apk' -O viejo.apk
+          gh run download "$BUILD_RUN" -n Nebula_1.13.1_android -D nuevo && mv nuevo/*.apk nuevo.apk
+          ls -la apk server *.apk
+      - name: Servidor de Usenet de prueba
+        run: |
+          sudo apt-get update -q > /dev/null; sudo apt-get install -yq p7zip-full par2 > /dev/null 2>&1
+          cargo build --release -p nntp-bench 2>&1 | tail -2
+      - name: Prueba
+        run: bash dev/prueba-android/run.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'salida-${{ matrix.api }}', path: out }
+  windows:
+    name: Windows
+    needs: espera
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults: { run: { shell: bash } }
+    env: { GH_TOKEN: '${{ github.token }}', BUILD_RUN: '${{ needs.espera.outputs.run }}' }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - run: |
+          gh release download v1.13.0 -p '*_x64-setup.exe' -O viejo.exe
+          gh run download "$BUILD_RUN" -n Nebula_1.13.1_x64 -D nuevo; ls -la nuevo viejo.exe
+          npm i --no-save --silent ws
+          # Con permisos de administrador, WebView2 solo hace caso a estas opciones en el registro.
+          for k in HKLM HKCU; do MSYS_NO_PATHCONV=1 reg add "$k\\SOFTWARE\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments" /v nebula.exe /t REG_SZ /d "--remote-debugging-port=9333 --remote-allow-origins=*" /f; done
+          node dev/prueba-android/windows.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: salida-windows, path: out }
+  mac:
+    name: macOS
+    needs: espera
+    runs-on: macos-latest
+    timeout-minutes: 20
+    env: { GH_TOKEN: '${{ github.token }}', BUILD_RUN: '${{ needs.espera.outputs.run }}' }
+    steps:
+      - run: |
+          set -euo pipefail
+          mkdir -p out datos viejo
+          gh release download v1.13.0 -R "$GITHUB_REPOSITORY" -p '*.dmg' -D viejo
+          gh run download "$BUILD_RUN" -R "$GITHUB_REPOSITORY" -n Nebula_1.13.1_macos -D nuevo
+          echo '{"language":"es","firstRunDone":true,"featuresChosen":true,"servers":[{"id":"s1","name":"Principal","host":"news.example.com","password":"x","enabled":false}]}' > datos/config.json
+          for v in viejo nuevo; do
+            hdiutil attach "$(ls $v/*.dmg)" -nobrowse -mountpoint "$PWD/m" > /dev/null; rm -rf "$v.app"; cp -R m/Nebula.app "$v.app"; hdiutil detach m > /dev/null
+            defaults read "$PWD/$v.app/Contents/Info.plist" CFBundleShortVersionString
+            NEBULA_DATA_DIR="$PWD/datos" "$v.app/Contents/MacOS/"* > "out/$v.log" 2>&1 & p=$!
+            sleep 20; screencapture -x "out/$v.png" || true
+            if kill -0 $p; then echo "BIEN  $v sigue abierta"; else echo "MAL   $v se ha cerrado"; tail -20 "out/$v.log"; exit 1; fi
+            kill $p; sleep 2; ls datos
+          done
+          test -f datos/config.json.bak && grep -c news.example.com datos/config.json
+          "$(find nuevo.app -name '7zz' -o -name '7z' | head -1)" i | head -3 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: salida-mac, path: out }
+  linux:
+    name: Linux
+    needs: espera
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env: { GH_TOKEN: '${{ github.token }}', BUILD_RUN: '${{ needs.espera.outputs.run }}' }
+    steps:
+      - run: |
+          set +e; set -u
+          mkdir -p out datos viejo
+          gh release download v1.13.0 -R "$GITHUB_REPOSITORY" -p '*.AppImage' -D viejo
+          gh run download "$BUILD_RUN" -R "$GITHUB_REPOSITORY" -n Nebula_1.13.1_linux_x64 -D nuevo; ls -la nuevo
+          sudo apt-get update -q > /dev/null; sudo apt-get install -yq xvfb imagemagick dbus-x11 > /dev/null 2>&1
+          sudo apt-get install -yq "$PWD"/nuevo/*.deb > out/apt.log 2>&1 || { tail -20 out/apt.log; exit 1; }
+          Xvfb :9 -screen 0 1280x860x24 > /dev/null 2>&1 & export DISPLAY=:9; sleep 2
+          echo '{"language":"es","firstRunDone":true,"featuresChosen":true,"servers":[{"id":"s1","name":"Principal","host":"news.example.com","password":"x","enabled":false}]}' > datos/config.json
+          chmod +x viejo/*.AppImage nuevo/*.AppImage
+          run() { name=$1; shift
+            NEBULA_DATA_DIR="$PWD/datos" dbus-run-session -- "$@" > "out/$name.log" 2>&1 & p=$!
+            sleep 20; import -window root "out/$name.png"
+            if kill -0 $p; then echo "BIEN  $name sigue abierta"; else echo "MAL   $name se ha cerrado"; tail -20 "out/$name.log"; bad=1; fi
+            pkill -x nebula; sleep 1; pkill -9 -x nebula; kill $p 2>/dev/null; sleep 2; ls datos; }
+          bad=0
+          run viejo ./viejo/*.AppImage --appimage-extract-and-run
+          run appimage ./nuevo/*.AppImage --appimage-extract-and-run
+          run deb /usr/bin/nebula
+          test -f datos/config.json.bak && grep -c news.example.com datos/config.json || bad=1
+          exit $bad
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: salida-linux, path: out }
