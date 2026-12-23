@@ -41,8 +41,8 @@
     ].filter(Boolean)
   );
 
-  // «Acerca de» (con las actualizaciones) se abre desde la tarjeta de Nebula.
   const logs = $derived({ icon: 'logs', hue: 0, label: t('nav.logs'), sub: t('msettings.desc.logs') });
+  // «Acerca de» (con las actualizaciones) se abre desde la tarjeta de Nebula.
   const prefs = $derived(settingsGroups().filter((g) => g.id !== 'about'));
   const update = $derived(upd.info?.available ? t('update.availableLabel', { version: upd.info.version }) : '');
 
@@ -237,7 +237,7 @@
     position: sticky; top: 0; z-index: 5;
     display: flex; align-items: center; gap: 10px;
     margin: -10px -14px 0; padding: 10px 14px;
-    background: linear-gradient(180deg, var(--bg-2) 60%, transparent);
+    background: linear-gradient(180deg, var(--bg-2) calc(100% - 8px), transparent);
   }
   .back {
     width: 40px; height: 40px; border-radius: 50%; flex-shrink: 0;
