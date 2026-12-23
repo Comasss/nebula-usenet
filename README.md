@@ -258,7 +258,7 @@ Nebula Usenet is free software under the [GNU Affero General Public License v3.0
 - You can use it, study it, modify it and share it, also commercially.
 - If you distribute it, modified or not, it has to be under the same license and with its source code available.
 - If you modify it and offer it to others over the network (`nebula-server`, for example), they have to be able to get the source code of your version. Put its address in `SOURCE_URL`, in `src/views/Settings.svelte`.
-- Modified versions have to keep the author attribution in **Settings → About**. The exact terms are in [NOTICE](NOTICE), with an exception that lets you distribute builds that include Google ML Kit and 7-Zip.
+- Modified versions have to keep the author attribution in **Settings → About**. The exact terms are in [NOTICE](NOTICE), with an exception that lets you distribute builds that include 7-Zip.
 
 It comes without any warranty. Versions up to 1.13.0 were published under the PolyForm Noncommercial License 1.0.0. If you need other terms, for example to include it in a closed-source product, open an issue.
 
@@ -268,7 +268,7 @@ The components by other authors keep their own licenses:
 
 - 7-Zip © Igor Pavlov — GNU LGPL + unRAR restriction (`src-tauri/bin/7zip-License.txt`).
 - par2cmdline-turbo — GNU GPL v2 or later (https://github.com/animetosho/par2cmdline-turbo).
-- Google ML Kit barcode scanning — [ML Kit terms](https://developers.google.com/ml-kit/terms). Only in the Android app, to scan QR codes. The scanning happens on the phone, but the library [sends usage metrics to Google](https://developers.google.com/ml-kit/android-data-disclosure), such as the phone model and the app version.
+- zxing-cpp — Apache License 2.0 (https://github.com/zxing-cpp/zxing-cpp). Only in the Android app, to read QR codes. It works on the phone and sends nothing.
 - Icons from [Lucide](https://lucide.dev) (ISC) and [Feather](https://feathericons.com) (MIT).
 
 7-Zip and par2cmdline-turbo run as separate programs. On Windows they are extracted to `%LOCALAPPDATA%\Nebula\tools` the first time.

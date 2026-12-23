@@ -275,10 +275,6 @@ pub fn run() {
     {
         builder = builder.plugin(android::plugin());
     }
-    #[cfg(mobile)]
-    {
-        builder = builder.plugin(tauri_plugin_barcode_scanner::init());
-    }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         builder = builder.plugin(tauri_plugin_notification::init());
@@ -389,6 +385,9 @@ pub fn run() {
             commands::app_resumed,
             commands::request_storage_access,
             commands::local_network,
+            commands::camera_access,
+            commands::scan_qr,
+            commands::cancel_scan,
             commands::open_app_settings,
             commands::import_nzb,
             commands::list_dirs,

@@ -233,6 +233,9 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; }
 html.mobile { --titlebar-h: 0px; }
 html.mobile, html.mobile body { -webkit-tap-highlight-color: transparent; overscroll-behavior: none; }
 html.mobile ::-webkit-scrollbar { width: 0; height: 0; }
+/* Es una app, no una página: no se amplía con los dedos. El WebView de Android trae el zoom apagado, pero pierde
+   ese ajuste al cargar la página; esto sí lo respeta siempre. En un navegador, el zoom sigue siendo del navegador. */
+html.android { touch-action: pan-x pan-y; }
 /* Objetivos táctiles más grandes y campos a 16px (así el teclado no amplía la página). */
 html.mobile .btn { height: 42px; }
 html.mobile .btn.sm { height: 36px; }

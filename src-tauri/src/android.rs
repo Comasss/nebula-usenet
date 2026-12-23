@@ -4,7 +4,8 @@
 //! Integración con Android. La parte nativa está en
 //! gen/android/app/src/main/java/com/nebula/downloader/NebulaPlugin.kt: notificaciones, el
 //! servicio que mantiene las descargas con la pantalla apagada, abrir carpetas y enlaces,
-//! archivos .nzb abiertos desde otras apps y los permisos (archivos y red local).
+//! archivos .nzb abiertos desde otras apps, los permisos (archivos, red local y cámara) y el lector de
+//! QR (QrScanner.kt).
 use parking_lot::Mutex;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -136,6 +137,26 @@ pub async fn request_storage_access() -> bool {
 /// para ello). Con `ask`, lo pide si falta y espera a que se conteste.
 pub async fn local_network(ask: bool) -> Result<bool, String> {
     call::<Granted>("localNetwork", json!({ "ask": ask })).await.map(|g| g.granted)
+}
+
+/// Si se puede usar la cámara. Si falta el permiso, lo pide y espera a que se conteste.
+pub async fn camera_access() -> Result<bool, String> {
+    call::<Granted>("cameraAccess", json!({})).await.map(|g| g.granted)
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Scanned {
+    content: Option<String>,
+}
+
+/// Lee un QR con la cámara. Devuelve su texto, o nada si se cancela con [`cancel_scan`].
+pub async fn scan_qr() -> Result<Option<String>, String> {
+    call::<Scanned>("scanQr", json!({})).await.map(|s| s.content)
+}
+
+pub fn cancel_scan() {
+    fire("cancelScan", json!({}));
 }
 
 /// Abre la ficha de Nebula en los ajustes de Android, donde se cambian sus permisos.
