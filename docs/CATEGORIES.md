@@ -6,8 +6,8 @@ Every download in Nebula belongs to a **category** (`tv`, `movies`, `audio`…).
 
 There is always a fixed **Default** category (stored as `*`, like in SABnzbd). It is exactly how Nebula worked before categories existed:
 
-- It saves to the download folder from **Settings → Folders**.
-- It uses the default download method from **Settings → NNTP / Debrid**.
+- It saves to the download folder from **Settings → Downloads → Folders**.
+- It uses the default download method from **Settings → Downloads → NNTP / Debrid**.
 - It uses the post-processing options from **Settings → Post-processing**.
 - Its priority is **Normal**.
 
@@ -15,7 +15,7 @@ Downloads that were already in the queue or in History when you updated Nebula b
 
 ## Creating categories
 
-Open **Settings → Categories** (on Android: **Settings → Categories**). Type a name and press **Add**, or press **Create tv, movies, audio and books** to start with the usual ones. Each category has:
+Open **Settings → Downloads → Categories**. Type a name and press **Add**, or press **Create tv, movies, audio and books** to start with the usual ones. Each category has:
 
 | Option | Default | What it does |
 |---|---|---|
@@ -28,7 +28,7 @@ Open **Settings → Categories** (on Android: **Settings → Categories**). Type
 
 Removing or renaming a category doesn't touch what is already in the queue or History: those downloads keep the name they had.
 
-Categories travel with **Settings → Move to another device**. A category that already exists on the other device keeps that device's folder; a new one keeps a relative folder and drops an absolute one (that folder probably doesn't exist there).
+Categories travel with **Settings → Apps and devices → Move to another device**. A category that already exists on the other device keeps that device's folder; a new one keeps a relative folder and drops an absolute one (that folder probably doesn't exist there).
 
 ## Choosing the category of a download
 
@@ -38,7 +38,7 @@ Categories travel with **Settings → Move to another device**. A category that 
 | Search results | The category whose **Newznab categories** match the result's categories. With **Add with one click** on, the download goes straight to that category; otherwise the add window opens with it selected. |
 | RSS rules | The rule's **Category**. Left on **By its Newznab category**, the item's Newznab categories decide. The rule's own folder and method, if set, win over the category's. |
 | Phone controlling a PC | Search results sent to the PC use the **PC's** categories and mapping. NZBs added from **Downloads** while controlling a PC ask which of the PC's categories to use. |
-| Phone or PC, add window hidden | With **Settings → Folders → Ask where to save** off, the add window isn't shown and the download goes to Default (or to the category matched by its Newznab categories when it comes from a search). |
+| Phone or PC, add window hidden | With **Settings → Downloads → Folders → Ask where to save** off, the add window isn't shown and the download goes to Default (or to the category matched by its Newznab categories when it comes from a search). |
 
 The category of a queued download can be changed in its details (the files already downloaded stay where they are; the final folder doesn't change).
 

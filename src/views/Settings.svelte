@@ -4,11 +4,14 @@
   import { t, th, LANGUAGES, setLanguage, systemLanguage, locale } from '../lib/i18n.svelte.js';
   import { invoke, listen } from '../lib/transport.js';
   import { pickFolder, openUrl, isAndroid, isServer, isWindows, isDesktopApp } from '../lib/platform.js';
-  import { fly, scale } from 'svelte/transition';
+  import { fly, scale, slide } from 'svelte/transition';
   import Icon from '../components/Icon.svelte';
   import SettingRow from '../components/SettingRow.svelte';
+  import SettingMore from '../components/SettingMore.svelte';
+  import NavRow from '../components/NavRow.svelte';
   import Select from '../components/Select.svelte';
   import { ui, saveSettings, toast, d } from '../lib/state.svelte.js';
+  import { settingsGroups, settingsAt, groupTitle, subTitle, subHint, sectionTitle, searchText, placeOf, hasSection, openPage, openSettings } from '../lib/settingsNav.js';
   import { usableDebrid, debridLabel, hasNntp } from '../lib/debrid.js';
   import ProgressBar from '../components/ProgressBar.svelte';
   import RemoteSettings from '../components/RemoteSettings.svelte';
@@ -23,13 +26,16 @@
   import ImportDialog from '../components/ImportDialog.svelte';
   import LicenseDialog from '../components/LicenseDialog.svelte';
 
-  // `only`: muestra solo esa sección (el móvil abre cada sección como una página).
+  // `only`: categoría o subcategoría fija (el móvil abre cada una como una página).
   // `query`: búsqueda que llega de fuera (la portada de Ajustes del móvil); sin ella se usa el buscador propio.
   let { only = null, query = null } = $props();
-  // Secciones que no existen aquí: en el navegador (nebula-server) no hay portapapeles que vigilar,
-  // ventana, bandeja ni actualizador; la cuenta del servidor solo existe allí.
-  const NOT_HERE = isServer ? ['links', 'windows', 'updates'] : ['server'];
-  const show = (id) => !NOT_HERE.includes(id) && (!only || only === id);
+  // En el ordenador se ve siempre una subcategoría, y el menú despliega las de su categoría; en el móvil,
+  // la que se ha abierto o la lista para elegirla. Al buscar, las secciones de todas (settingsNav.js).
+  const groups = $derived(settingsGroups());
+  const at = $derived(settingsAt(only ?? ui.settingsPath));
+  const group = $derived(at.group);
+  const sub = $derived(at.sub ?? (only ? null : group.subs[0]));
+  const show = (id) => (q ? hasSection(id) : !!sub?.sections.includes(id));
 
   // ---- Buscador ----
   let localQuery = $state('');
@@ -38,17 +44,8 @@
   let contentEl = $state(null);
   let noResults = $state(false);
 
-  function titleOf(id) {
-    if (id === 'debrid') return t('settings.downloadMethod');
-    if (id === 'search') return t('settings.searchTitle');
-    if (id === 'windows') return isAndroid ? t('mobile.appTitle') : isWindows ? t('settings.windowsTitle') : t('settings.systemTitle');
-    if (id === 'api') return t('api.title');
-    if (id === 'remote') return isAndroid ? t('remote.mobileTitle') : t('settings.section.remote');
-    if (id === 'server') return t('web.section');
-    return t(`settings.section.${id}`);
-  }
-  // Si coincide el título de la sección, se muestra entera.
-  const secHit = (id) => !!q && f.fold(titleOf(id)).includes(q);
+  // Si coincide el nombre de la sección, se muestra entera.
+  const secHit = (id) => !!q && f.fold(searchText(id)).includes(q);
 
   $effect(() => {
     if (!q || !contentEl) {
@@ -69,29 +66,20 @@
   const debridList = $derived(usableDebrid(s));
   let newPattern = $state('');
 
-  const SECTIONS = [
-    { id: 'features', icon: 'sparkles' },
-    { id: 'language', icon: 'globe' },
-    { id: 'debrid', icon: 'cloud' },
-    { id: 'search', icon: 'search' },
-    { id: 'folders', icon: 'folder' },
-    { id: 'categories', icon: 'tag' },
-    { id: 'post', icon: 'package' },
-    { id: 'links', icon: 'clipboard' },
-    { id: 'windows', icon: isAndroid ? 'smartphone' : 'monitor' },
-    { id: 'server', icon: 'server' },
-    { id: 'finish', icon: 'bell' },
-    { id: 'network', icon: 'wifi' },
-    { id: 'schedule', icon: 'clock' },
-    { id: 'look', icon: 'palette' },
-    { id: 'api', icon: 'plug' },
-    { id: 'remote', icon: isAndroid ? 'monitor' : 'smartphone' },
-    { id: 'transfer', icon: 'qr' },
-    { id: 'import', icon: 'download' },
-    { id: 'updates', icon: 'refresh' },
-    { id: 'about', icon: 'info' },
-  ].filter((sec) => !NOT_HERE.includes(sec.id));
-  let section = $state('features');
+  /** Abre una categoría (`downloads`) o una subcategoría (`downloads/folders`). */
+  function goTo(path) {
+    if (only) return openPage(`sec:${path}`);
+    ui.settingsPath = path;
+    onSearch({ target: { value: '' } });
+  }
+  /** Va a una sección: desde otra, o desde los resultados de una búsqueda. */
+  function go(id) {
+    openSettings(id);
+    onSearch({ target: { value: '' } });
+  }
+  const enter = () => ({ y: 8, duration: q ? 0 : d(200) });
+  /** Lo que hay en un apartado recogido, para su descripción. */
+  const more = (...keys) => keys.map((k) => t(k)).join(' · ');
 
   function setFeature(key, v) {
     const other = key === 'featureNntp' ? 'featureIndexers' : 'featureNntp';
@@ -192,8 +180,10 @@
   let showKey = $state(false);
   const apiIndexers = $derived((s?.indexers ?? []).filter((i) => i.enabled).length);
 
+  // Aparte, para no volver a preguntar en cada tecla del buscador.
+  const apiShown = $derived(show('api'));
   $effect(() => {
-    if (!show('api')) return;
+    if (!apiShown) return;
     let off = null;
     invoke('api_status').then((st) => (apiStatus = st)).catch(() => {});
     listen('api-status', (e) => (apiStatus = e.payload)).then((fn) => (off = fn));
@@ -284,22 +274,23 @@
     if (upd.checkedAt) return t('update.upToDateDesc', { time: new Date(upd.checkedAt).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }) });
     return t('update.neverChecked');
   });
-
-  function scrollTo(id) {
-    section = id;
-    document.getElementById(`sec-${id}`)?.scrollIntoView({ behavior: s.animations ? 'smooth' : 'auto', block: 'start' });
-  }
-
-  function onScroll(e) {
-    const top = e.currentTarget.getBoundingClientRect().top;
-    let cur = SECTIONS[0].id;
-    for (const sec of SECTIONS) {
-      const el = document.getElementById(`sec-${sec.id}`);
-      if (el && el.getBoundingClientRect().top - top < 140) cur = sec.id;
-    }
-    section = cur;
-  }
 </script>
+
+{#snippet head(id, icon)}
+  {#if q}
+    <h2><button type="button" class="jump" onclick={() => go(id)}><Icon name={icon} size={18} /> {sectionTitle(id)} <small>{groupTitle(placeOf(id).group)}</small> <Icon name="chevron-right" size={14} /></button></h2>
+  {:else if sub.sections.length > 1 && sectionTitle(id) !== subTitle(sub.id)}
+    <h2><Icon name={icon} size={18} /> {sectionTitle(id)}</h2>
+  {/if}
+{/snippet}
+
+{#snippet toolRow(tl)}
+  <SettingRow label={tl.tool === 'par2' ? t('web.par2Path') : t('web.sevenZipPath')} description={tl.found ? t('web.toolFound', { path: tl.path }) : t('web.toolMissing', { path: tl.path })}>
+    {#if !tl.found}<span class="chip warn"><Icon name="alert-triangle" size={11} /> {t('web.notFound')}</span>{/if}
+    <input class="input path" value={tl.tool === 'par2' ? s.par2Path : s.sevenZipPath} placeholder={t('settings.automatic')} spellcheck="false"
+      onchange={async (e) => { await saveSettings({ [tl.tool === 'par2' ? 'par2Path' : 'sevenZipPath']: e.target.value.trim() }); loadTools(); }} />
+  </SettingRow>
+{/snippet}
 
 {#if imported}
   <ImportDialog {imported} onclose={() => (imported = null)} />
@@ -319,74 +310,106 @@
         <input type="search" placeholder={t('settings.searchPlaceholder')} value={localQuery} oninput={onSearch} onkeydown={(e) => e.key === 'Escape' && onSearch({ target: { value: '' } })} />
       </label>
       <nav>
-        {#each SECTIONS as sec}
-          <button class:sel={section === sec.id} onclick={() => scrollTo(sec.id)}>
-            <Icon name={sec.icon} size={16} /> {sec.id === 'windows' && isAndroid ? t('mobile.appTitle') : sec.id === 'remote' || sec.id === 'server' ? titleOf(sec.id) : t(`settings.section.${sec.id}`)}
+        {#each groups as g (g.id)}
+          {@const here = !q && group.id === g.id}
+          {@const many = g.subs.length > 1}
+          <button class:sel={here && !many} class:here={here && many} aria-expanded={many ? here : undefined} onclick={() => goTo(g.id)}>
+            <Icon name={g.icon} size={16} /> {groupTitle(g.id)}
+            {#if g.id === 'about' && updInfo?.available}<span class="new"></span>{/if}
           </button>
+          {#if here && many}
+            <div class="subs" transition:slide={{ duration: d(180) }}>
+              {#each g.subs as x (x.id)}
+                <button class:sel={sub.id === x.id} onclick={() => goTo(`${g.id}/${x.id}`)}>{subTitle(x.id)}</button>
+              {/each}
+            </div>
+          {/if}
         {/each}
       </nav>
     </aside>
     {/if}
 
-    <div class="content" onscroll={onScroll} bind:this={contentEl}>
+    <div class="content" bind:this={contentEl}>
+      {#if !q}
+        {#if !only}<h2 class="title">{group.subs.length > 1 ? subTitle(sub.id) : groupTitle(group.id)}</h2>{/if}
+        {#if !sub}
+          <div class="card group list" in:fly={enter()}>
+            {#each group.subs as x (x.id)}
+              <NavRow icon={x.icon} hue={x.hue} label={subTitle(x.id)} sub={subHint(x.id)} onclick={() => goTo(`${group.id}/${x.id}`)} />
+            {/each}
+          </div>
+        {/if}
+      {/if}
       {#if noResults}
         <div class="empty"><Icon name="search" size={22} /> {t('settings.noResults', { q: query ?? localQuery })}</div>
       {/if}
-      {#if show('features')}
-      <section id="sec-features" class:hit={secHit('features')}>
-        <h2><Icon name="sparkles" size={18} /> {t('settings.section.features')}</h2>
-        <div class="card group">
-          <SettingRow icon="search" label={t('nav.indexers')} description={t('settings.featIndexersDesc')} checked={s.featureIndexers} onchange={(v) => setFeature('featureIndexers', v)} />
-          <SettingRow icon="server" label={t('settings.featNntp')} description={t('settings.featNntpDesc')} checked={s.featureNntp} onchange={(v) => setFeature('featureNntp', v)} />
-        </div>
-      </section>
-      {/if}
-
-      {#if show('language')}
-      <section id="sec-language" class:hit={secHit('language')}>
-        <h2><Icon name="globe" size={18} /> {t('settings.section.language')}</h2>
+      {#if show('look')}
+      <section id="sec-look" class:hit={secHit('look')} in:fly={enter()}>
+        {@render head('look', 'palette')}
         <div class="card group">
           <SettingRow icon="globe" label={t('settings.language')} description={t('settings.languageDesc')}>
             <Select class="lang" value={s.language || ''} label={t('settings.language')} onchange={setLang}
               options={[{ value: '', label: t('settings.languageAuto', { lang: systemLang }) }, ...LANGUAGES.map((l) => ({ value: l.code, label: l.name }))]} />
           </SettingRow>
+          <SettingRow icon="palette" label={t('settings.accent')}>
+            <div class="swatches">
+              {#each ACCENTS as a}
+                <button class="swatch" class:sel={s.accent === a.id} style="--a:{a.a}; --b:{a.b}" title={a.id === 'nebula' ? 'Nebula' : t(`settings.accentName.${a.id}`)} onclick={() => saveSettings({ accent: a.id })}>
+                  {#if s.accent === a.id}<span in:scale={{ duration: d(200) }}><Icon name="check" size={14} stroke={3} /></span>{/if}
+                </button>
+              {/each}
+            </div>
+          </SettingRow>
+          <SettingRow icon="sparkles" label={t('settings.animations')} description={t('settings.animationsDesc')} checked={s.animations} onchange={set('animations')} />
+          {#if isAndroid}
+            <SettingRow icon="smartphone" label={t('settings.haptics')} description={t('settings.hapticsDesc')} checked={s.haptics !== false} onchange={set('haptics')} />
+          {/if}
         </div>
       </section>
       {/if}
 
-      {#if show('debrid')}
-      <section id="sec-debrid" class:hit={secHit('debrid')} class:dim={!s.featureNntp}>
-        <h2><Icon name="cloud" size={18} /> {t('settings.downloadMethod')}</h2>
+      {#if show('features')}
+      <section id="sec-features" class:hit={secHit('features')} in:fly={enter()}>
+        {@render head('features', 'sparkles')}
         <div class="card group">
-          <SettingRow
-            icon="download"
-            label={t('settings.downloadWith')}
-            description={debridList.length
-              ? t(debridList.length > 1 ? 'settings.downloadWithDescMany' : 'settings.downloadWithDesc', { name: debridLabel(debridList[0]) })
-              : t('settings.downloadWithNone')}>
-            <div class="seg">
-              <button class:sel={s.downloadVia !== 'debrid'} onclick={() => saveSettings({ downloadVia: 'nntp' })}><Icon name="server" size={14} /> Usenet (NNTP)</button>
-              <button class:sel={s.downloadVia === 'debrid'} disabled={!debridList.length} onclick={() => saveSettings({ downloadVia: 'debrid' })}><Icon name="cloud" size={14} /> Debrid</button>
-            </div>
+          <SettingRow icon="search" label={t('nav.indexers')} description={t('settings.featIndexersDesc')} checked={s.featureIndexers} onchange={(v) => setFeature('featureIndexers', v)} />
+          <SettingRow icon="server" label={t('settings.featNntp')} description={t('settings.featNntpDesc')} checked={s.featureNntp} onchange={(v) => setFeature('featureNntp', v)} />
+          <SettingRow icon="rocket" label={t('settings.wizard')} description={t('settings.wizardDesc')}>
+            <button class="btn sm" onclick={() => (ui.setupOpen = true)}>{t('common.open')}</button>
           </SettingRow>
-          {#if debridList.length && !hasNntp(s) && s.downloadVia !== 'debrid'}
-            <div class="note"><Icon name="info" size={14} /> {t('settings.noNntpNote', { name: debridLabel(debridList[0]) })}</div>
+        </div>
+      </section>
+      {/if}
+
+      {#if show('windows')}
+      <section id="sec-windows" class:hit={secHit('windows')} in:fly={enter()}>
+        {@render head('windows', isAndroid ? 'smartphone' : 'monitor')}
+        <div class="card group">
+          {#if isAndroid}
+            <SettingRow icon="folder" label={t('mobile.storageTitle')} description={t('mobile.storageText')}>
+              {#if ui.storage}
+                <span class="chip ok"><Icon name="check" size={11} stroke={3} /> OK</span>
+              {:else}
+                <button class="btn sm primary" onclick={async () => (ui.storage = await invoke('request_storage_access'))}>{t('mobile.storageGrant')}</button>
+              {/if}
+            </SettingRow>
+          {:else}
+            <SettingRow icon="file" label={t('settings.associate')} description={t('settings.associateDesc')} checked={s.associateNzb} onchange={set('associateNzb')} />
+            <SettingRow icon="power" label={isWindows ? t('settings.startWithWindows') : t('settings.startWithSystem')} checked={s.startWithWindows} onchange={set('startWithWindows')} />
+            <SettingRow label={t('settings.startMinimized')} checked={s.startMinimized} onchange={set('startMinimized')} />
+            <SettingRow label={t('settings.minimizeToTray')} description={t('settings.minimizeToTrayDesc')} checked={s.minimizeToTray} onchange={set('minimizeToTray')} />
+            <SettingRow label={t('settings.closeToTray')} description={t('settings.closeToTrayDesc')} checked={s.closeToTray} onchange={set('closeToTray')} />
           {/if}
-          <SettingRow label={t('settings.fallbackNntp')} description={t('settings.fallbackNntpDesc')} checked={s.debridFallbackNntp} onchange={set('debridFallbackNntp')} />
-          <SettingRow label={t('settings.debridConns')} description={t('settings.debridConnsDesc')}>
-            <input class="input small" type="number" min="1" max="32" value={s.debridConnections} onchange={num('debridConnections', 1, 32)} />
-          </SettingRow>
-          <SettingRow label={t('settings.debridDelete')} description={t('settings.debridDeleteDesc')} checked={s.debridDeleteAfter} onchange={set('debridDeleteAfter')} />
-          <SettingRow icon="cloud" label={t('settings.debridServices')} description={debridList.length ? t('settings.debridOrder', { list: debridList.map(debridLabel).join(', ') }) : t('settings.debridNone')}>
-            <button class="btn sm" onclick={() => (ui.view = 'debrid')}>{t('settings.manage')} <Icon name="chevron-right" size={14} /></button>
-          </SettingRow>
+          <SettingRow label={t('settings.notifyComplete')} checked={s.notifyComplete} onchange={set('notifyComplete')} />
+          <SettingRow label={t('settings.notifyFailed')} checked={s.notifyFailed} onchange={set('notifyFailed')} />
+          <SettingRow label={t('settings.confirmDelete')} checked={s.confirmDelete} onchange={set('confirmDelete')} />
         </div>
       </section>
       {/if}
 
       {#if show('search')}
-      <section id="sec-search" class:hit={secHit('search')} class:dim={!s.featureIndexers}>
-        <h2><Icon name="search" size={18} /> {t('settings.searchTitle')}</h2>
+      <section id="sec-search" class:hit={secHit('search')} in:fly={enter()}>
+        {@render head('search', 'search')}
         <div class="card group">
           <SettingRow icon="layers" label={t('settings.dedup')} description={t('settings.dedupDesc')} checked={s.searchDedup} onchange={set('searchDedup')} />
           <SettingRow icon="zap" label={t('settings.quickAdd')} description={t('settings.quickAddDesc')} checked={s.searchQuickAdd} onchange={set('searchQuickAdd')} disabled={!s.featureNntp} />
@@ -405,9 +428,44 @@
       </section>
       {/if}
 
+      {#if show('debrid')}
+      <section id="sec-debrid" class:hit={secHit('debrid')} in:fly={enter()}>
+        {@render head('debrid', 'cloud')}
+        <div class="card group">
+          <SettingRow
+            icon="download"
+            label={t('settings.downloadWith')}
+            description={debridList.length
+              ? t(debridList.length > 1 ? 'settings.downloadWithDescMany' : 'settings.downloadWithDesc', { name: debridLabel(debridList[0]) })
+              : t('settings.downloadWithNone')}>
+            <div class="seg">
+              <button class:sel={s.downloadVia !== 'debrid'} onclick={() => saveSettings({ downloadVia: 'nntp' })}><Icon name="server" size={14} /> Usenet (NNTP)</button>
+              <button class:sel={s.downloadVia === 'debrid'} disabled={!debridList.length} onclick={() => saveSettings({ downloadVia: 'debrid' })}><Icon name="cloud" size={14} /> Debrid</button>
+            </div>
+          </SettingRow>
+          {#if debridList.length && !hasNntp(s) && s.downloadVia !== 'debrid'}
+            <div class="note"><Icon name="info" size={14} /> {t('settings.noNntpNote', { name: debridLabel(debridList[0]) })}</div>
+          {/if}
+          <SettingRow icon="server" label={t('settings.nntpServers')} description={t('settings.nntpServersDesc')}>
+            <button class="btn sm" onclick={() => (ui.view = 'servers')}>{t('settings.manage')} <Icon name="chevron-right" size={14} /></button>
+          </SettingRow>
+          <SettingRow icon="cloud" label={t('settings.debridServices')} description={debridList.length ? t('settings.debridOrder', { list: debridList.map(debridLabel).join(', ') }) : t('settings.debridNone')}>
+            <button class="btn sm" onclick={() => (ui.view = 'debrid')}>{t('settings.manage')} <Icon name="chevron-right" size={14} /></button>
+          </SettingRow>
+          <SettingMore hint={more('settings.fallbackNntp', 'settings.debridConns', 'settings.debridDelete')}>
+            <SettingRow label={t('settings.fallbackNntp')} description={t('settings.fallbackNntpDesc')} checked={s.debridFallbackNntp} onchange={set('debridFallbackNntp')} />
+            <SettingRow label={t('settings.debridConns')} description={t('settings.debridConnsDesc')}>
+              <input class="input small" type="number" min="1" max="32" value={s.debridConnections} onchange={num('debridConnections', 1, 32)} />
+            </SettingRow>
+            <SettingRow label={t('settings.debridDelete')} description={t('settings.debridDeleteDesc')} checked={s.debridDeleteAfter} onchange={set('debridDeleteAfter')} />
+          </SettingMore>
+        </div>
+      </section>
+      {/if}
+
       {#if show('folders')}
-      <section id="sec-folders" class:hit={secHit('folders')}>
-        <h2><Icon name="folder" size={18} /> {t('settings.section.folders')}</h2>
+      <section id="sec-folders" class:hit={secHit('folders')} in:fly={enter()}>
+        {@render head('folders', 'folder')}
         <div class="card group">
           <SettingRow label={t('settings.downloadDir')} description={t('settings.downloadDirDesc')}>
             <input class="input path" value={s.downloadDir} onchange={(e) => saveSettings({ downloadDir: e.target.value })} />
@@ -419,67 +477,59 @@
           </SettingRow>
           <SettingRow label={t('settings.askDestination')} description={t('settings.askDestinationDesc')} checked={s.askDestination} onchange={set('askDestination')} />
           <SettingRow label={t('settings.jobFolder')} description={t('settings.jobFolderDesc')} checked={s.createJobFolder} onchange={set('createJobFolder')} />
+        </div>
+      </section>
+      {/if}
+
+      {#if show('queue')}
+      <section id="sec-queue" class:hit={secHit('queue')} in:fly={enter()}>
+        {@render head('queue', 'gauge')}
+        <div class="card group">
+          <SettingRow icon="gauge" label={t('downloads.speedLimit')} description={t('settings.speedLimitDesc')}>
+            <input class="input small" type="number" min="0" step="0.5" value={s.speedLimitKbps ? +(s.speedLimitKbps / 1024).toFixed(1) : 0}
+              onchange={(e) => { const v = Math.max(0, parseFloat(String(e.target.value).replace(',', '.')) || 0); saveSettings({ speedLimitKbps: Math.round(v * 1024) }); invoke('set_speed_limit', { kbps: Math.round(v * 1024) }); }} />
+            <span class="unit">MB/s</span>
+          </SettingRow>
           <SettingRow label={t('add.paused')} description={t('settings.addPausedDesc')} checked={s.addPaused} onchange={set('addPaused')} />
+          <SettingRow icon="layers" label={t('settings.duplicates')} description={t('settings.duplicatesDesc')}>
+            <Select value={s.duplicateAction ?? 'warn'} options={DUP_ACTIONS} onchange={set('duplicateAction')} label={t('settings.duplicates')} />
+          </SettingRow>
+          <SettingMore hint={more('settings.precheck', 'settings.retries', 'settings.timeout', 'settings.historyLimit')}>
+            <SettingRow icon="search" label={t('settings.precheck')} description={t('settings.precheckDesc')} keywords="STAT" checked={!!s.precheck} onchange={set('precheck')} />
+            <SettingRow label={t('settings.retries')} description={t('settings.retriesDesc')}>
+              <input class="input small" type="number" min="0" max="10" value={s.maxRetries} onchange={num('maxRetries', 0, 10)} />
+            </SettingRow>
+            <SettingRow label={t('settings.timeout')} description={t('settings.timeoutDesc')}>
+              <input class="input small" type="number" min="5" max="300" value={s.timeoutSecs} onchange={num('timeoutSecs', 5, 300)} />
+              <span class="unit">s</span>
+            </SettingRow>
+            <SettingRow label={t('settings.historyLimit')} description={t('settings.historyLimitDesc')}>
+              <input class="input small" type="number" min="10" max="5000" value={s.historyLimit} onchange={num('historyLimit', 10, 5000)} />
+            </SettingRow>
+          </SettingMore>
+        </div>
+      </section>
+      {/if}
+
+      {#if show('schedule')}
+      <section id="sec-schedule" class:hit={secHit('schedule')} in:fly={enter()}>
+        {@render head('schedule', 'clock')}
+        <div class="card group">
+          <Schedule />
         </div>
       </section>
       {/if}
 
       {#if show('categories')}
-      <section id="sec-categories" class:hit={secHit('categories')}>
-        <h2><Icon name="tag" size={18} /> {t('settings.section.categories')}</h2>
+      <section id="sec-categories" class:hit={secHit('categories')} in:fly={enter()}>
+        {@render head('categories', 'tag')}
         <Categories />
       </section>
       {/if}
 
-      {#if show('post')}
-      <section id="sec-post" class:hit={secHit('post')}>
-        <h2><Icon name="package" size={18} /> {t('settings.section.post')}</h2>
-        <div class="card group">
-          <SettingRow icon="shield" label={t('settings.par2')} description={t('settings.par2Desc')} checked={s.par2Enabled} onchange={set('par2Enabled')} />
-          <SettingRow icon="archive" label={t('settings.extract')} description={t('settings.extractDesc')} checked={s.extractEnabled} onchange={set('extractEnabled')} />
-          <SettingRow label={t('settings.deleteArchives')} description={t('settings.deleteArchivesDesc')} checked={s.deleteArchives} onchange={set('deleteArchives')} disabled={!s.extractEnabled} />
-          <SettingRow label={t('settings.deletePar2')} checked={s.deletePar2} onchange={set('deletePar2')} />
-          <SettingRow icon="zap" label={t('settings.abortHopeless')} description={t('settings.abortHopelessDesc')} checked={s.abortHopeless} onchange={set('abortHopeless')} />
-          <SettingRow icon="sparkles" label={t('settings.deobfuscate')} description={t('settings.deobfuscateDesc')} checked={s.deobfuscate !== false} onchange={set('deobfuscate')} />
-          <SettingRow label={t('settings.directUnpack')} description={t('settings.directUnpackDesc')} checked={!!s.directUnpack} onchange={set('directUnpack')} disabled={!s.extractEnabled} />
-          <div class="patterns" class:disabled={!s.extractEnabled}>
-            <div class="p-head">
-              <div>
-                <div class="p-title">{t('settings.passwords')}</div>
-                <div class="p-desc">{t('settings.passwordsDesc')}</div>
-              </div>
-            </div>
-            <ChipList items={s.extraPasswords ?? []} onchange={(v) => saveSettings({ extraPasswords: v })} placeholder={t('settings.addPassword')} removeLabel={t('common.remove')} />
-          </div>
-          <SettingRow icon="alert-triangle" label={t('settings.unwanted')} description={t('settings.unwantedDesc')} keywords="exe scr lnk">
-            <Select value={s.unwantedAction ?? 'warn'} options={UNWANTED_ACTIONS} onchange={set('unwantedAction')} label={t('settings.unwanted')} />
-          </SettingRow>
-          <div class="patterns" class:disabled={(s.unwantedAction ?? 'warn') === 'off'}>
-            <div class="p-head">
-              <div>
-                <div class="p-title">{t('settings.unwantedList')}</div>
-                <div class="p-desc">{t('settings.unwantedListDesc')}</div>
-              </div>
-              <button class="btn ghost sm" onclick={() => saveSettings({ unwantedExtensions: DEFAULT_UNWANTED })}><Icon name="refresh" size={13} /> {t('settings.restore')}</button>
-            </div>
-            <ChipList items={s.unwantedExtensions ?? []} normalize={ext} onchange={(v) => saveSettings({ unwantedExtensions: v })} placeholder={t('settings.addExtension')} removeLabel={t('common.remove')} />
-          </div>
-          {#if !isWindows && !isAndroid}
-            {#each tools as tl (tl.tool)}
-              <SettingRow label={tl.tool === 'par2' ? t('web.par2Path') : t('web.sevenZipPath')} description={tl.found ? t('web.toolFound', { path: tl.path }) : t('web.toolMissing', { path: tl.path })}>
-                {#if !tl.found}<span class="chip warn"><Icon name="alert-triangle" size={11} /> {t('web.notFound')}</span>{/if}
-                <input class="input path" value={tl.tool === 'par2' ? s.par2Path : s.sevenZipPath} placeholder={t('settings.automatic')} spellcheck="false"
-                  onchange={async (e) => { await saveSettings({ [tl.tool === 'par2' ? 'par2Path' : 'sevenZipPath']: e.target.value.trim() }); loadTools(); }} />
-              </SettingRow>
-            {/each}
-          {/if}
-        </div>
-      </section>
-      {/if}
-
       {#if show('links')}
-      <section id="sec-links" class:hit={secHit('links')}>
-        <h2><Icon name="clipboard" size={18} /> {t('settings.section.links')}</h2>
+      <section id="sec-links" class:hit={secHit('links')} in:fly={enter()}>
+        {@render head('links', 'clipboard')}
         <div class="card group">
           <SettingRow icon="clipboard" label={t('settings.clipboard')} description={t('settings.clipboardDesc')} checked={s.clipboardMonitor} onchange={set('clipboardMonitor')} />
           <SettingRow label={t('settings.clipboardInspect')} description={t('settings.clipboardInspectDesc')} checked={s.clipboardInspect} onchange={set('clipboardInspect')} disabled={!s.clipboardMonitor} />
@@ -510,133 +560,57 @@
       </section>
       {/if}
 
-      {#if show('windows')}
-      <section id="sec-windows" class:hit={secHit('windows')}>
-        {#if isAndroid}
-          <h2><Icon name="smartphone" size={18} /> {t('mobile.appTitle')}</h2>
-        {:else}
-          <h2><Icon name="monitor" size={18} /> {isWindows ? t('settings.windowsTitle') : t('settings.systemTitle')}</h2>
-        {/if}
+      {#if show('repair')}
+      <section id="sec-repair" class:hit={secHit('repair')} in:fly={enter()}>
+        {@render head('repair', 'package')}
         <div class="card group">
-          {#if isAndroid}
-            <SettingRow icon="folder" label={t('mobile.storageTitle')} description={t('mobile.storageText')}>
-              {#if ui.storage}
-                <span class="chip ok"><Icon name="check" size={11} stroke={3} /> OK</span>
-              {:else}
-                <button class="btn sm primary" onclick={async () => (ui.storage = await invoke('request_storage_access'))}>{t('mobile.storageGrant')}</button>
-              {/if}
-            </SettingRow>
-          {:else}
-            <SettingRow icon="file" label={t('settings.associate')} description={t('settings.associateDesc')} checked={s.associateNzb} onchange={set('associateNzb')} />
-            <SettingRow icon="power" label={isWindows ? t('settings.startWithWindows') : t('settings.startWithSystem')} checked={s.startWithWindows} onchange={set('startWithWindows')} />
-            <SettingRow label={t('settings.startMinimized')} checked={s.startMinimized} onchange={set('startMinimized')} />
-            <SettingRow label={t('settings.minimizeToTray')} description={t('settings.minimizeToTrayDesc')} checked={s.minimizeToTray} onchange={set('minimizeToTray')} />
-            <SettingRow label={t('settings.closeToTray')} description={t('settings.closeToTrayDesc')} checked={s.closeToTray} onchange={set('closeToTray')} />
-          {/if}
-          <SettingRow label={t('settings.notifyComplete')} checked={s.notifyComplete} onchange={set('notifyComplete')} />
-          <SettingRow label={t('settings.notifyFailed')} checked={s.notifyFailed} onchange={set('notifyFailed')} />
-          <SettingRow label={t('settings.confirmDelete')} checked={s.confirmDelete} onchange={set('confirmDelete')} />
-        </div>
-      </section>
-      {/if}
-
-      {#if show('server')}
-      <section id="sec-server" class:hit={secHit('server')}>
-        <h2><Icon name="server" size={18} /> {t('web.section')}</h2>
-        <div class="card group">
-          <SettingRow icon="user" label={t('web.account', { user: account.user })} description={t('web.accountDesc')}>
-            <button class="btn sm" onclick={logout}><Icon name="log-out" size={14} /> {t('web.signOut')}</button>
+          <SettingRow icon="shield" label={t('settings.par2')} description={t('settings.par2Desc')} checked={s.par2Enabled} onchange={set('par2Enabled')} />
+          <SettingRow icon="archive" label={t('settings.extract')} description={t('settings.extractDesc')} checked={s.extractEnabled} onchange={set('extractEnabled')} />
+          <SettingRow label={t('settings.deleteArchives')} description={t('settings.deleteArchivesDesc')} checked={s.deleteArchives} onchange={set('deleteArchives')} disabled={!s.extractEnabled} />
+          <SettingRow label={t('settings.deletePar2')} checked={s.deletePar2} onchange={set('deletePar2')} />
+          <div class="patterns" class:disabled={!s.extractEnabled}>
+            <div class="p-head">
+              <div>
+                <div class="p-title">{t('settings.passwords')}</div>
+                <div class="p-desc">{t('settings.passwordsDesc')}</div>
+              </div>
+            </div>
+            <ChipList items={s.extraPasswords ?? []} onchange={(v) => saveSettings({ extraPasswords: v })} placeholder={t('settings.addPassword')} removeLabel={t('common.remove')} />
+          </div>
+          <SettingRow icon="alert-triangle" label={t('settings.unwanted')} description={t('settings.unwantedDesc')} keywords="exe scr lnk">
+            <Select value={s.unwantedAction ?? 'warn'} options={UNWANTED_ACTIONS} onchange={set('unwantedAction')} label={t('settings.unwanted')} />
           </SettingRow>
-          <form class="pw" onsubmit={changePassword}>
-            <div class="pw-title">{t('web.changePassword')}</div>
-            <input class="input" type="password" placeholder={t('web.currentPassword')} bind:value={account.current} autocomplete="current-password" />
-            <input class="input" type="password" placeholder={t('web.newPassword')} bind:value={account.next} autocomplete="new-password" />
-            <button class="btn sm" type="submit" disabled={!account.current || !account.next}>{t('common.save')}</button>
-          </form>
-          <SettingRow icon="key" label={t('web.adminKey')} description={t('web.adminKeyDesc')} wide>
-            <input class="input key" readonly type={showAdminKey ? 'text' : 'password'} value={adminKey} onfocus={(e) => e.target.select()} />
-            <button class="btn ghost sm icon" onclick={() => (showAdminKey = !showAdminKey)} aria-label={t('common.showApiKey')} title={t('common.showApiKey')}><Icon name={showAdminKey ? 'eye-off' : 'eye'} size={14} /></button>
-            <button class="btn ghost sm icon" onclick={() => copy(adminKey)} aria-label={t('api.copy')} title={t('api.copy')}><Icon name="copy" size={14} /></button>
-            <button class="btn sm" onclick={renewAdminKey}><Icon name="refresh" size={13} /> {t('api.regenerate')}</button>
-          </SettingRow>
-          <SettingRow label={t('settings.confirmDelete')} checked={s.confirmDelete} onchange={set('confirmDelete')} />
+          {#each tools.filter((tl) => !tl.found) as tl (tl.tool)}{@render toolRow(tl)}{/each}
+          <SettingMore hint={more('settings.deobfuscate', 'settings.directUnpack', 'settings.abortHopeless', 'settings.unwantedList')}>
+            <SettingRow icon="sparkles" label={t('settings.deobfuscate')} description={t('settings.deobfuscateDesc')} checked={s.deobfuscate !== false} onchange={set('deobfuscate')} />
+            <SettingRow label={t('settings.directUnpack')} description={t('settings.directUnpackDesc')} checked={!!s.directUnpack} onchange={set('directUnpack')} disabled={!s.extractEnabled} />
+            <SettingRow icon="zap" label={t('settings.abortHopeless')} description={t('settings.abortHopelessDesc')} checked={s.abortHopeless} onchange={set('abortHopeless')} />
+            <div class="patterns" class:disabled={(s.unwantedAction ?? 'warn') === 'off'}>
+              <div class="p-head">
+                <div>
+                  <div class="p-title">{t('settings.unwantedList')}</div>
+                  <div class="p-desc">{t('settings.unwantedListDesc')}</div>
+                </div>
+                <button class="btn ghost sm" onclick={() => saveSettings({ unwantedExtensions: DEFAULT_UNWANTED })}><Icon name="refresh" size={13} /> {t('settings.restore')}</button>
+              </div>
+              <ChipList items={s.unwantedExtensions ?? []} normalize={ext} onchange={(v) => saveSettings({ unwantedExtensions: v })} placeholder={t('settings.addExtension')} removeLabel={t('common.remove')} />
+            </div>
+            {#each tools.filter((tl) => tl.found) as tl (tl.tool)}{@render toolRow(tl)}{/each}
+          </SettingMore>
         </div>
       </section>
       {/if}
 
       {#if show('finish')}
-      <section id="sec-finish" class:hit={secHit('finish')}>
-        <h2><Icon name="bell" size={18} /> {t('settings.section.finish')}</h2>
+      <section id="sec-finish" class:hit={secHit('finish')} in:fly={enter()}>
+        {@render head('finish', 'bell')}
         <FinishActions />
       </section>
       {/if}
 
-      {#if show('network')}
-      <section id="sec-network" class:hit={secHit('network')}>
-        <h2><Icon name="wifi" size={18} /> {t('settings.section.network')}</h2>
-        <div class="card group">
-          <SettingRow icon="gauge" label={t('downloads.speedLimit')} description={t('settings.speedLimitDesc')}>
-            <input class="input small" type="number" min="0" step="0.5" value={s.speedLimitKbps ? +(s.speedLimitKbps / 1024).toFixed(1) : 0}
-              onchange={(e) => { const v = Math.max(0, parseFloat(String(e.target.value).replace(',', '.')) || 0); saveSettings({ speedLimitKbps: Math.round(v * 1024) }); invoke('set_speed_limit', { kbps: Math.round(v * 1024) }); }} />
-            <span class="unit">MB/s</span>
-          </SettingRow>
-          <SettingRow icon="search" label={t('settings.precheck')} description={t('settings.precheckDesc')} keywords="STAT" checked={!!s.precheck} onchange={set('precheck')} />
-          <SettingRow icon="layers" label={t('settings.duplicates')} description={t('settings.duplicatesDesc')}>
-            <Select value={s.duplicateAction ?? 'warn'} options={DUP_ACTIONS} onchange={set('duplicateAction')} label={t('settings.duplicates')} />
-          </SettingRow>
-          <SettingRow label={t('settings.retries')} description={t('settings.retriesDesc')}>
-            <input class="input small" type="number" min="0" max="10" value={s.maxRetries} onchange={num('maxRetries', 0, 10)} />
-          </SettingRow>
-          <SettingRow label={t('settings.timeout')} description={t('settings.timeoutDesc')}>
-            <input class="input small" type="number" min="5" max="300" value={s.timeoutSecs} onchange={num('timeoutSecs', 5, 300)} />
-            <span class="unit">s</span>
-          </SettingRow>
-          <SettingRow label={t('settings.historyLimit')} description={t('settings.historyLimitDesc')}>
-            <input class="input small" type="number" min="10" max="5000" value={s.historyLimit} onchange={num('historyLimit', 10, 5000)} />
-          </SettingRow>
-          <SettingRow icon="server" label={t('settings.nntpServers')} description={t('settings.nntpServersDesc')}>
-            <button class="btn sm" onclick={() => (ui.view = 'servers')}>{t('settings.manage')} <Icon name="chevron-right" size={14} /></button>
-          </SettingRow>
-        </div>
-      </section>
-      {/if}
-
-      {#if show('schedule')}
-      <section id="sec-schedule" class:hit={secHit('schedule')}>
-        <h2><Icon name="clock" size={18} /> {t('settings.section.schedule')}</h2>
-        <div class="card group">
-          <Schedule />
-        </div>
-      </section>
-      {/if}
-
-      {#if show('look')}
-      <section id="sec-look" class:hit={secHit('look')}>
-        <h2><Icon name="palette" size={18} /> {t('settings.section.look')}</h2>
-        <div class="card group">
-          <SettingRow label={t('settings.accent')}>
-            <div class="swatches">
-              {#each ACCENTS as a}
-                <button class="swatch" class:sel={s.accent === a.id} style="--a:{a.a}; --b:{a.b}" title={a.id === 'nebula' ? 'Nebula' : t(`settings.accentName.${a.id}`)} onclick={() => saveSettings({ accent: a.id })}>
-                  {#if s.accent === a.id}<span in:scale={{ duration: d(200) }}><Icon name="check" size={14} stroke={3} /></span>{/if}
-                </button>
-              {/each}
-            </div>
-          </SettingRow>
-          <SettingRow icon="sparkles" label={t('settings.animations')} description={t('settings.animationsDesc')} checked={s.animations} onchange={set('animations')} />
-          {#if isAndroid}
-            <SettingRow icon="smartphone" label={t('settings.haptics')} description={t('settings.hapticsDesc')} checked={s.haptics !== false} onchange={set('haptics')} />
-          {/if}
-          <SettingRow icon="rocket" label={t('settings.wizard')} description={t('settings.wizardDesc')}>
-            <button class="btn sm" onclick={() => (ui.setupOpen = true)}>{t('common.open')}</button>
-          </SettingRow>
-        </div>
-      </section>
-      {/if}
-
       {#if show('api')}
-      <section id="sec-api" class:hit={secHit('api')}>
-        <h2><Icon name="plug" size={18} /> {t('api.title')}</h2>
+      <section id="sec-api" class:hit={secHit('api')} in:fly={enter()}>
+        {@render head('api', 'plug')}
         <div class="card group">
           {#if isServer}
             <div class="note"><Icon name="info" size={14} /> <span>{t('web.apiNote', { url: `${location.origin}/api` })}</span></div>
@@ -659,7 +633,7 @@
                 {/if}
               </div>
             </SettingRow>
-            <SettingRow icon="key" label={t('api.key')} description={t('api.keyDesc')}>
+            <SettingRow icon="key" label={t('api.key')} description={t('api.keyDesc')} wide>
               <input class="input key" readonly type={showKey ? 'text' : 'password'} value={s.apiKey} onfocus={(e) => e.target.select()} />
               <button class="btn ghost sm icon" onclick={() => (showKey = !showKey)} aria-label={t('common.showApiKey')} title={t('common.showApiKey')}><Icon name={showKey ? 'eye-off' : 'eye'} size={14} /></button>
               <button class="btn ghost sm icon" onclick={() => copy(s.apiKey)} aria-label={t('api.copy')} title={t('api.copy')}><Icon name="copy" size={14} /></button>
@@ -669,31 +643,32 @@
               <input class="input small" type="number" min="1024" max="65535" value={s.apiPort} onchange={num('apiPort', 1024, 65535)} />
             </SettingRow>
             <SettingRow icon="wifi" label={t('api.lan')} description={t('api.lanDesc')} checked={!!s.apiLan} onchange={set('apiLan')} />
-            <div class="sab">
-              <div class="sab-title"><Icon name="download" size={15} /> {t('api.sab.title')}</div>
-              <p>{t('api.sab.desc')}</p>
-              <ol>
-                <li>{t('api.sab.step1')}</li>
-                <li>
-                  {t('api.sab.step2')}
-                  <div class="sab-grid">
-                    <span>Host</span><code>{sabHost}</code>
-                    <span>Port</span><code>{sabPort}</code>
-                    <span>URL Base</span><code class="muted">{t('api.sab.empty')}</code>
-                    <span>API Key</span><span class="url"><code>{showKey ? s.apiKey : '•'.repeat(12)}</code><button class="btn ghost sm icon" onclick={() => copy(s.apiKey)} aria-label={t('api.copy')} title={t('api.copy')}><Icon name="copy" size={13} /></button></span>
-                    <span>Category</span><code>{(s.categories ?? []).map((c) => c.name).join(' / ') || 'tv / movies'}</code>
-                  </div>
-                </li>
-                <li>{t('api.sab.step3')}</li>
-              </ol>
-              {#if !(s.categories ?? []).length}
-                <div class="sab-warn"><Icon name="alert-triangle" size={14} /> <span>{t('api.sab.noCategories')}</span> <button class="btn sm" onclick={() => scrollTo('categories')}>{t('settings.section.categories')}</button></div>
-              {/if}
-              {#if !s.apiLan}
-                <div class="sab-hint"><Icon name="info" size={13} /> {t('api.sab.lanHint')}</div>
-              {/if}
-              <button class="btn sm" onclick={() => openUrl(SAB_DOCS_URL)}><Icon name="external" size={13} /> {t('api.sab.docs')}</button>
-            </div>
+            <SettingMore label={t('api.sab.title')} hint={t('api.sab.desc')} rows={false}>
+              <div class="sab">
+                <p>{t('api.sab.desc')}</p>
+                <ol>
+                  <li>{t('api.sab.step1')}</li>
+                  <li>
+                    {t('api.sab.step2')}
+                    <div class="sab-grid">
+                      <span>Host</span><code>{sabHost}</code>
+                      <span>Port</span><code>{sabPort}</code>
+                      <span>URL Base</span><code class="muted">{t('api.sab.empty')}</code>
+                      <span>API Key</span><span class="url"><code>{showKey ? s.apiKey : '•'.repeat(12)}</code><button class="btn ghost sm icon" onclick={() => copy(s.apiKey)} aria-label={t('api.copy')} title={t('api.copy')}><Icon name="copy" size={13} /></button></span>
+                      <span>Category</span><code>{(s.categories ?? []).map((c) => c.name).join(' / ') || 'tv / movies'}</code>
+                    </div>
+                  </li>
+                  <li>{t('api.sab.step3')}</li>
+                </ol>
+                {#if !(s.categories ?? []).length}
+                  <div class="sab-warn"><Icon name="alert-triangle" size={14} /> <span>{t('api.sab.noCategories')}</span> <button class="btn sm" onclick={() => go('categories')}>{t('settings.section.categories')}</button></div>
+                {/if}
+                {#if !s.apiLan}
+                  <div class="sab-hint"><Icon name="info" size={13} /> {t('api.sab.lanHint')}</div>
+                {/if}
+                <button class="btn sm" onclick={() => openUrl(SAB_DOCS_URL)}><Icon name="external" size={13} /> {t('api.sab.docs')}</button>
+              </div>
+            </SettingMore>
             {#if isAndroid}
               <div class="note"><Icon name="smartphone" size={14} /> {t('api.androidNote')}</div>
             {/if}
@@ -706,15 +681,15 @@
       {/if}
 
       {#if show('remote')}
-      <section id="sec-remote" class:hit={secHit('remote')}>
-        <h2><Icon name={isAndroid ? 'monitor' : 'smartphone'} size={18} /> {titleOf('remote')}</h2>
+      <section id="sec-remote" class:hit={secHit('remote')} in:fly={enter()}>
+        {@render head('remote', isAndroid ? 'monitor' : 'smartphone')}
         <RemoteSettings />
       </section>
       {/if}
 
       {#if show('transfer')}
-      <section id="sec-transfer" class:hit={secHit('transfer')}>
-        <h2><Icon name="qr" size={18} /> {t('settings.section.transfer')}</h2>
+      <section id="sec-transfer" class:hit={secHit('transfer')} in:fly={enter()}>
+        {@render head('transfer', 'qr')}
         <div class="card group">
           {#if isAndroid}
             <SettingRow icon="scan" label={t('transfer.scanLabel')} description={t('transfer.scanDesc')}>
@@ -735,8 +710,8 @@
       {/if}
 
       {#if show('import')}
-      <section id="sec-import" class:hit={secHit('import')}>
-        <h2><Icon name="download" size={18} /> {t('settings.section.import')}</h2>
+      <section id="sec-import" class:hit={secHit('import')} in:fly={enter()}>
+        {@render head('import', 'download')}
         <div class="card group">
           <SettingRow icon="upload" label={t('import.fileLabel')} description={t('import.fileDesc')} keywords="SABnzbd NZBGet sabnzbd.ini nzbget.conf">
             <button class="btn sm primary" onclick={() => importInput?.click()}><Icon name="folder" size={14} /> {t('import.choose')}</button>
@@ -749,9 +724,33 @@
       </section>
       {/if}
 
+      {#if show('server')}
+      <section id="sec-server" class:hit={secHit('server')} in:fly={enter()}>
+        {@render head('server', 'user')}
+        <div class="card group">
+          <SettingRow icon="user" label={t('web.account', { user: account.user })} description={t('web.accountDesc')}>
+            <button class="btn sm" onclick={logout}><Icon name="log-out" size={14} /> {t('web.signOut')}</button>
+          </SettingRow>
+          <form class="pw" onsubmit={changePassword}>
+            <div class="pw-title">{t('web.changePassword')}</div>
+            <input class="input" type="password" placeholder={t('web.currentPassword')} bind:value={account.current} autocomplete="current-password" />
+            <input class="input" type="password" placeholder={t('web.newPassword')} bind:value={account.next} autocomplete="new-password" />
+            <button class="btn sm" type="submit" disabled={!account.current || !account.next}>{t('common.save')}</button>
+          </form>
+          <SettingRow icon="key" label={t('web.adminKey')} description={t('web.adminKeyDesc')} wide>
+            <input class="input key" readonly type={showAdminKey ? 'text' : 'password'} value={adminKey} onfocus={(e) => e.target.select()} />
+            <button class="btn ghost sm icon" onclick={() => (showAdminKey = !showAdminKey)} aria-label={t('common.showApiKey')} title={t('common.showApiKey')}><Icon name={showAdminKey ? 'eye-off' : 'eye'} size={14} /></button>
+            <button class="btn ghost sm icon" onclick={() => copy(adminKey)} aria-label={t('api.copy')} title={t('api.copy')}><Icon name="copy" size={14} /></button>
+            <button class="btn sm" onclick={renewAdminKey}><Icon name="refresh" size={13} /> {t('api.regenerate')}</button>
+          </SettingRow>
+          <SettingRow label={t('settings.confirmDelete')} checked={s.confirmDelete} onchange={set('confirmDelete')} />
+        </div>
+      </section>
+      {/if}
+
       {#if show('updates')}
-      <section id="sec-updates" class:hit={secHit('updates')}>
-        <h2><Icon name="refresh" size={18} /> {t('settings.section.updates')}</h2>
+      <section id="sec-updates" class:hit={secHit('updates')} in:fly={enter()}>
+        {@render head('updates', 'refresh')}
         <div class="card group">
           <SettingRow
             icon="rocket"
@@ -789,8 +788,8 @@
       {/if}
 
       {#if show('about')}
-      <section id="sec-about" class:hit={secHit('about')}>
-        <h2><Icon name="info" size={18} /> {t('settings.section.about')}</h2>
+      <section id="sec-about" class:hit={secHit('about')} in:fly={enter()}>
+        {@render head('about', 'info')}
         <div class="card about">
           <div class="brand">
             <div class="logo-big"><Icon name="download" size={26} stroke={2.4} /></div>
@@ -825,13 +824,13 @@
 <style>
   :global(.select.lang) { min-width: 220px; }
   .wrap { display: flex; height: 100%; max-width: 1140px; margin: 0 auto; }
-  .toc { width: 230px; flex-shrink: 0; padding: 26px 10px 20px 30px; }
+  .toc { width: 240px; flex-shrink: 0; overflow-y: auto; padding: 26px 10px 20px 30px; scrollbar-width: none; }
   h1 { margin: 0; font-family: var(--font-display); font-size: 26px; font-weight: 700; }
   .saved { display: flex; align-items: center; gap: 6px; margin: 6px 0 18px; font-size: 12px; color: var(--muted); }
   .toc nav { display: flex; flex-direction: column; gap: 2px; }
   .toc nav button {
     display: flex; align-items: center; gap: 10px;
-    height: 36px; padding: 0 12px;
+    min-height: 36px; padding: 5px 12px;
     border: none; border-radius: 9px;
     background: transparent; color: var(--text-2);
     cursor: pointer; text-align: left; font-weight: 550;
@@ -840,11 +839,20 @@
   .toc nav button:hover { background: var(--panel-2); color: var(--text); }
   .toc nav button.sel { background: rgba(var(--accent-rgb), 0.14); color: var(--text); }
   .toc nav button.sel :global(svg) { color: var(--accent-2); }
-  .content { flex: 1; overflow-y: auto; padding: 26px 30px 120px 20px; scroll-behavior: smooth; }
-  section { margin-bottom: 30px; scroll-margin-top: 20px; transition: opacity 0.25s; }
-  section.dim { opacity: 0.5; }
+  .toc nav button.here { color: var(--text); font-weight: 650; }
+  .toc nav button.here :global(svg) { color: var(--accent-2); }
+  .subs { display: flex; flex-direction: column; gap: 1px; margin: 2px 0 8px 19px; padding-left: 8px; border-left: 1px solid var(--border-2); }
+  .toc nav .subs button { min-height: 32px; padding: 5px 9px; font-size: 13px; }
+  .toc nav .new { width: 7px; height: 7px; margin-left: auto; border-radius: 50%; background: var(--accent-2); }
+  .content { flex: 1; min-width: 0; overflow-y: auto; padding: 26px 30px 60px 20px; }
+  section { margin-bottom: 26px; }
   h2 { display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 650; margin: 0 0 12px; color: var(--text); }
   h2 :global(svg) { color: var(--accent-2); }
+  h2.title { margin: 2px 0 16px; font-family: var(--font-display); font-size: 20px; font-weight: 700; }
+  .jump { display: flex; align-items: center; gap: 10px; padding: 0; border: none; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  .jump small { font-size: 12px; font-weight: 500; color: var(--muted); }
+  .jump :global(svg:last-child) { color: var(--muted); }
+  .jump:hover small, .jump:hover :global(svg:last-child) { color: var(--text-2); }
   .group { overflow: hidden; }
   .path { width: 280px; height: 32px; font-size: 12.5px; }
   .small { width: 90px; height: 32px; text-align: right; }
@@ -872,9 +880,9 @@
   .seg button:disabled { opacity: 0.4; cursor: not-allowed; }
   .note { display: flex; align-items: center; gap: 8px; padding: 0 18px 12px 64px; margin-top: -4px; font-size: 12.5px; color: var(--muted); }
   .note.err { color: var(--err); }
-  .sab { margin: 4px 18px 14px 64px; padding: 12px 14px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--border); font-size: 12.5px; color: var(--text-2); display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
-  .sab-title { display: flex; align-items: center; gap: 8px; font-weight: 650; color: var(--text); font-size: 13px; }
+  .sab { padding: 14px 18px 16px 46px; font-size: 12.5px; color: var(--text-2); display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
   .sab p { margin: 0; color: var(--muted); line-height: 1.5; }
+  .sab > .btn { max-width: 100%; height: auto; min-height: 30px; padding-block: 5px; white-space: normal; text-align: left; }
   .sab ol { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; line-height: 1.5; }
   .sab-grid { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; align-items: center; margin-top: 6px; }
   .sab-grid > span:nth-child(odd) { color: var(--muted); font-size: 12px; }
@@ -900,7 +908,7 @@
   .brand { display: flex; align-items: center; gap: 16px; }
   .logo-big { width: 56px; height: 56px; border-radius: 16px; display: grid; place-items: center; background: var(--grad-diag); color: #fff; box-shadow: 0 10px 30px -10px rgba(var(--accent-rgb), 0.9); }
   .app-name { font-family: var(--font-display); font-size: 22px; font-weight: 750; }
-  .links { display: flex; gap: 8px; margin-top: 16px; }
+  .links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
   .data-path { display: flex; align-items: center; gap: 6px; margin: 12px 0 0; font-size: 12.5px; overflow-wrap: anywhere; }
   .pw { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 18px; border-top: 1px solid var(--border); }
   .pw-title { width: 100%; font-size: 13.5px; font-weight: 600; }
@@ -928,18 +936,17 @@
   .searching :global(section:not(.hit) .patterns),
   .searching :global(section:not(.hit) .note),
   .searching :global(section:not(.hit) .upd-progress) { display: none; }
-  .searching section.dim { opacity: 1; }
   .embedded .content { padding: 0; overflow: visible; }
   .embedded section { margin-bottom: 18px; }
 
   .single .content { padding-top: 6px; overflow: visible; }
-  .single section { margin-bottom: 0; }
-  .single section > h2 { display: none; }
+  .single section:last-child { margin-bottom: 0; }
   @media (max-width: 720px) {
     .wrap { flex-direction: column; }
     .toc { width: auto; padding: 16px 14px 0; }
     .find { margin-bottom: 10px; }
-    .toc nav { flex-direction: row; overflow-x: auto; gap: 6px; padding-bottom: 10px; scrollbar-width: none; }
+    .toc nav { flex-flow: row wrap; gap: 6px; padding-bottom: 10px; }
+    .subs { flex-flow: row wrap; gap: 6px; order: 1; width: 100%; margin: 4px 0 0; padding: 0; border: none; }
     .toc nav button { flex-shrink: 0; height: 34px; padding: 0 12px; border-radius: 999px; background: var(--panel); border: 1px solid var(--border); white-space: nowrap; }
     .toc nav button.sel { border-color: rgba(var(--accent-rgb), 0.4); }
     h1 { font-size: 23px; }
@@ -949,13 +956,12 @@
     :global(.select.lang) { min-width: 0; width: 100%; }
     .path { width: 100%; }
     .note { padding: 0 14px 12px; }
-    .sab { margin: 4px 14px 14px; }
+    .sab { padding: 12px 14px 14px; }
     .urls { align-items: stretch; width: 100%; }
     .url code { flex: 1; }
     .key { flex: 1; width: auto; min-width: 0; }
     .upd-progress { padding: 0 14px 14px; flex-direction: column; align-items: stretch; gap: 6px; }
     .patterns { padding: 14px; }
     .p-head { flex-direction: column; }
-    .links { flex-wrap: wrap; }
   }
 </style>

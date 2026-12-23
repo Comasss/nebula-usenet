@@ -12,6 +12,7 @@
   import Switch from '../components/Switch.svelte';
   import { ui, saveSettings, ask, toast, d } from '../lib/state.svelte.js';
   import { blankDebrid, debridLabel, kindInfo, usableDebrid, hasNntp } from '../lib/debrid.js';
+  import { openSettings } from '../lib/settingsNav.js';
 
   let editing = $state(null);
   let isNew = $state(false);
@@ -145,7 +146,7 @@
         {:else}
           {t('debridView.defaultNntp')}
         {/if}
-        <button class="link" onclick={() => (ui.view = 'settings')}>{t('common.change')}</button>
+        <button class="link" onclick={() => openSettings('debrid')}>{t('common.change')}</button>
       </span>
     </div>
   {/if}

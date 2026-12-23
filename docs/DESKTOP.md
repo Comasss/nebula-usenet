@@ -4,7 +4,7 @@ The desktop app is the same on Windows, Linux and macOS: the same window, tray i
 
 | File | For | Updates |
 |---|---|---|
-| `Nebula_<version>_linux_x86_64.AppImage` | Any x64 Linux with a desktop (Ubuntu 22.04, Debian 12, Fedora 36 or later) | By itself, from **Settings → Updates** |
+| `Nebula_<version>_linux_x86_64.AppImage` | Any x64 Linux with a desktop (Ubuntu 22.04, Debian 12, Fedora 36 or later) | By itself, from **Settings → About** |
 | `Nebula_<version>_linux_amd64.deb` | Debian, Ubuntu, Linux Mint, Pop!_OS… | Nebula tells you and opens the Release; install the new `.deb` |
 | `Nebula_<version>_macos_universal.dmg` | macOS 11 or later, Apple Silicon and Intel | Nebula tells you and opens the Release; replace the app |
 
@@ -37,7 +37,7 @@ It installs `nebula` with `nebula-par2` and `nebula-7zz` in `/usr/bin`, a menu e
 |---|---|---|
 | Tray icon and menu | Yes (needs a tray: GNOME needs the *AppIndicator* extension, which Ubuntu includes) | Menu bar |
 | Notifications | Yes | Yes (allow them the first time) |
-| Open `.nzb` with Nebula | **Settings → System integration**. Also declared by the `.deb` | Declared by the app: Finder → Get Info → Open with → Nebula → Change All |
+| Open `.nzb` with Nebula | **Settings → General → System**. Also declared by the `.deb` | Declared by the app: Finder → Get Info → Open with → Nebula → Change All |
 | Start with the system | `~/.config/autostart/nebula.desktop` | `~/Library/LaunchAgents/com.nebula.downloader.plist` |
 | Shut down, sleep, hibernate on finish | `systemctl poweroff / suspend / hibernate` (hibernate needs swap set up for it) | Shut down asks System Events (macOS asks for permission once); sleep and hibernate both sleep |
 | Watch the clipboard | Yes (X11, and Wayland through XWayland) | Yes |
@@ -58,7 +58,7 @@ Server passwords, API keys and tokens are encrypted with a key. On Windows that 
 
 ## par2 and 7-Zip
 
-The packages include par2cmdline-turbo and 7-Zip (`7zz`, with RAR support) next to the `nebula` executable. If you'd rather use other ones, set their paths in **Settings → Post-processing**; the rows show which one is being used. Without the bundled ones (building from source), Nebula looks for `par2` and `7zz`/`7z` in the `PATH`.
+The packages include par2cmdline-turbo and 7-Zip (`7zz`, with RAR support) next to the `nebula` executable. If you'd rather use other ones, set their paths in **Settings → Post-processing → Advanced**; the rows show which one is being used. Without the bundled ones (building from source), Nebula looks for `par2` and `7zz`/`7z` in the `PATH`.
 
 ## Building
 

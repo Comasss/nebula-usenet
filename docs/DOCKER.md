@@ -34,7 +34,7 @@ docker compose up -d
 
 Then:
 
-1. In Nebula (`http://<server>:5080`): **Settings → API**, turn on **Enable API** and copy the key. In **Settings → Categories**, create `tv` and `movies`.
+1. In Nebula (`http://<server>:5080`): **Settings → Apps and devices → API**, turn on **Enable API** and copy the key. In **Settings → Downloads → Categories**, create `tv` and `movies`.
 2. In Sonarr (`:8989`) and Radarr (`:7878`): **Settings → Download Clients → + → SABnzbd** with host `nebula` (the service name; or the server's IP), port `5080`, the API key and the category (`tv` or `movies`). Press **Test** and **Save**.
 
 More about the SABnzbd API in [SABNZBD.md](SABNZBD.md).
@@ -47,7 +47,7 @@ More about the SABnzbd API in [SABNZBD.md](SABNZBD.md).
 | `UMASK` | `022` | Permissions of what Nebula creates. `002` lets the group write too (handy if Sonarr runs as another user in the same group). |
 | `TZ` | `Etc/UTC` | Time zone (`Europe/Madrid`, `America/New_York`…). The [scheduler](DOWNLOADING.md#scheduler) and the [quota](DOWNLOADING.md#download-quota-per-server) resets use it. |
 | `NEBULA_PORT` | `5080` | Port inside the container. Usually you change only the host side of `-p`. |
-| `NEBULA_DOWNLOAD_DIR` | `/downloads` | Default download folder, used until you choose another one in **Settings → Folders**. |
+| `NEBULA_DOWNLOAD_DIR` | `/downloads` | Default download folder, used until you choose another one in **Settings → Downloads → Folders**. |
 
 | Volume | What it holds |
 |---|---|

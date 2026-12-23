@@ -2,7 +2,7 @@
 
 Nebula can expose all the Newznab indexers you have configured as **one Newznab indexer**, the same way [NZBHydra2](https://github.com/theotherp/nzbhydra2) does. Sonarr, Radarr, Lidarr, Readarr, Prowlarr, Mylar or any other program that speaks Newznab can then search every indexer at once through Nebula with a single URL and API key.
 
-- One search goes to all your enabled indexers in parallel; results are merged, sorted by date and (if **Settings → Indexer search → Remove duplicates** is on) the same release found on several indexers is returned once.
+- One search goes to all your enabled indexers in parallel; results are merged, sorted by date and (if **Settings → Search → Remove duplicates** is on) the same release found on several indexers is returned once.
 - Download links point to Nebula, which fetches the `.nzb` from the indexer. Your indexers' API keys never leave Nebula.
 - Searches and grabs made through the API count in **Statistics → Indexers** like the ones made in the app.
 - The same server, port and key also speak the **SABnzbd API**, so the same programs can use Nebula as their download client. See [SABNZBD.md](SABNZBD.md).
@@ -10,10 +10,10 @@ Nebula can expose all the Newznab indexers you have configured as **one Newznab 
 ## Turning it on
 
 1. Add at least one indexer in **Indexers** (the API searches the enabled ones).
-2. Open **Settings → API** and turn on **Enable API**. An API key is generated the first time.
+2. Open **Settings → Apps and devices → API** and turn on **Enable API**. An API key is generated the first time.
 3. Copy the address shown there (for example `http://localhost:5077/api`) and the API key.
 
-Options in **Settings → API**:
+Options in **Settings → Apps and devices → API**:
 
 | Option | Default | What it does |
 |---|---|---|

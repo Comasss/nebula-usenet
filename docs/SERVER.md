@@ -19,7 +19,7 @@ Every option can also be given as an environment variable, which is handier in D
 | `--data-dir` | `NEBULA_DATA_DIR` | `/config` in Docker, `~/.config/nebula` elsewhere (`%APPDATA%\Nebula Server` on Windows) | Settings, queue, history, logs, `auth.json` and `secret.key`. |
 | `--port` | `NEBULA_PORT` | `5080` | Port for the interface and the APIs. |
 | `--bind` | `NEBULA_BIND` | `0.0.0.0` | Address to listen on. `127.0.0.1` keeps it to this machine (behind a reverse proxy, for example). |
-| `--download-dir` | `NEBULA_DOWNLOAD_DIR` | `~/Downloads/Nebula` (`/downloads` in Docker) | Default download folder, used until you choose another one in **Settings → Folders**. |
+| `--download-dir` | `NEBULA_DOWNLOAD_DIR` | `~/Downloads/Nebula` (`/downloads` in Docker) | Default download folder, used until you choose another one in **Settings → Downloads → Folders**. |
 
 `nebula-server --help` lists them, and `--version` prints the version. `nebula-server healthcheck` exits with 0 if the server on that port answers `/health` (Docker uses it).
 
@@ -42,11 +42,11 @@ Forgot the password? Stop Nebula, delete `auth.json` and start it again: it asks
 
 Scripts and the [`nebula` command line](CLI.md) can call the interface's commands without a cookie by sending the **admin key** in an `X-Api-Key` header. nebula-server creates it on first start, even before the web user exists, and **Settings → Web account** shows it and can replace it. It can do everything the interface can, including reading your passwords, so keep it to yourself.
 
-The **API key** in **Settings → API** is another one: it only works for the Newznab and SABnzbd APIs. That's the one for Sonarr, Radarr and Prowlarr, which send it in every request and keep it in download links. Up to 1.12 the same key opened everything; scripts that used it need the admin key now.
+The **API key** in **Settings → Apps and devices → API** is another one: it only works for the Newznab and SABnzbd APIs. That's the one for Sonarr, Radarr and Prowlarr, which send it in every request and keep it in download links. Up to 1.12 the same key opened everything; scripts that used it need the admin key now.
 
 ## Sonarr, Radarr and Prowlarr
 
-The [Newznab](API.md) and [SABnzbd](SABNZBD.md) APIs answer on the same port as the interface, at `/api` and `/sabnzbd/api`, with the API key from **Settings → API** (turn on **Enable API** there first). In Sonarr or Radarr add a **SABnzbd** download client with the server's host, port `5080`, an empty URL Base (or `/sabnzbd`) and that key. **Settings → API** shows the exact values.
+The [Newznab](API.md) and [SABnzbd](SABNZBD.md) APIs answer on the same port as the interface, at `/api` and `/sabnzbd/api`, with the API key from **Settings → Apps and devices → API** (turn on **Enable API** there first). In Sonarr or Radarr add a **SABnzbd** download client with the server's host, port `5080`, an empty URL Base (or `/sabnzbd`) and that key. **Settings → Apps and devices → API** shows the exact values.
 
 The app's separate API port (`5077`) isn't used by nebula-server: everything goes through `--port`.
 

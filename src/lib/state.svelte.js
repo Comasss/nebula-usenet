@@ -42,6 +42,9 @@ export const ui = $state({
   // inferior reducida al desplazarse y acceso a los archivos.
   folderPicker: null,
   settingsPage: null,
+  // Ajustes en el ordenador: la categoría o subcategoría abierta (`downloads/folders`), para volver al
+  // mismo sitio después de ir a Servidores, Debrid… Ver settingsNav.js.
+  settingsPath: 'general',
   navCompact: false,
   storage: true,
 });
