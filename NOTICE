@@ -1,0 +1,109 @@
+Nebula Usenet
+Copyright © 2026 Genis
+https://github.com/Comasss/nebula-usenet
+
+Nebula Usenet is free software: you can redistribute it and/or modify it under
+the terms of version 3 of the GNU Affero General Public License, as published
+by the Free Software Foundation. The full text is in the LICENSE file.
+
+It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE. See the license for more details.
+
+
+ADDITIONAL TERMS
+
+Section 7 of the license lets the copyright holder add the terms below. They
+apply to all of Nebula Usenet, except the components by other authors.
+
+1. Author attribution (section 7, paragraph b)
+
+You must preserve the author attribution of Nebula Usenet:
+
+- In the source files that you take from it: the notice at the top of each one.
+
+- If your work has an interactive user interface, in the Appropriate Legal
+  Notices that the interface displays (in Nebula Usenet, Settings > About): this
+  text, with its link.
+
+    Nebula Usenet © 2026 Genis
+    https://github.com/Comasss/nebula-usenet
+
+You can add your own name and notices next to it.
+
+2. Google ML Kit and 7-Zip (additional permission)
+
+If you link or combine Nebula Usenet, or any covered work, with the components
+below (or with modified versions of them), containing parts covered by the terms
+shown for each one, the licensors of Nebula Usenet grant you additional
+permission to convey the resulting work. This includes the official builds,
+which already contain them.
+
+- The Google ML Kit barcode scanning library and the Google libraries that it
+  depends on: ML Kit Terms of Service and Android Software Development Kit
+  License. The Corresponding Source of the resulting work does not have to
+  include the source code of these libraries.
+
+- 7-Zip, with its unRAR code: GNU LGPL and unRAR license restriction.
+
+
+COMPONENTS BY OTHER AUTHORS
+
+These components keep their own licenses, and so do the libraries listed in
+Cargo.lock and package-lock.json.
+
+- 7-Zip, Copyright © Igor Pavlov: GNU LGPL and unRAR license restriction.
+  https://www.7-zip.org
+
+- par2cmdline-turbo: GNU GPL version 2 or later.
+  https://github.com/animetosho/par2cmdline-turbo
+
+- Google ML Kit barcode scanning (only in the Android app): ML Kit Terms of
+  Service. https://developers.google.com/ml-kit/terms
+
+- Icons from Lucide and Feather: ISC and MIT licenses, reproduced below.
+  https://lucide.dev and https://feathericons.com
+
+
+LUCIDE ICONS
+
+ISC License
+
+Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022.
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+
+FEATHER ICONS
+
+The MIT License (MIT)
+
+Copyright (c) 2013-2023 Cole Bemis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

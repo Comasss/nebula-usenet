@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 //! Los ajustes se cambian desde varios sitios a la vez (la app, el navegador, el móvil, el propio
 //! motor): nadie pisa lo que no ha tocado y todos se enteran.
 use nebula_core::bus::{self, Event};

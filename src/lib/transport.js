@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 // Capa de transporte única entre la interfaz y el motor. Toda la interfaz llama al motor con
 // `invoke(comando, args)` y escucha sus eventos con `listen(evento, handler)` desde aquí, nunca
 // directamente desde @tauri-apps/api. El camino se elige al cargar:

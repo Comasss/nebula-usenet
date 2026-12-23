@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 //! Descargas a través de un servicio debrid: envío del NZB, espera y descarga HTTP de los archivos.
 //!
 //! Cada archivo remoto se trocea en fragmentos de `CHUNK` bytes que se piden por rangos con varias

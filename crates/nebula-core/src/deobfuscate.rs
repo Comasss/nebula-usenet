@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 //! Desofuscación: muchos releases llegan con nombres aleatorios ("a8f3c1….mkv" o sin extensión).
 //! 1) Con el `.par2`: cada archivo descrito allí lleva su nombre real y el MD5 de sus primeros
 //!    16 KB; los archivos que coinciden recuperan ese nombre.

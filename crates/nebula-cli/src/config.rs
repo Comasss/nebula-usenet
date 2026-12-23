@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 //! A qué Nebula se conecta la CLI y con qué clave.
 //!
 //! Por orden: `--url`/`--api-key` (o NEBULA_URL/NEBULA_API_KEY), `cli.toml` en la carpeta de

@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only
+     Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE. -->
 <script>
   import Switch from './Switch.svelte';
   import Icon from './Icon.svelte';
@@ -66,11 +68,13 @@
   .srow.wide { flex-wrap: wrap; }
   .srow.wide .control { width: 100%; padding-left: 46px; }
   .srow.wide .control :global(.input) { flex: 1; min-width: 0; }
-  /* Móvil: los controles que no son interruptores (campos, botones) bajan bajo el texto. */
+  /* Móvil: los controles que caben al lado del texto se quedan ahí; los anchos (rutas, listas…) bajan
+     a su propia línea y la ocupan entera. */
   @media (max-width: 720px) {
     .srow { padding: 12px 14px; gap: 12px; }
     .srow.custom { flex-wrap: wrap; }
-    .srow.custom .control { width: 100%; padding-left: 0; justify-content: flex-end; }
+    .srow.custom .text { flex: 1000 1 170px; }
+    .srow.custom .control { flex: 1 0 auto; max-width: 100%; padding-left: 0; justify-content: flex-end; }
     .srow.custom .control :global(.input:not(.small)) { flex: 1; min-width: 0; }
     .srow.custom .control :global(.select) { flex: 1; }
   }

@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only
+     Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE. -->
 <script>
   import { t } from './lib/i18n.svelte.js';
   import { onMount, tick } from 'svelte';
@@ -37,6 +39,7 @@
   import Debrid from './views/Debrid.svelte';
   import Stats from './views/Stats.svelte';
   import { ui, init, queueAdd, toast, d } from './lib/state.svelte.js';
+  import { openPage, pageBack } from './lib/settingsNav.js';
   import RemoteBanner from './components/RemoteBanner.svelte';
   import { remote } from './lib/remote.svelte.js';
   import { ensureLan, usesLan } from './lib/lan.js';
@@ -178,7 +181,7 @@
         else if (ui.viaMenu) ui.viaMenu.resolve(null);
         else if (ui.actionSheet) ui.actionSheet.resolve(null);
         else if (document.querySelector('[role="dialog"], [role="listbox"]')) window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-        else if (ui.view === 'settings' && ui.settingsPage) ui.settingsPage = null;
+        else if (ui.view === 'settings' && ui.settingsPage) pageBack();
         else if (ui.view !== home) ui.view = home;
         else invoke('app_background');
       })
@@ -203,7 +206,7 @@
   const IN_SETTINGS = ['indexers', 'servers', 'debrid', 'logs'];
   $effect(() => {
     if (isMobile && IN_SETTINGS.includes(ui.view)) {
-      ui.settingsPage = ui.view;
+      openPage(ui.view);
       ui.view = 'settings';
     }
   });

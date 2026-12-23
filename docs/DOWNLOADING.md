@@ -4,13 +4,13 @@ Options that decide how Nebula downloads and post-processes, beyond servers and 
 
 | Option | Where | Default |
 |---|---|---|
-| [Check before downloading](#check-before-downloading) | Settings → Connection | Off |
-| [Duplicate downloads](#duplicate-downloads) | Settings → Connection | Add and warn |
-| [Deobfuscate file names](#deobfuscate-file-names) | Settings → Post-processing | On |
-| [Extract while downloading](#extract-while-downloading) | Settings → Post-processing | Off |
+| [Check before downloading](#check-before-downloading) | Settings → Downloads → Queue and speed → Advanced | Off |
+| [Duplicate downloads](#duplicate-downloads) | Settings → Downloads → Queue and speed | Add and warn |
+| [Deobfuscate file names](#deobfuscate-file-names) | Settings → Post-processing → Advanced | On |
+| [Extract while downloading](#extract-while-downloading) | Settings → Post-processing → Advanced | Off |
 | [Fallback passwords](#fallback-passwords) | Settings → Post-processing | None |
 | [Unwanted files](#unwanted-files) | Settings → Post-processing | Warn, with `exe scr com bat cmd lnk vbs msi ps1 jar` |
-| [Scheduler](#scheduler) | Settings → Scheduler | No tasks |
+| [Scheduler](#scheduler) | Settings → Downloads → Queue and speed | No tasks |
 | [Download quota](#download-quota-per-server) | Servers → edit a server | No quota |
 | [Articles per request](#articles-per-request) | Servers → edit a server | 2 |
 

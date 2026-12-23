@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only
+     Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE. -->
 <script module>
   // El periodo elegido se mantiene al cambiar de vista.
   const sel = $state({ range: 'd30', from: '', to: '', tab: null });

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 import { invoke, listen } from './transport.js';
 import { t, setLanguage } from './i18n.svelte.js';
 import { haptic } from './feedback.js';
@@ -39,6 +42,9 @@ export const ui = $state({
   // inferior reducida al desplazarse y acceso a los archivos.
   folderPicker: null,
   settingsPage: null,
+  // Ajustes en el ordenador: la categoría o subcategoría abierta (`downloads/folders`), para volver al
+  // mismo sitio después de ir a Servidores, Debrid… Ver settingsNav.js.
+  settingsPath: 'general',
   navCompact: false,
   storage: true,
 });

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 //! Cuota de descarga por servidor: cuánto se ha bajado de cada uno en el periodo actual
 //! (día, semana o mes, en hora local). Se guarda en `quota.json`, aparte de los ajustes.
 use crate::config::{AppPaths, ServerConfig};

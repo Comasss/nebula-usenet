@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 //! La clave que cifra las contraseñas, en el llavero del sistema: el Llavero en macOS y el
 //! Secret Service (GNOME Keyring, KWallet) en Linux. Si no hay llavero o falla, el motor sigue
 //! usando el archivo `secret.key` de la carpeta de datos.

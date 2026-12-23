@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only
+     Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE. -->
 <script>
   // Ajustes › Al terminar: acciones que se ejecutan cuando una descarga termina, falla o la cola
   // se queda vacía. En Android solo hay notificaciones; la energía, en la app de escritorio.

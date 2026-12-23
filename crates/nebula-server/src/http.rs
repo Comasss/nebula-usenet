@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 //! Rutas HTTP del servidor, todas en un mismo puerto:
 //! - `/` y lo demás: la interfaz (Svelte), embebida en el ejecutable.
 //! - `/api/v1/auth…`: estado del acceso, primer arranque, entrar y salir.

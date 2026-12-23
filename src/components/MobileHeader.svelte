@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only
+     Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE. -->
 <script>
   // Cabecera de la versión móvil: ocupa el lugar de la barra de título y del panel de velocidad
   // de la barra lateral.

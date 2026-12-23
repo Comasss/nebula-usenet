@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only
+     Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE. -->
 <script>
   import { t, th } from '../lib/i18n.svelte.js';
   import { invoke } from '../lib/transport.js';
@@ -10,6 +12,7 @@
   import Switch from '../components/Switch.svelte';
   import { ui, saveSettings, ask, toast, d } from '../lib/state.svelte.js';
   import { blankDebrid, debridLabel, kindInfo, usableDebrid, hasNntp } from '../lib/debrid.js';
+  import { openSettings } from '../lib/settingsNav.js';
 
   let editing = $state(null);
   let isNew = $state(false);
@@ -143,7 +146,7 @@
         {:else}
           {t('debridView.defaultNntp')}
         {/if}
-        <button class="link" onclick={() => (ui.view = 'settings')}>{t('common.change')}</button>
+        <button class="link" onclick={() => openSettings('debrid')}>{t('common.change')}</button>
       </span>
     </div>
   {/if}

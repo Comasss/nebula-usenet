@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 //! Cifrado de las contraseñas y claves que se guardan en config.json (campos `*Enc`).
 //! - Windows: DPAPI, ligado al usuario de Windows.
 //! - Android: base64. config.json vive en la carpeta privada de la app, a la que no llegan

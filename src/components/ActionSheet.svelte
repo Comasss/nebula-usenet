@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only
+     Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE. -->
 <script>
   // Hoja de acciones del móvil: sale desde abajo al mantener pulsada una descarga o al tocar ⋯.
   import { fade, fly } from 'svelte/transition';

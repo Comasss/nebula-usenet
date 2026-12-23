@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 //! Comandos de la interfaz: envoltorios finos sobre el motor (`nebula_core`). La lógica está en
 //! el motor (sobre todo en `facade.rs`) para que la usen igual el servidor y la línea de comandos.
 use crate::os;

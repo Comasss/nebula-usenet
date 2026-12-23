@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 //! Programador: pausar, reanudar o limitar la velocidad a ciertas horas (hora local).
 //! El motor mira cada minuto qué tareas tocan; al arrancar aplica el estado que dejaron las
 //! últimas tareas de la semana, por si Nebula estaba cerrado a esa hora.

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 //! `nebula tui`: la cola de un nebula-server en la terminal, actualizada cada segundo.
 //! Flechas para elegir, p pausa o reanuda la descarga, espacio la cola entera, d la quita y q sale.
 use crate::client::Client;

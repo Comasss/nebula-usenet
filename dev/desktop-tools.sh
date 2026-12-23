@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
+# Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 # Compila par2cmdline-turbo y 7-Zip para la app de escritorio de Linux o macOS y los deja en
 # src-tauri/bin con el nombre que espera Tauri para los "sidecars" (nebula-par2-<triple>,
 # nebula-7zz-<triple>). `tauri build --config src-tauri/tauri.tools.conf.json` los mete en el

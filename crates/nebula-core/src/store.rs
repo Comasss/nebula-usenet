@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 //! Archivos de la carpeta de datos (ajustes, cola, historial…).
 //! - Se escriben enteros en un archivo temporal, se fuerza su paso al disco y se renombran: tras un
 //!   corte de luz queda la versión vieja o la nueva, nunca una a medias.

@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
+# Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 # Compila 7-Zip (7zz) y par2cmdline-turbo para Android (arm64) con el NDK y los deja como
 # bibliotecas nativas del APK: lib7zz.so y libpar2.so. Android solo deja ejecutar programas
 # que estén en la carpeta de bibliotecas de la app, por eso llevan ese nombre.

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 //! Acciones al terminar: lo que se ejecuta cuando una descarga termina, cuando falla o cuando la
 //! cola se queda vacía. Cada acción elige con cuáles de esos tres casos se dispara.
 //! - Notificaciones (Discord, Telegram, ntfy y webhook genérico): en todas las plataformas.

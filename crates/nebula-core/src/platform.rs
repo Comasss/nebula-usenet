@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 //! Lo que el motor le pide al programa que lo aloja y depende de la plataforma: notificaciones,
 //! bandeja, ventanas, apagado, asociación de .nzb… La app Tauri lo implementa para Windows y
 //! Android; sin interfaz propia (servidor, pruebas) basta con `Headless`, que no hace nada.

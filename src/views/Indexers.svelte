@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only
+     Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE. -->
 <script>
   import { t } from '../lib/i18n.svelte.js';
   import { invoke } from '../lib/transport.js';
@@ -14,6 +16,7 @@
   import { isAndroid } from '../lib/platform.js';
   import Rss from './Rss.svelte';
   import DiscoverIndexers from '../components/DiscoverIndexers.svelte';
+  import { openSettings } from '../lib/settingsNav.js';
 
   // En el escritorio, RSS es una pestaña de Indexadores (en Android está en Ajustes).
   let tab = $state('indexers');
@@ -156,7 +159,7 @@
       <Icon name="info" size={16} />
       <span>
         {ui.settings.searchDedup ? t('indexers.dedupOn') : t('indexers.dedupOff')}
-        <button class="link" onclick={() => (ui.view = 'settings')}>{t('common.change')}</button>
+        <button class="link" onclick={() => openSettings('search')}>{t('common.change')}</button>
       </span>
     </div>
   {/if}

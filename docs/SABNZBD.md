@@ -6,16 +6,16 @@ It runs on the same server, port and API key as the [Newznab API](API.md): reque
 
 ## Setting it up
 
-1. In Nebula, open **Settings → API**, turn on **Enable API** and, if Sonarr/Radarr run on another computer, a NAS or in Docker, **Allow connections from the local network**.
-2. In **Settings → Categories**, create the categories the programs will use (`tv` for Sonarr, `movies` for Radarr…). Like in SABnzbd, a category Nebula doesn't know goes to Default, and Sonarr's **Test** warns about it.
+1. In Nebula, open **Settings → Apps and devices → API**, turn on **Enable API** and, if Sonarr/Radarr run on another computer, a NAS or in Docker, **Allow connections from the local network**.
+2. In **Settings → Downloads → Categories**, create the categories the programs will use (`tv` for Sonarr, `movies` for Radarr…). Like in SABnzbd, a category Nebula doesn't know goes to Default, and Sonarr's **Test** warns about it.
 3. In Sonarr or Radarr: **Settings → Download Clients → + → SABnzbd**
 
    | Field | Value |
    |---|---|
-   | Host | `localhost`, or the computer's IP shown in **Settings → API** |
+   | Host | `localhost`, or the computer's IP shown in **Settings → Apps and devices → API** |
    | Port | `5077` (or the port you set) |
    | URL Base | empty (`/sabnzbd` also works) |
-   | API Key | the key from **Settings → API** |
+   | API Key | the key from **Settings → Apps and devices → API** |
    | Category | `tv`, `movies`… (one that exists in Nebula) |
 
    Press **Test**, then **Save**.
@@ -94,10 +94,10 @@ The whole queue reports `Paused` when it's paused, `Downloading` when something 
 - **JSON only.** `output=xml` isn't supported.
 - **`addurl` waits** until Nebula has fetched the `.nzb` (SABnzbd answers first and fetches later). A link that doesn't return an NZB answers `status: false` with the reason.
 - **Speed limit.** Nebula has no "maximum line speed", so `config&name=speedlimit` takes absolute values: `500K`, `2.5M`, `1G`, or a plain number in KB/s. `0`, `100`, `100%` or an empty value remove the limit; other percentages are rejected.
-- **History retention.** `get_config` reports `history_retention_option: "all"`, but Nebula keeps the newest entries up to **Settings → Connection → History limit** (300 by default). Keep it high enough for Sonarr to import before entries are dropped.
+- **History retention.** `get_config` reports `history_retention_option: "all"`, but Nebula keeps the newest entries up to **Settings → Downloads → Queue and speed → Advanced → History entries** (300 by default). Keep it high enough for Sonarr to import before entries are dropped.
 - **Changing the category** of a queued download (`change_cat`) changes its label, not the folder it was going to (SABnzbd moves it).
-- **Not available:** RSS, scheduler, servers, sorters, scripts (the `script` parameter is ignored; use **Settings → On finish**), `addlocalfile`, `switch` (reordering by position; Nebula orders by priority), `get_files`, `shutdown`/`restart`.
-- **Debrid.** Downloads through TorBox or Premiumize appear in the queue like any other; their categories can choose debrid as the method (**Settings → Categories → Download with**).
+- **Not available:** RSS, scheduler, servers, sorters, scripts (the `script` parameter is ignored; use **Settings → Post-processing → On finish**), `addlocalfile`, `switch` (reordering by position; Nebula orders by priority), `get_files`, `shutdown`/`restart`.
+- **Debrid.** Downloads through TorBox or Premiumize appear in the queue like any other; their categories can choose debrid as the method (**Settings → Downloads → Categories → Download with**).
 
 ## Testing it
 

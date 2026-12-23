@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 //! Cliente de la API de nebula-server: `POST /api/v1/invoke/<comando>` con la clave de
 //! administración en `X-Api-Key`, los mismos comandos que usa la interfaz web.
 use crate::{Fail, Res};

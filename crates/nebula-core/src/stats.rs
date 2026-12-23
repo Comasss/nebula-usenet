@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 // Estadísticas de descargas: un registro por NZB terminado (correcto o fallido), con el método usado
 // y los artículos que sirvió cada servidor NNTP. Se guardan aparte del historial para que no se
 // pierdan al limpiarlo ni al llegar a su límite.

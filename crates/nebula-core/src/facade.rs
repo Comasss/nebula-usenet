@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 //! Fachada del motor: lo que piden las interfaces (la app Tauri, el servidor web, la CLI) y no
 //! es una llamada directa a la cola. Así la lógica vive en un solo sitio y los comandos de cada
 //! interfaz se quedan en envoltorios de una línea.

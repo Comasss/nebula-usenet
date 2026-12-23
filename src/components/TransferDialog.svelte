@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only
+     Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE. -->
 <script>
   // Pasar los ajustes a otro dispositivo: QR para enviar o recibir, pegar el código y confirmar.
   import { t } from '../lib/i18n.svelte.js';

@@ -1,4 +1,7 @@
 #!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-only
+# Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 # Arranque del contenedor, con las convenciones de linuxserver.io:
 #   PUID/PGID  usuario y grupo con los que corre Nebula (los dueños de tus carpetas en el NAS)
 #   UMASK      permisos de lo que se crea (022: rwxr-xr-x; 002: también escribe el grupo)

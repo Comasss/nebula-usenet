@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only
+     Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE. -->
 <script>
   // Descarga automática por RSS: reglas, feeds y registro de capturas. En el escritorio es una
   // pestaña de Indexadores; en Android, una página de Ajustes.

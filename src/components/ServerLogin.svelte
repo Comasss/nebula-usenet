@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only
+     Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE. -->
 <script>
   // nebula-server en el navegador: crear el usuario la primera vez o entrar. Se muestra antes
   // que la interfaz; al terminar se recarga la página ya con la sesión abierta.

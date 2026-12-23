@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 //! API compatible con Newznab (como la de NZBHydra2): Sonarr, Radarr, Lidarr, Readarr, Prowlarr…
 //! pueden usar Nebula como un único indexador que busca a la vez en todos los indexadores
 //! configurados. Los enlaces de descarga apuntan a Nebula, que pide el .nzb al indexador

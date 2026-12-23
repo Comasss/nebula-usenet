@@ -4,7 +4,7 @@ Nebula reads the configuration file of SABnzbd (`sabnzbd.ini`) or NZBGet (`nzbge
 
 | From | Where |
 |---|---|
-| [`sabnzbd.ini` or `nzbget.conf`](#importing-a-configuration-file) | Settings → Import, or `nebula import <file>` |
+| [`sabnzbd.ini` or `nzbget.conf`](#importing-a-configuration-file) | Settings → Apps and devices → Import, or `nebula import <file>` |
 | [Prowlarr or NZBHydra2](#indexers-from-prowlarr-or-nzbhydra2) | Indexers → From Prowlarr / NZBHydra2 |
 
 ## Importing a configuration file
@@ -16,7 +16,7 @@ Where to find the file:
 | SABnzbd | `~/.sabnzbd/sabnzbd.ini`, or `/config/sabnzbd.ini` in Docker | `%LOCALAPPDATA%\sabnzbd\sabnzbd.ini` |
 | NZBGet | `~/.nzbget`, `/etc/nzbget.conf`, or `/config/nzbget.conf` in Docker | `nzbget.conf` in NZBGet's folder |
 
-In **Settings → Import**, choose the file. A window shows everything Nebula found, with a switch for each server, category and setting, and one for all the scheduled tasks. Servers and categories you already have appear as **Already exists** and are left alone. Above the list, a note explains whatever can't be imported.
+In **Settings → Apps and devices → Import**, choose the file. A window shows everything Nebula found, with a switch for each server, category and setting, and one for all the scheduled tasks. Servers and categories you already have appear as **Already exists** and are left alone. Above the list, a note explains whatever can't be imported.
 
 From the terminal, against a nebula-server:
 
@@ -39,7 +39,7 @@ A server already exists when it has the same host, port and user. A category alr
 | Options | Pre-check, direct unpack, deobfuscation, PAR2 cleanup, extraction, unwanted extensions and their action, duplicate handling. | Speed limit (`DownloadRate`), PAR2 check, extraction, deleting archives, direct unpack, health check (cancel hopeless downloads), duplicate check. |
 | Scheduler | Pause, resume and speed limit tasks. A percentage limit is turned into KB/s with `bandwidth_max`. | `TaskN.*` with `PauseDownload`, `UnpauseDownload` and `DownloadRate`, one Nebula task per time. |
 
-Settings import as they are, so the folders keep the paths of the machine SABnzbd or NZBGet ran on. Check them in **Settings → Folders** if Nebula runs elsewhere, or in Docker with different volumes.
+Settings import as they are, so the folders keep the paths of the machine SABnzbd or NZBGet ran on. Check them in **Settings → Downloads → Folders** if Nebula runs elsewhere, or in Docker with different volumes.
 
 ### What isn't imported
 
@@ -59,4 +59,4 @@ In **Indexers → From Prowlarr / NZBHydra2**, type the address and API key (in 
 - **Prowlarr**: each Usenet indexer is added on its own, through Prowlarr's Newznab proxy (`http://prowlarr:9696/1/api`), so Nebula shows which one each result comes from. Torrent indexers are left out, and indexers disabled in Prowlarr come in disabled.
 - **NZBHydra2** (or any Newznab address): it's added as a single indexer that searches all of NZBHydra2's.
 
-Indexers with the same address as one you have appear as **Already exists**. The same is also in **Settings → Import**.
+Indexers with the same address as one you have appear as **Already exists**. The same is also in **Settings → Apps and devices → Import**.

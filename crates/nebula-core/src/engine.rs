@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 use crate::config::{write_atomic, AppPaths, ServerConfig, Settings};
 use crate::debrid_job::{DebridJob, DebridPhase, DebridView, SavedDebrid};
 use crate::conns::{unless_stopped, Gate, Rejection};

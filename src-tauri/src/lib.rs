@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 //! App de escritorio (Windows, Linux y macOS) y Android de Nebula: la interfaz Tauri sobre el motor
 //! `nebula-core`. Aquí solo va lo que necesita Tauri: ventanas, bandeja, comandos, eventos y la
 //! integración con cada sistema.

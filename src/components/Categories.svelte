@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only
+     Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE. -->
 <script>
   // Ajustes › Categorías: tv, movies… con su carpeta, método, prioridad, post-procesado y las
   // categorías Newznab que les llegan solas. La Default es fija: son los ajustes globales.

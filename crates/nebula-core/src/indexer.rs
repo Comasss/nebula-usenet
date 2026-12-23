@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 //! Cliente de la API Newznab (búsqueda en indexadores).
 use crate::config::IndexerConfig;
 use serde::Serialize;

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 //! Dónde están par2 y 7-Zip, según la plataforma:
 //! - Windows: los que Nebula lleva dentro y extrae en la carpeta `tools` (`par2.exe`, `7z.exe`).
 //! - Android: van en el APK como bibliotecas nativas (`libpar2.so`, `lib7zz.so`), porque Android

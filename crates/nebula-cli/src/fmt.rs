@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 //! Formato de la salida de texto: tamaños, velocidades, tiempos y tablas alineadas.
 use serde_json::Value;
 

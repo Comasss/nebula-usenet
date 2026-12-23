@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 //! Lo que depende del sistema operativo en la app: Windows (winint.rs), Linux y macOS (unixint.rs)
 //! y Android (android.rs). El motor lo usa a través de `TauriPlatform`.
 use crate::engine::Engine;
