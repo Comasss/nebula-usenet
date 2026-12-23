@@ -11,7 +11,7 @@ Search all your indexers, download over NNTP or debrid, repair and extract autom
 [![Downloads](https://img.shields.io/github/downloads/Comasss/nebula-usenet/total?color=22c3e6)](https://github.com/Comasss/nebula-usenet/releases)
 [![Build](https://img.shields.io/github/actions/workflow/status/Comasss/nebula-usenet/build.yml?branch=main&label=build)](https://github.com/Comasss/nebula-usenet/actions/workflows/build.yml)
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Android%20%7C%20Server-555)
-[![License: PolyForm Noncommercial](https://img.shields.io/badge/license-PolyForm%20Noncommercial-orange)](LICENSE.md)
+[![License: AGPL v3](https://img.shields.io/badge/license-AGPL%20v3-blue)](LICENSE)
 
 [**Download**](https://github.com/Comasss/nebula-usenet/releases/latest) · [Features](#features) · [Screenshots](#screenshots) · [Categories](docs/CATEGORIES.md) · [Newznab API](docs/API.md) · [SABnzbd API](docs/SABNZBD.md) · [Linux & macOS](docs/DESKTOP.md) · [Server](docs/SERVER.md) · [Docker](docs/DOCKER.md) · [CLI](docs/CLI.md) · [Download options](docs/DOWNLOADING.md) · [Moving from SABnzbd/NZBGet](docs/IMPORT.md) · [Benchmarks](docs/BENCHMARKS.md) · [Building](#building)
 
@@ -253,13 +253,22 @@ NEBULA_PROBE=news.server.com:563:ssl cargo test -p nebula-core probe -- --ignore
 
 ## License
 
-Nebula Usenet is source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). You can use it, study it, modify it and share it for any noncommercial purpose (personal use, hobby projects, research, education, charities and public institutions). Selling it, or using it to make money, is not allowed without the author's permission; if you want a commercial license, open an issue.
+Nebula Usenet is free software under the [GNU Affero General Public License v3.0](LICENSE). Copyright © 2026 Genis.
+
+- You can use it, study it, modify it and share it, also commercially.
+- If you distribute it, modified or not, it has to be under the same license and with its source code available.
+- If you modify it and offer it to others over the network (`nebula-server`, for example), they have to be able to get the source code of your version. Put its address in `SOURCE_URL`, in `src/views/Settings.svelte`.
+- Modified versions have to keep the author attribution in **Settings → About**. The exact terms are in [NOTICE](NOTICE), with an exception that lets you distribute builds that include Google ML Kit and 7-Zip.
+
+It comes without any warranty. Versions up to 1.13.0 were published under the PolyForm Noncommercial License 1.0.0. If you need other terms, for example to include it in a closed-source product, open an issue.
 
 ### Third-party licenses
 
-The bundled tools keep their own licenses:
+The components by other authors keep their own licenses:
 
 - 7-Zip © Igor Pavlov — GNU LGPL + unRAR restriction (`src-tauri/bin/7zip-License.txt`).
-- par2cmdline-turbo — GNU GPL v2 (https://github.com/animetosho/par2cmdline-turbo).
+- par2cmdline-turbo — GNU GPL v2 or later (https://github.com/animetosho/par2cmdline-turbo).
+- Google ML Kit barcode scanning — [ML Kit terms](https://developers.google.com/ml-kit/terms). Only in the Android app, to scan QR codes. The scanning happens on the phone, but the library [sends usage metrics to Google](https://developers.google.com/ml-kit/android-data-disclosure), such as the phone model and the app version.
+- Icons from [Lucide](https://lucide.dev) (ISC) and [Feather](https://feathericons.com) (MIT).
 
-They run as separate programs and are extracted to `%LOCALAPPDATA%\Nebula\tools` the first time.
+7-Zip and par2cmdline-turbo run as separate programs. On Windows they are extracted to `%LOCALAPPDATA%\Nebula\tools` the first time.

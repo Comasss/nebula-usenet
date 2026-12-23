@@ -1,4 +1,7 @@
 # syntax=docker/dockerfile:1.7
+# SPDX-License-Identifier: AGPL-3.0-only
+# Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
+
 # nebula-server en un contenedor: la interfaz web, las APIs Newznab/SABnzbd y el motor.
 #   docker build -t nebula .
 #   docker run -d -p 5080:5080 -v ./config:/config -v ./downloads:/downloads nebula
@@ -17,7 +20,8 @@ FROM ${NODE_IMAGE} AS ui
 WORKDIR /src
 COPY package.json package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
-COPY index.html vite.config.js ./
+# LICENSE y NOTICE se leen desde «Acerca de», dentro de la interfaz.
+COPY index.html vite.config.js LICENSE NOTICE ./
 COPY src src
 RUN npm run build
 
@@ -94,4 +98,4 @@ CMD ["nebula-server"]
 LABEL org.opencontainers.image.title="Nebula" \
       org.opencontainers.image.description="Nebula Usenet downloader: web interface, Newznab and SABnzbd APIs" \
       org.opencontainers.image.source="https://github.com/Comasss/nebula-usenet" \
-      org.opencontainers.image.licenses="PolyForm-Noncommercial-1.0.0"
+      org.opencontainers.image.licenses="AGPL-3.0-only"

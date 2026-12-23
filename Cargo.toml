@@ -11,7 +11,7 @@ members = ["crates/nebula-core", "crates/nebula-server", "crates/nebula-cli", "s
 [workspace.package]
 version = "1.13.0"
 authors = ["Genis"]
-license = "PolyForm-Noncommercial-1.0.0"
+license = "AGPL-3.0-only"
 repository = "https://github.com/Comasss/nebula-usenet"
 edition = "2021"
 

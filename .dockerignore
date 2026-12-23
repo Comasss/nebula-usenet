@@ -4,6 +4,8 @@
 !package-lock.json
 !index.html
 !vite.config.js
+!LICENSE
+!NOTICE
 !src/
 !Cargo.toml
 !Cargo.lock
