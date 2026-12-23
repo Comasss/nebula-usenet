@@ -368,6 +368,30 @@ pub async fn local_network(ask: bool) -> Result<bool, String> {
     }
 }
 
+/// Android: si se puede usar la cámara. Si falta el permiso, lo pide y espera la respuesta.
+#[tauri::command]
+pub async fn camera_access() -> Result<bool, String> {
+    #[cfg(target_os = "android")]
+    return crate::android::camera_access().await;
+    #[cfg(not(target_os = "android"))]
+    Ok(false)
+}
+
+/// Android: lee un QR con la cámara y devuelve su texto, o nada si se cancela con `cancel_scan`.
+#[tauri::command]
+pub async fn scan_qr() -> Result<Option<String>, String> {
+    #[cfg(target_os = "android")]
+    return crate::android::scan_qr().await;
+    #[cfg(not(target_os = "android"))]
+    Ok(None)
+}
+
+#[tauri::command]
+pub fn cancel_scan() {
+    #[cfg(target_os = "android")]
+    crate::android::cancel_scan();
+}
+
 /// Android: abre la ficha de Nebula en los ajustes del sistema, donde se cambian sus permisos.
 #[tauri::command]
 pub fn open_app_settings() {

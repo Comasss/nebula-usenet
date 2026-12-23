@@ -150,7 +150,7 @@
     padding: 24px;
     color: #fff;
   }
-  .frame { width: min(70vw, 300px); aspect-ratio: 1; border-radius: 24px; border: 3px solid rgba(255, 255, 255, 0.9); box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.45); }
+  .frame { width: min(70vw, 300px, 50vh); aspect-ratio: 1; border-radius: 24px; border: 3px solid rgba(255, 255, 255, 0.9); box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.45); }
   .scan-layer p { position: relative; margin: 0; text-align: center; font-size: 14px; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8); }
   .scan-layer .btn { position: relative; }
 </style>

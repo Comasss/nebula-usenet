@@ -31,26 +31,19 @@ You must preserve the author attribution of Nebula Usenet:
 
 You can add your own name and notices next to it.
 
-2. Google ML Kit and 7-Zip (additional permission)
+2. 7-Zip (additional permission)
 
-If you link or combine Nebula Usenet, or any covered work, with the components
-below (or with modified versions of them), containing parts covered by the terms
-shown for each one, the licensors of Nebula Usenet grant you additional
-permission to convey the resulting work. This includes the official builds,
-which already contain them.
-
-- The Google ML Kit barcode scanning library and the Google libraries that it
-  depends on: ML Kit Terms of Service and Android Software Development Kit
-  License. The Corresponding Source of the resulting work does not have to
-  include the source code of these libraries.
-
-- 7-Zip, with its unRAR code: GNU LGPL and unRAR license restriction.
+If you link or combine Nebula Usenet, or any covered work, with 7-Zip and its
+unRAR code (or with modified versions of them), containing parts covered by the
+GNU LGPL and the unRAR license restriction, the licensors of Nebula Usenet grant
+you additional permission to convey the resulting work. This includes the
+official builds, which already contain them.
 
 
 COMPONENTS BY OTHER AUTHORS
 
 These components keep their own licenses, and so do the libraries listed in
-Cargo.lock and package-lock.json.
+Cargo.lock, package-lock.json and src-tauri/gen/android/app/build.gradle.kts.
 
 - 7-Zip, Copyright © Igor Pavlov: GNU LGPL and unRAR license restriction.
   https://www.7-zip.org
@@ -58,8 +51,8 @@ Cargo.lock and package-lock.json.
 - par2cmdline-turbo: GNU GPL version 2 or later.
   https://github.com/animetosho/par2cmdline-turbo
 
-- Google ML Kit barcode scanning (only in the Android app): ML Kit Terms of
-  Service. https://developers.google.com/ml-kit/terms
+- zxing-cpp (only in the Android app): Apache License 2.0.
+  https://github.com/zxing-cpp/zxing-cpp
 
 - Icons from Lucide and Feather: ISC and MIT licenses, reproduced below.
   https://lucide.dev and https://feathericons.com

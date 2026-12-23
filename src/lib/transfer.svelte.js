@@ -7,7 +7,6 @@
 // - Recibir: el QR lleva la dirección de este equipo en la Wi-Fi; el móvil lo escanea y envía los suyos.
 // Si no se puede escanear, el código completo se copia y se pega como texto.
 import { invoke, listen } from './transport.js';
-import { scan, cancel, checkPermissions, requestPermissions, Format } from '@tauri-apps/plugin-barcode-scanner';
 import { t, setLanguage } from './i18n.svelte.js';
 import { ui, toast } from './state.svelte.js';
 import { haptic } from './feedback.js';
@@ -198,11 +197,9 @@ export async function copyCode() {
   }
 }
 
-/** Android: escanea con la cámara. La vista de la cámara queda detrás de la interfaz, que se vuelve transparente. */
+/** Android: escanea con la cámara. La imagen queda detrás de la interfaz, que se vuelve transparente. */
 export async function scanCode() {
-  let perm = await checkPermissions().catch(() => 'denied');
-  if (perm !== 'granted') perm = await requestPermissions().catch(() => 'denied');
-  if (perm !== 'granted') {
+  if (!(await invoke('camera_access').catch(() => false))) {
     toast('warn', t('transfer.cameraDenied'));
     return;
   }
@@ -211,9 +208,10 @@ export async function scanCode() {
   document.documentElement.classList.add('scanning');
   let content = null;
   try {
-    content = (await scan({ windowed: true, formats: [Format.QRCode] }))?.content ?? null;
-  } catch {
-    // Cancelado.
+    content = await invoke('scan_qr');
+  } catch (e) {
+    console.error(e);
+    toast('error', t('transfer.cameraError'));
   } finally {
     tr.scanning = false;
     document.documentElement.classList.remove('scanning');
@@ -225,5 +223,5 @@ export async function scanCode() {
 }
 
 export function cancelScan() {
-  cancel().catch(() => {});
+  invoke('cancel_scan').catch(console.error);
 }

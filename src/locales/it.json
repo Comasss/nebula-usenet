@@ -983,7 +983,8 @@
     "fullQr": "Non funziona o non c'è Wi-Fi? Mostra il QR completo",
     "lanQr": "Torna al QR piccolo",
     "fullHint": "Le impostazioni sono dentro il codice: funziona senza Wi-Fi e con versioni di Nebula precedenti alla 1.13. Avvicina la fotocamera per leggerlo bene.",
-    "tryFull": "Se continua a non funzionare, scegli «Mostra il QR completo» sull'altro dispositivo e scansionalo: contiene le impostazioni e non serve il Wi-Fi."
+    "tryFull": "Se continua a non funzionare, scegli «Mostra il QR completo» sull'altro dispositivo e scansionalo: contiene le impostazioni e non serve il Wi-Fi.",
+    "cameraError": "Impossibile aprire la fotocamera. Copia il codice sull'altro dispositivo e incollalo qui."
   },
   "remote": {
     "mobileTitle": "Controlla un PC",

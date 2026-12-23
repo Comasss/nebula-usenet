@@ -78,8 +78,14 @@ private const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
  * Puente entre el motor de Nebula (Rust) y Android. Lo registra src-tauri/src/android.rs y se
  * llama desde allí; la interfaz web no lo usa directamente.
  */
-@TauriPlugin(permissions = [Permission(strings = [LOCAL_NETWORK], alias = "localNetwork")])
+@TauriPlugin(
+  permissions = [
+    Permission(strings = [LOCAL_NETWORK], alias = "localNetwork"),
+    Permission(strings = [Manifest.permission.CAMERA], alias = "camera"),
+  ]
+)
 class NebulaPlugin(private val activity: Activity) : Plugin(activity) {
+  private lateinit var scanner: QrScanner
   private val pendingFiles = mutableListOf<String>()
   private val pendingUrls = mutableListOf<String>()
   private var notificationId = 100
@@ -87,6 +93,7 @@ class NebulaPlugin(private val activity: Activity) : Plugin(activity) {
   private val ctx: Context get() = activity.applicationContext
 
   override fun load(webView: WebView) {
+    scanner = QrScanner(activity, webView)
     KeepAliveService.channels(ctx)
     takeIntent(activity.intent)
   }
@@ -404,6 +411,34 @@ class NebulaPlugin(private val activity: Activity) : Plugin(activity) {
   @PermissionCallback
   fun localNetworkAnswer(invoke: Invoke) {
     invoke.resolve(JSObject().put("granted", hasLocalNetwork()))
+  }
+
+  private fun hasCamera(): Boolean =
+    ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
+  /** Si se puede usar la cámara. Si falta el permiso, lo pide y contesta tras la respuesta. */
+  @Command
+  fun cameraAccess(invoke: Invoke) {
+    if (hasCamera()) invoke.resolve(JSObject().put("granted", true)) else requestPermissionForAlias("camera", invoke, "cameraAnswer")
+  }
+
+  @PermissionCallback
+  fun cameraAnswer(invoke: Invoke) {
+    invoke.resolve(JSObject().put("granted", hasCamera()))
+  }
+
+  /** Lee un QR con la cámara. Contesta con su texto (`content`), o sin nada si se cancela con `cancelScan`. */
+  @Command
+  fun scanQr(invoke: Invoke) {
+    scanner.start { text, error ->
+      if (error != null) invoke.reject(error.message ?: "scanQr") else invoke.resolve(JSObject().put("content", text))
+    }
+  }
+
+  @Command
+  fun cancelScan(invoke: Invoke) {
+    scanner.cancel()
+    invoke.resolve()
   }
 
   /** La ficha de Nebula en los ajustes de Android, donde se cambian sus permisos. */
