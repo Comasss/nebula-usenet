@@ -23,7 +23,8 @@ tokio-native-tls = "0.3"
 native-tls = "0.2"
 bytes = "1"
 futures-util = { version = "0.3", default-features = false }
-roxmltree = "0.20"
+# 0.21.2 en adelante: las anteriores se quedan sin pila con un XML muy anidado.
+roxmltree = "0.21.2"
 crc32fast = "1"
 regex = "1"
 uuid = { version = "1", features = ["v4"] }

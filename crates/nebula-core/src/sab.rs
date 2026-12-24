@@ -42,6 +42,8 @@ pub struct AddOptions {
     pub pp: Option<i32>,
     /// Prioridad -2: se añade en pausa.
     pub paused: bool,
+    /// Contraseña del comprimido.
+    pub password: Option<String>,
 }
 
 /// Lo que la API necesita del motor. `Engine` lo implementa; los tests usan uno simulado.
@@ -143,11 +145,7 @@ pub async fn handle<B: SabBackend>(b: &B, call: &Call<'_>) -> (u16, Value) {
             ok()
         }
         "config" => config(b, call),
-        "change_cat" => {
-            let id = job_id(call.str("value"));
-            let cat = call.str("value2");
-            json!({ "status": b.set_category(id, if cat.is_empty() { DEFAULT } else { cat }) })
-        }
+        "change_cat" => change_cat(b, call),
         "retry" => match b.retry(job_id(call.str("value"))) {
             Ok(id) => json!({ "status": true, "nzo_id": nzo_id(&id) }),
             Err(e) => fail(&e),
@@ -231,6 +229,7 @@ fn add_options(call: &Call<'_>) -> AddOptions {
         priority: prio.filter(|p| (-1..=2).contains(p)),
         pp,
         paused: prio == Some(-2),
+        password: call.get("password").map(str::trim).filter(|p| !p.is_empty()).map(str::to_string),
     }
 }
 
@@ -314,6 +313,27 @@ fn ids(value: &str) -> Vec<String> {
     value.split(',').map(job_id).filter(|s| !s.is_empty()).map(str::to_string).collect()
 }
 
+fn change_cat<B: SabBackend>(b: &B, call: &Call<'_>) -> Value {
+    let cat = match call.str("value2") {
+        "" | "None" => DEFAULT,
+        c => c,
+    };
+    let changed = ids(call.str("value")).iter().filter(|id| b.set_category(id, cat)).count();
+    json!({ "status": changed > 0 })
+}
+
+/// Bytes como los escribe SABnzbd: «1.5 M», sin decimales hasta los KB.
+fn units(bytes: u64) -> String {
+    const TAGS: [&str; 6] = ["", "K", "M", "G", "T", "P"];
+    let (mut v, mut n) = (bytes as f64, 0);
+    while v >= 1024.0 && n < TAGS.len() - 1 {
+        v /= 1024.0;
+        n += 1;
+    }
+    let text = if n > 1 { format!("{:.1} {}", v, TAGS[n]) } else { format!("{:.0} {}", v, TAGS[n]) };
+    text.trim_end().to_string()
+}
+
 fn queue<B: SabBackend>(b: &B, s: &Settings, call: &Call<'_>) -> Value {
     let value = call.str("value");
     match call.str("name").to_ascii_lowercase().as_str() {
@@ -364,10 +384,7 @@ fn queue<B: SabBackend>(b: &B, s: &Settings, call: &Call<'_>) -> Value {
             let pos = b.queue().jobs.iter().filter(|j| !j.status.is_pp()).position(|j| j.id == id).map(|p| p as i64).unwrap_or(-1);
             return json!({ "position": pos });
         }
-        "change_cat" => {
-            let cat = call.str("value2");
-            return json!({ "status": b.set_category(job_id(value), if cat.is_empty() { DEFAULT } else { cat }) });
-        }
+        "change_cat" => return change_cat(b, call),
         _ => {}
     }
     let snap = b.queue();
@@ -429,7 +446,7 @@ fn queue<B: SabBackend>(b: &B, s: &Settings, call: &Call<'_>) -> Value {
         "speedlimit": if snap.speed_limit > 0 { "1" } else { "100" },
         "speedlimit_abs": if snap.speed_limit > 0 { (snap.speed_limit * 1024).to_string() } else { String::new() },
         "kbpersec": format!("{:.2}", snap.speed as f64 / 1024.0),
-        "speed": format!("{} ", crate::util::fmt_bytes(snap.speed)).trim().to_string(),
+        "speed": units(snap.speed),
         "mbleft": mb(left),
         "mb": mb(total),
         "sizeleft": crate::util::fmt_bytes(left),
@@ -465,8 +482,14 @@ fn history<B: SabBackend>(b: &B, _s: &Settings, call: &Call<'_>) -> Value {
             "completed" => list.iter().filter(|h| h.status == "completed").map(|h| h.id.clone()).collect(),
             _ => ids(value),
         };
+        // Lo que está en post-procesado sale aquí, pero para Nebula sigue en la cola.
+        let running: Vec<String> = b.queue().jobs.into_iter().filter(|j| j.status.is_pp()).map(|j| j.id).collect();
         for id in &targets {
-            b.remove_history(id, del);
+            if running.contains(id) {
+                b.remove_job(id, del);
+            } else {
+                b.remove_history(id, del);
+            }
         }
         return ok();
     }
@@ -517,10 +540,22 @@ fn history<B: SabBackend>(b: &B, _s: &Settings, call: &Call<'_>) -> Value {
         })
         .collect();
     let hist = b.history();
-    let mut total_size = 0u64;
+    let today = chrono::Local::now().date_naive();
+    // Total, este mes, esta semana y hoy.
+    let mut sizes = [0u64; 4];
     for h in hist.iter() {
         if h.status == "completed" {
-            total_size += h.size;
+            use chrono::{Datelike, TimeZone};
+            let day = chrono::Local.timestamp_opt(h.completed_at as i64, 0).single().map(|t| t.date_naive());
+            let when = [
+                true,
+                day.is_some_and(|d| (d.year(), d.month()) == (today.year(), today.month())),
+                day.is_some_and(|d| d.iso_week() == today.iso_week()),
+                day == Some(today),
+            ];
+            for (total, _) in sizes.iter_mut().zip(when).filter(|(_, yes)| *yes) {
+                *total += h.size;
+            }
         }
         let failed = h.status != "completed";
         if !keep(&h.name, &h.category, &h.id, failed) {
@@ -532,8 +567,14 @@ fn history<B: SabBackend>(b: &B, _s: &Settings, call: &Call<'_>) -> Value {
             "nzb_name": format!("{}.nzb", h.name),
             "category": cat_name(&h.category),
             "status": if failed { "Failed" } else { "Completed" },
-            "fail_message": if failed { h.error.clone().unwrap_or_else(|| "Failed".into()) } else { String::new() },
-            "storage": if failed { h.work_dir.clone() } else { h.dest.clone() },
+            "fail_message": match (failed, h.disk_full) {
+                (false, _) => String::new(),
+                // Sonarr y Radarr reconocen este texto exacto: avisan y esperan, en vez de dar la
+                // publicación por mala y buscar otra.
+                (true, true) => "Unpacking failed, write error or disk is full?".into(),
+                (true, false) => h.error.clone().unwrap_or_else(|| "Failed".into()),
+            },
+            "storage": storage(h),
             "path": h.work_dir,
             "bytes": h.size,
             "size": crate::util::fmt_bytes(h.size),
@@ -561,13 +602,27 @@ fn history<B: SabBackend>(b: &B, _s: &Settings, call: &Call<'_>) -> Value {
     let page: Vec<Value> = slots.into_iter().skip(start).take(if limit == 0 { usize::MAX } else { limit }).collect();
     json!({ "history": {
         "noofslots": n,
-        "total_size": crate::util::fmt_bytes(total_size),
-        "month_size": "",
-        "week_size": "",
-        "day_size": "",
+        "total_size": units(sizes[0]),
+        "month_size": units(sizes[1]),
+        "week_size": units(sizes[2]),
+        "day_size": units(sizes[3]),
         "ppslots": snap.jobs.iter().filter(|j| j.status.is_pp()).count(),
         "slots": page,
     }})
+}
+
+/// Dónde está lo descargado. Sonarr y Radarr lo importan y después lo borran entero, así que solo puede
+/// ser algo que sea únicamente de esta descarga: nunca la carpeta de la categoría.
+fn storage(h: &HistoryEntry) -> String {
+    if h.status != "completed" {
+        return h.work_dir.clone();
+    }
+    match &h.output {
+        Some(p) => p.clone(),
+        // Descargas de versiones anteriores a la 1.13.3.
+        None if h.options.create_folder => h.dest.clone(),
+        None => String::new(),
+    }
 }
 
 /// `mode=config&name=speedlimit&value=…`. Con sufijo K/M/G es absoluto; Nebula no tiene un
@@ -655,7 +710,9 @@ impl SabBackend for std::sync::Arc<crate::engine::Engine> {
             let req = crate::engine::AddRequest {
                 category: Some(opts.category.clone().unwrap_or_else(|| DEFAULT.to_string())),
                 priority: opts.priority,
-                options: Some(categories::options_for_pp(&settings, pp)),
+                password: opts.password.clone().or(preview.password.clone()),
+                // Con carpeta propia siempre: es lo que Sonarr y Radarr esperan encontrar, y lo que borran.
+                options: Some(crate::engine::JobOptions { create_folder: true, ..categories::options_for_pp(&settings, pp) }),
                 ..crate::engine::AddRequest::with_defaults(&preview, opts.paused || settings.add_paused)
             };
             let name = preview.name.clone();
@@ -959,14 +1016,56 @@ pub(crate) mod tests {
         assert_eq!(run(&b, "mode=queue&apikey=secretkey")["queue"]["status"], "Paused");
         run(&b, "mode=resume&apikey=secretkey");
         assert!(!*b.paused.lock());
-        run(&b, "mode=change_cat&value=a&value2=movies&apikey=secretkey");
-        assert_eq!(b.jobs.lock()[1].category, "movies");
+        assert_eq!(run(&b, "mode=change_cat&value=a,SABnzbd_nzo_b,nope&value2=movies&apikey=secretkey")["status"], true);
+        assert!(b.jobs.lock().iter().all(|j| j.category == "movies"));
+        assert_eq!(run(&b, "mode=change_cat&value=nope&value2=movies&apikey=secretkey")["status"], false);
         let d = run(&b, "mode=queue&name=delete&value=SABnzbd_nzo_a,nope&del_files=1&apikey=secretkey");
         assert_eq!(d["nzo_ids"], json!(["SABnzbd_nzo_a"]));
         assert_eq!(b.removed.lock()[0], ("a".to_string(), true));
         run(&b, "mode=config&name=speedlimit&value=5M&apikey=secretkey");
         assert_eq!(*b.limit.lock(), 5120);
         assert_eq!(run(&b, "mode=queue&apikey=secretkey")["queue"]["speedlimit_abs"], (5120u64 * 1024).to_string());
+    }
+
+    /// Sonarr quita de «historial» algo que se está extrayendo: se cancela de verdad.
+    #[test]
+    fn removing_a_job_in_post_processing() {
+        let b = Fake::new();
+        b.jobs.lock().push(job("a", "A", JobStatus::Extracting, "tv", 0));
+        run(&b, "mode=history&name=delete&value=SABnzbd_nzo_a&del_files=1&apikey=secretkey");
+        assert!(b.jobs.lock().is_empty());
+        assert_eq!(b.removed.lock()[0], ("a".to_string(), true));
+    }
+
+    #[test]
+    fn what_sonarr_may_delete() {
+        let shared = JobOptions { create_folder: false, ..Default::default() };
+        let done = |options: &JobOptions, output: Option<&str>| {
+            storage(&HistoryEntry { dest: "/dl/tv".into(), options: options.clone(), output: output.map(|s| s.into()), ..Default::default() })
+        };
+        assert_eq!(done(&shared, Some("/dl/tv/a.mkv")), "/dl/tv/a.mkv");
+        assert_eq!(done(&JobOptions::default(), Some("/dl/tv/A (2)")), "/dl/tv/A (2)");
+        assert_eq!(done(&JobOptions::default(), None), "/dl/tv");
+        assert_eq!(done(&shared, None), "");
+    }
+
+    #[test]
+    fn a_full_disk_is_not_a_bad_release() {
+        let b = Fake::new();
+        b.hist.lock().push(HistoryEntry { id: "x".into(), status: "failed".into(), error: Some("No cabe".into()), disk_full: true, ..Default::default() });
+        assert_eq!(run(&b, "mode=history&apikey=secretkey")["history"]["slots"][0]["fail_message"], "Unpacking failed, write error or disk is full?");
+    }
+
+    #[test]
+    fn sizes_like_sabnzbd() {
+        assert_eq!((units(0), units(900), units(1536), units(5 * 1024 * 1024 + 300 * 1024)), ("0".into(), "900".into(), "2 K".into(), "5.3 M".into()));
+        let b = Fake::new();
+        let now = crate::util::now_secs();
+        for (at, size) in [(now, 1024 * 1024), (now - 400 * 86_400, 3 * 1024 * 1024)] {
+            b.hist.lock().push(HistoryEntry { status: "completed".into(), size, completed_at: at, ..Default::default() });
+        }
+        let h = run(&b, "mode=history&apikey=secretkey");
+        assert_eq!((&h["history"]["total_size"], &h["history"]["day_size"]), (&json!("4.0 M"), &json!("1.0 M")));
     }
 
     #[test]
@@ -987,10 +1086,11 @@ pub(crate) mod tests {
     fn add_options_from_params() {
         let p = params("cat=tv&priority=-100&pp=2&nzbname=My.Show");
         let o = add_options(&Call { params: &p, files: &[] });
-        assert_eq!(o, AddOptions { name: Some("My.Show".into()), category: Some("tv".into()), priority: None, pp: Some(2), paused: false });
-        let p = params("priority=-2&pp=9");
+        assert_eq!(o, AddOptions { name: Some("My.Show".into()), category: Some("tv".into()), pp: Some(2), ..Default::default() });
+        let p = params("priority=-2&pp=9&password=se%20creta");
         let o = add_options(&Call { params: &p, files: &[] });
         assert!(o.paused && o.priority.is_none() && o.pp.is_none());
+        assert_eq!(o.password.as_deref(), Some("se creta"));
     }
 
     #[test]

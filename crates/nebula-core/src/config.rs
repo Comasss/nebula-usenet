@@ -72,6 +72,8 @@ pub struct ServerConfig {
     pub pipelining: u32,
     /// 0 = máxima prioridad (principal). Los números mayores son servidores de respaldo.
     pub priority: u32,
+    /// Prescindible: si se cae, no se le espera para dar por perdido lo que no tengan los demás.
+    pub optional: bool,
     pub enabled: bool,
     /// Días de retención del servidor (0 = desconocido/ilimitado).
     pub retention_days: u32,
@@ -98,6 +100,7 @@ impl Default for ServerConfig {
             connections: 10,
             pipelining: 2,
             priority: 0,
+            optional: false,
             enabled: true,
             retention_days: 0,
             quota_gb: 0.0,

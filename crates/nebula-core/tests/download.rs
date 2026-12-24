@@ -3,118 +3,10 @@
 
 //! Descargas de extremo a extremo contra un servidor NNTP simulado (`dev/nntp-bench`) que puede
 //! fallar a propósito: el motor de verdad, sin interfaz, desde el NZB hasta el archivo en su carpeta.
+mod common;
+
+use common::*;
 use nebula_core::categories::PRIO_FORCE;
-use nebula_core::config::{AppPaths, ServerConfig, Settings};
-use nebula_core::engine::{AddRequest, Engine, HistoryEntry, JobStatus};
-use nebula_core::Headless;
-use nntp_bench::{Post, Server};
-use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering::SeqCst;
-use std::sync::Arc;
-use std::time::{Duration, Instant};
-
-const PART: usize = 40_000;
-
-/// Contenido que no se comprime ni se repite, siempre el mismo para el mismo tamaño.
-fn noise(len: usize) -> Vec<u8> {
-    let mut x = 0x9E37_79B9_7F4A_7C15u64 ^ len as u64;
-    (0..len)
-        .map(|_| {
-            x ^= x << 13;
-            x ^= x >> 7;
-            x ^= x << 17;
-            (x >> 24) as u8
-        })
-        .collect()
-}
-
-struct Dir(PathBuf);
-
-impl Dir {
-    fn new() -> Self {
-        let d = std::env::temp_dir().join(format!("nebula-e2e-{}", nebula_core::util::new_id()));
-        std::fs::create_dir_all(&d).unwrap();
-        Dir(d)
-    }
-}
-
-impl Drop for Dir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-/// Un servidor simulado escuchando y su configuración.
-async fn server(id: &str) -> (Arc<Server>, ServerConfig) {
-    let s = Server::new("ana", "secreta");
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    tokio::spawn(s.clone().serve(listener));
-    let cfg = ServerConfig {
-        id: id.into(),
-        name: id.into(),
-        host: "127.0.0.1".into(),
-        port,
-        ssl: false,
-        username: "ana".into(),
-        password: "secreta".into(),
-        connections: 5,
-        ..Default::default()
-    };
-    (s, cfg)
-}
-
-fn engine(dir: &Dir, servers: Vec<ServerConfig>, tune: impl FnOnce(&mut Settings)) -> Arc<Engine> {
-    let paths = AppPaths::with(dir.0.join("datos"), dir.0.join("datos").join("tools"));
-    let mut settings = Settings {
-        servers,
-        download_dir: dir.0.join("bajadas").to_string_lossy().into(),
-        timeout_secs: 5,
-        ..Default::default()
-    };
-    tune(&mut settings);
-    let e = Engine::new(Arc::new(Headless), paths, settings);
-    e.start();
-    e
-}
-
-fn add(e: &Arc<Engine>, nzb: &str, tune: impl FnOnce(&mut AddRequest)) -> String {
-    let p = e.register_pending(nzb.as_bytes().to_vec(), "Prueba.nzb", true, "prueba".into()).unwrap();
-    let mut req = AddRequest::with_defaults(&p, false);
-    tune(&mut req);
-    e.add_job(req).unwrap()
-}
-
-async fn until(what: &str, secs: u64, mut ok: impl FnMut() -> bool) {
-    let limit = Instant::now() + Duration::from_secs(secs);
-    while !ok() {
-        assert!(Instant::now() < limit, "no llega: {}", what);
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-}
-
-/// Espera a que acabe (bien o mal) y devuelve su entrada del historial.
-async fn finished(e: &Arc<Engine>, secs: u64) -> HistoryEntry {
-    until("el final de la descarga", secs, || !e.history().is_empty()).await;
-    e.history()[0].clone()
-}
-
-fn read(dir: &Dir, file: &str) -> Vec<u8> {
-    fn find(d: &Path, name: &str) -> Option<PathBuf> {
-        for f in std::fs::read_dir(d).ok()?.flatten() {
-            let p = f.path();
-            if p.is_dir() {
-                if let Some(x) = find(&p, name) {
-                    return Some(x);
-                }
-            } else if f.file_name() == name {
-                return Some(p);
-            }
-        }
-        None
-    }
-    std::fs::read(find(&dir.0.join("bajadas"), file).unwrap_or_else(|| panic!("falta {}", file))).unwrap()
-}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn downloads_with_requests_in_flight() {
@@ -273,6 +165,158 @@ async fn cut_connections_are_reopened() {
     assert!(read(&dir, "a.bin") == data);
 }
 
+/// El principal se cae un rato y al de respaldo le faltan artículos: que no conteste no es que no los
+/// tenga. Se le espera, y al volver los pone él.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_outage_of_the_main_server_loses_nothing() {
+    for (optional, minutes, status) in [(false, 0, "completed"), (true, 0, "failed"), (false, 11, "failed")] {
+        let dir = Dir::new();
+        let (main, cfg) = server("principal").await;
+        let (backup, cfg2) = server("respaldo").await;
+        let data = noise(6_000_000);
+        let post = Post::new(&[("a.mkv".into(), data.clone())], PART);
+        main.publish(&post);
+        backup.publish(&post);
+        backup.missing.lock().unwrap().extend(post.data_ids[90..].iter().cloned());
+        main.delay_ms.store(40, SeqCst);
+        let e = engine(&dir, vec![ServerConfig { optional, ..cfg }, ServerConfig { priority: 1, ..cfg2 }], |s| s.abort_hopeless = false);
+        add(&e, &post.nzb, |_| {});
+        until("los primeros artículos", 10, || main.bodies.load(SeqCst) > 10).await;
+        main.down.store(true, SeqCst);
+        until("la caída", 20, || e.st.lock().servers[0].down_since.is_some()).await;
+        if minutes > 0 {
+            // Lleva caído más de lo que se le espera.
+            let mut st = e.st.lock();
+            st.servers[0].down_since = Instant::now().checked_sub(Duration::from_secs(minutes * 60));
+        }
+        if status == "failed" {
+            assert_eq!(finished(&e, 30).await.status, "failed");
+            continue;
+        }
+        until("lo que tiene el respaldo", 20, || e.st.lock().jobs[0].done_bytes > post.nzb.len() as u64 && backup.active.load(SeqCst) > 0 && e.st.lock().jobs[0].fresh.is_empty()).await;
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        assert_eq!(e.st.lock().jobs[0].failed_segs, 0);
+        main.down.store(false, SeqCst);
+        e.st.lock().servers[0].down_until = Some(Instant::now());
+        assert_eq!(finished(&e, 40).await.status, status);
+        assert!(read(&dir, "a.mkv") == data);
+    }
+}
+
+/// Cambiar los servidores con artículos en vuelo no los da por perdidos.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn editing_the_servers_keeps_what_is_in_flight() {
+    let dir = Dir::new();
+    let (_empty, cfg) = server("vacio").await;
+    let (backup, cfg2) = server("respaldo").await;
+    let data = noise(4_000_000);
+    let post = Post::new(&[("a.mkv".into(), data.clone())], PART);
+    backup.publish(&post);
+    backup.delay_ms.store(400, SeqCst);
+    let cfg2 = ServerConfig { priority: 1, ..cfg2 };
+    let e = engine(&dir, vec![cfg, cfg2.clone()], |s| s.abort_hopeless = false);
+    add(&e, &post.nzb, |_| {});
+    until("el respaldo descargando", 15, || backup.bodies.load(SeqCst) >= 20).await;
+    let mut s = e.settings.read().clone();
+    s.servers = vec![cfg2];
+    e.apply_settings(s).unwrap();
+    let h = finished(&e, 60).await;
+    assert_eq!((h.status.as_str(), h.error.as_deref()), ("completed", None));
+    assert!(read(&dir, "a.mkv") == data);
+}
+
+/// Un servidor que se añade a mitad puede tener lo que ya se daba por perdido.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_server_is_asked_for_what_was_lost() {
+    let dir = Dir::new();
+    let (first, cfg) = server("a").await;
+    let (second, cfg2) = server("b").await;
+    let data = noise(4_000_000);
+    let post = Post::new(&[("a.mkv".into(), data.clone())], PART);
+    first.publish(&post);
+    second.publish(&post);
+    first.missing.lock().unwrap().extend(post.data_ids[..10].iter().cloned());
+    first.delay_ms.store(100, SeqCst);
+    let e = engine(&dir, vec![cfg.clone()], |s| s.abort_hopeless = false);
+    add(&e, &post.nzb, |_| {});
+    until("los perdidos", 15, || e.st.lock().jobs[0].failed_segs == 10).await;
+    let mut s = e.settings.read().clone();
+    s.servers = vec![cfg, ServerConfig { priority: 1, ..cfg2 }];
+    e.apply_settings(s).unwrap();
+    let h = finished(&e, 60).await;
+    assert_eq!((h.status.as_str(), h.error.as_deref()), ("completed", None));
+    assert!(read(&dir, "a.mkv") == data);
+    assert_eq!(second.bodies.load(SeqCst), 10);
+}
+
+/// De ocho conexiones, tres se quedan esperando al abrirse. Las otras cinco siguen a lo suyo.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stuck_connections_do_not_stop_the_rest() {
+    let dir = Dir::new();
+    let (srv, cfg) = server("a").await;
+    let data = noise(24_000_000);
+    let post = Post::new(&[("a.mkv".into(), data.clone())], PART);
+    srv.publish(&post);
+    srv.answers.store(5, SeqCst);
+    srv.delay_ms.store(150, SeqCst);
+    let e = engine(&dir, vec![ServerConfig { connections: 8, pipelining: 1, ..cfg }], |_| {});
+    add(&e, &post.nzb, |_| {});
+    // 600 artículos de 5 en 5 cada 150 ms son 18 s; con la parada de antes, más de un minuto.
+    let mut pauses = 0;
+    let mut last = 0;
+    while e.history().is_empty() {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let now = srv.bodies.load(SeqCst);
+        pauses += (now == last && e.history().is_empty()) as u32;
+        last = now;
+        assert!(pauses < 3, "parada con {} artículos", now);
+    }
+    assert_eq!(e.history()[0].status, "completed");
+    assert!(read(&dir, "a.mkv") == data);
+}
+
+/// La posición que trae un artículo no puede estar en cualquier sitio.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_absurd_position_only_costs_that_article() {
+    let dir = Dir::new();
+    let (srv, cfg) = server("a").await;
+    let data = noise(2_000_000);
+    let post = Post::new(&[("a.mkv".into(), data.clone())], PART);
+    srv.publish(&post);
+    let id = post.data_ids[10].clone();
+    let body = String::from_utf8_lossy(&post.articles[&id][..200]).to_string();
+    let at = body.find("begin=400001").unwrap();
+    let mut bad = post.articles[&id].to_vec();
+    bad.splice(at + 6..at + 12, *b"9223372036854775000");
+    srv.articles.lock().unwrap().insert(id, Arc::from(bad));
+    let e = engine(&dir, vec![cfg], |_| {});
+    add(&e, &post.nzb, |_| {});
+    // Un artículo perdido, no una descarga en pausa que falla cada vez que se reanuda.
+    let h = finished(&e, 20).await;
+    assert_eq!((h.status.as_str(), h.can_retry_extract), ("failed", true));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_low_speed_limit_is_respected() {
+    let l = nebula_core::engine::RateLimiter::default();
+    l.set(1_000_000);
+    let l = Arc::new(l);
+    // 40 conexiones que reciben de golpe 100 KB cada una: son 4 s, y nadie se salta la cola.
+    let start = Instant::now();
+    let all: Vec<_> = (0..40).map(|_| tokio::spawn({ let l = l.clone(); async move { l.acquire(100_000).await } })).collect();
+    for t in all {
+        t.await.unwrap();
+    }
+    let secs = start.elapsed().as_secs_f64();
+    assert!((3.0..5.5).contains(&secs), "{} s", secs);
+    // Con mucha deuda, cambiar el límite suelta a los que esperan.
+    let slow = tokio::spawn({ let l = l.clone(); async move { l.acquire(1_000_000_000).await } });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!slow.is_finished());
+    l.set(0);
+    tokio::time::timeout(Duration::from_secs(2), slow).await.unwrap().unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn precheck_asks_for_many_at_once() {
     let dir = Dir::new();
@@ -380,40 +424,4 @@ async fn a_full_disk_pauses_the_queue() {
         assert_eq!(finished(&e, 30).await.status, "completed");
         assert!(read(&dir, "a.bin") == data);
     }
-}
-
-fn has(tool: &str) -> bool {
-    std::process::Command::new(tool).arg("--help").output().is_ok()
-}
-
-/// El recorrido entero: faltan artículos, se repara con par2, se extrae y se limpia.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn repairs_and_extracts() {
-    let Some(zip) = ["7zz", "7z", "7za"].into_iter().find(|t| has(t)) else { return eprintln!("sin 7-Zip: no se prueba") };
-    if !has("par2") {
-        return eprintln!("sin par2: no se prueba");
-    }
-    let dir = Dir::new();
-    let src = dir.0.join("origen");
-    std::fs::create_dir_all(&src).unwrap();
-    let movie = noise(3_000_000);
-    std::fs::write(src.join("Peli.mkv"), &movie).unwrap();
-    let run = |cmd: &str, args: &[&str]| {
-        let out = std::process::Command::new(cmd).args(args).current_dir(&src).output().unwrap();
-        assert!(out.status.success(), "{} {:?}: {}", cmd, args, String::from_utf8_lossy(&out.stdout));
-    };
-    run(zip, &["a", "-mx0", "-v1000000b", "-pclave", "Peli.7z", "Peli.mkv"]);
-    std::fs::remove_file(src.join("Peli.mkv")).unwrap();
-    run("par2", &["c", "-q", "-r30", "-s40000", "Peli.par2", "Peli.7z.001", "Peli.7z.002", "Peli.7z.003", "Peli.7z.004"]);
-    let post = Post::from_dir(&src, PART).unwrap();
-    let (srv, cfg) = server("a").await;
-    srv.publish(&post);
-    *srv.missing.lock().unwrap() = post.pick(5);
-    let e = engine(&dir, vec![cfg], |_| {});
-    add(&e, &post.nzb, |r| r.password = Some("clave".into()));
-    let h = finished(&e, 120).await;
-    assert_eq!((h.status.as_str(), h.error.as_deref()), ("completed", None));
-    assert!(read(&dir, "Peli.mkv") == movie);
-    let left: Vec<String> = std::fs::read_dir(&h.dest).unwrap().flatten().map(|f| f.file_name().to_string_lossy().to_string()).collect();
-    assert_eq!(left, ["Peli.mkv"]);
 }

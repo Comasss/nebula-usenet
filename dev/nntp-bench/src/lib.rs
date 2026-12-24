@@ -157,6 +157,16 @@ impl std::fmt::Write for Str<'_> {
     }
 }
 
+/// El artículo con unas cuantas letras cambiadas en medio, sin tocar las que tienen un significado.
+fn spoiled(body: &[u8]) -> Vec<u8> {
+    let mut b = body.to_vec();
+    let mid = b.len() / 2;
+    for c in b[mid..].iter_mut().take(300).filter(|c| !matches!(c, b'\r' | b'\n' | b'=' | b'.')) {
+        *c = b'k';
+    }
+    b
+}
+
 /// El servidor: lo que sirve, cómo falla (se puede cambiar en marcha) y lo que ha pasado.
 pub struct Server {
     pub articles: Mutex<HashMap<String, Arc<[u8]>>>,
@@ -175,6 +185,12 @@ pub struct Server {
     pub deaf_while_busy: AtomicBool,
     /// Corta la conexión a mitad de los próximos `n` artículos.
     pub cut_bodies: AtomicUsize,
+    /// Artículos que manda con el contenido cambiado: no cuadran con su CRC.
+    pub corrupt: Mutex<HashSet<String>>,
+    /// Caído: cierra las conexiones que haya y las que lleguen.
+    pub down: AtomicBool,
+    /// Conexiones a las que contesta desde que empezó; con las demás se queda callado.
+    pub answers: AtomicUsize,
 
     pub active: AtomicUsize,
     /// El máximo de conexiones a la vez que ha visto.
@@ -203,6 +219,9 @@ impl Server {
             deny_login: AtomicBool::new(false),
             deaf_while_busy: AtomicBool::new(false),
             cut_bodies: AtomicUsize::new(0),
+            corrupt: Default::default(),
+            down: AtomicBool::new(false),
+            answers: AtomicUsize::new(usize::MAX),
             active: AtomicUsize::new(0),
             peak: AtomicUsize::new(0),
             logins: AtomicUsize::new(0),
@@ -236,6 +255,14 @@ impl Server {
             let _ = sock.set_nodelay(true);
             let me = self.clone();
             tokio::spawn(async move {
+                if me.down.load(Ordering::SeqCst) {
+                    return;
+                }
+                if me.answers.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_err() {
+                    // Se queda abierta y sin decir nada hasta que el cliente se cansa.
+                    let _ = tokio::io::copy(&mut { sock }, &mut tokio::io::sink()).await;
+                    return;
+                }
                 let n = me.active.fetch_add(1, Ordering::SeqCst) + 1;
                 if n > me.max_conns.load(Ordering::SeqCst) {
                     me.refused.fetch_add(1, Ordering::SeqCst);
@@ -283,6 +310,9 @@ impl Server {
         let (mut authed, mut got_user) = (false, String::new());
         while let Some((at, line)) = rx.recv().await {
             self.queued.fetch_max(pending.load(Ordering::SeqCst), Ordering::SeqCst);
+            if self.down.load(Ordering::SeqCst) {
+                return Ok(());
+            }
             let delay = Duration::from_millis(self.delay_ms.load(Ordering::Relaxed));
             if !delay.is_zero() {
                 tokio::time::sleep_until((at + delay).into()).await;
@@ -325,7 +355,11 @@ impl Server {
                             w.write_all(&body[..body.len() / 2]).await?;
                             return w.flush().await;
                         }
-                        w.write_all(&body).await?;
+                        if self.corrupt.lock().unwrap().contains(&id) {
+                            w.write_all(&spoiled(&body)).await?;
+                        } else {
+                            w.write_all(&body).await?;
+                        }
                     }
                     Err(e) => w.write_all(e).await?,
                 }

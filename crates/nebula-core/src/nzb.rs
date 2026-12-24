@@ -58,6 +58,16 @@ pub fn vol_blocks_of(name: &str) -> Option<u32> {
     RE_VOL.captures(name).and_then(|c| c[1].parse().ok())
 }
 
+/// Lo que comparten los nombres de un juego PAR2: `Serie.S01E01.vol07+08.par2` y
+/// `Serie.S01E01.par2` dan `serie.s01e01`.
+pub fn par2_base(name: &str) -> String {
+    let end = RE_VOL.find(name).map(|m| m.start()).unwrap_or_else(|| {
+        let ext = name.len().saturating_sub(5);
+        if name.is_char_boundary(ext) && name[ext..].eq_ignore_ascii_case(".par2") { ext } else { name.len() }
+    });
+    name[..end].to_lowercase()
+}
+
 /// Obtiene el nombre de archivo a partir del "subject" de Usenet.
 pub fn filename_from_subject(subject: &str) -> String {
     if let Some(c) = RE_QUOTED.captures(subject) {
@@ -96,12 +106,20 @@ pub fn fingerprint(nzb: &Nzb) -> String {
     h.iter().take(12).map(|b| format!("{:02x}", b)).collect()
 }
 
+/// Lo que puede ocupar un NZB descomprimido. El de una subida de varios TB no llega a 200 MB, y sin
+/// límite uno hecho a propósito, de pocos KB, llenaría la memoria.
+const MAX_NZB: u64 = 512 * 1024 * 1024;
+
 pub fn maybe_gunzip(data: &[u8]) -> Result<Vec<u8>, String> {
     if data.len() > 2 && data[0] == 0x1f && data[1] == 0x8b {
         let mut out = Vec::new();
         flate2::read::GzDecoder::new(data)
+            .take(MAX_NZB + 1)
             .read_to_end(&mut out)
             .map_err(|e| t!("nzb.gzCorrupt", error = e))?;
+        if out.len() as u64 > MAX_NZB {
+            return Err(t!("nzb.tooBig"));
+        }
         Ok(out)
     } else {
         Ok(data.to_vec())
@@ -288,5 +306,24 @@ mod tests {
         assert!(vol.is_recovery_vol());
         assert!(named.is_recovery_vol());
         assert!(!data.is_recovery_vol());
+    }
+
+    #[test]
+    fn par2_names_of_the_same_set() {
+        for n in ["Serie.S01E01.par2", "Serie.S01E01.vol07+08.par2", "serie.s01e01.VOL000-01.PAR2"] {
+            assert_eq!(par2_base(n), "serie.s01e01");
+        }
+        assert_eq!(par2_base("Canción.par2"), "canción");
+        assert_eq!(par2_base("ñ"), "ñ");
+        assert_ne!(par2_base("a.vol0+1.par2"), par2_base("b.par2"));
+    }
+
+    /// Miles de etiquetas una dentro de otra agotaban la pila y cerraban el proceso.
+    #[test]
+    fn a_deeply_nested_nzb_is_an_error() {
+        for tag in ["segments", "head"] {
+            let xml = format!("<nzb>{}{}</nzb>", format!("<{}>", tag).repeat(200_000), format!("</{}>", tag).repeat(200_000));
+            assert!(parse(xml.as_bytes()).is_err());
+        }
     }
 }

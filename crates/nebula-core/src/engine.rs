@@ -4,16 +4,19 @@
 use crate::config::{write_atomic, AppPaths, ServerConfig, Settings};
 use crate::debrid_job::{DebridJob, DebridPhase, DebridView, SavedDebrid};
 use crate::conns::{unless_stopped, Gate, Rejection};
+use crate::disk::OutFile;
 use crate::nntp::{NntpConn, NntpError};
 use crate::nzb::{self, Nzb};
+use crate::par2::SetId;
+use crate::postproc::{Damage, Delivered, Failure, Moving};
 use crate::stats::{self, IndexerEvent, ServerUse, StatRecord};
 use crate::util::{self, Speedo};
 use crate::yenc::YencDecoder;
 use crate::{lerror, linfo, lwarn};
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, VecDeque};
-use std::fs::{File, OpenOptions};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -66,7 +69,10 @@ pub struct Segment {
 }
 
 pub struct JobFile {
+    /// Cómo se llama en la carpeta temporal.
     pub name: String,
+    /// Cómo lo llama el NZB: es lo que tienen en común los volúmenes de un mismo juego PAR2.
+    pub subject: String,
     pub bytes: u64,
     pub segments: Vec<Segment>,
     pub done_bytes: u64,
@@ -81,9 +87,17 @@ pub struct JobFile {
     pub vol_blocks: u32,
     pub complete: bool,
     pub yenc_name: Option<String>,
-    pub handle: Option<Arc<File>>,
+    pub handle: Option<Arc<OutFile>>,
     /// Id del archivo en el servicio debrid (descargas debrid).
     pub remote: Option<String>,
+    /// Artículos descargados que se sabe que están en el disco, como se guardan en la cola.
+    pub synced: String,
+}
+
+impl JobFile {
+    fn done_bits(&self) -> String {
+        bits_to_hex(self.segments.iter().map(|s| s.state == SegState::Done))
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize, Debug)]
@@ -196,12 +210,34 @@ pub struct JobExt {
     pub unpacked: Vec<String>,
     /// Hay una extracción directa en marcha.
     pub unpacking: bool,
-    /// Archivos comprimidos ya intentados (bien o mal) y lo que dejaron los que salieron bien.
+    /// Archivos comprimidos ya intentados, bien o mal.
     pub unpack_tried: Vec<String>,
-    pub unpack_out: Vec<PathBuf>,
-    /// Ya se verificó y se han bajado los bloques PAR2 que faltaban: al volver, se repara directamente
-    /// (`par2 r` verifica de todas formas) en vez de leerlo todo una vez más con `par2 v`.
-    pub repair_next: bool,
+    /// Juegos PAR2 ya verificados o reparados.
+    pub verified: Vec<SetId>,
+    /// Juegos ya verificados para los que se han bajado los bloques que faltaban: al volver se reparan
+    /// directamente (`par2 r` verifica de todas formas) en vez de leerlo todo una vez más con `par2 v`.
+    pub repair_next: Vec<SetId>,
+    /// par2 ya ha podido cambiar nombres en la carpeta temporal.
+    pub touched: bool,
+    /// Ya se han vuelto a bajar una vez los archivos que habían desaparecido de la carpeta temporal.
+    pub redone: bool,
+    /// Archivos que se están cerrando (y quizá cambiando de nombre). Hasta que no acaban, no se empieza
+    /// con el post-procesado.
+    pub closing: u32,
+    /// Archivos escritos desde la última vez que se guardó la cola.
+    pub unsynced: HashSet<usize>,
+    /// La entrega al destino ya ha empezado.
+    pub moving: Option<Moving>,
+    /// Entregar lo que se pueda de una descarga dañada.
+    pub salvage: bool,
+}
+
+/// Lo que queda por hacer con un archivo cuyo último artículo acaba de llegar.
+struct Closing {
+    fi: usize,
+    out: Option<Arc<OutFile>>,
+    /// Cambio de nombre pendiente (de, a).
+    rename: Option<(PathBuf, String)>,
 }
 
 impl Job {
@@ -229,6 +265,7 @@ impl Job {
                 let held = is_vol || (!use_par2 && f.is_par2());
                 JobFile {
                     name: f.filename.clone(),
+                    subject: f.filename.clone(),
                     bytes: f.bytes,
                     segments: f
                         .segments
@@ -253,13 +290,15 @@ impl Job {
                     yenc_name: None,
                     handle: None,
                     remote: None,
+                    synced: String::new(),
                 }
             })
             .collect();
-        // Sin par2 principal: se usa el volumen más pequeño como índice.
-        if use_par2 && !has_main_par2 {
-            if let Some(f) = files.iter_mut().filter(|f| f.held).min_by_key(|f| f.bytes) {
-                f.held = false;
+        // Sin par2 principal: se usa el volumen más pequeño como índice. Con varios juegos, el de cada uno.
+        if use_par2 {
+            let with_index: HashSet<String> = files.iter().filter(|f| f.is_par2 && !f.is_vol).map(|f| nzb::par2_base(&f.subject)).collect();
+            for i in smallest_vols(&files, |f| !with_index.contains(&nzb::par2_base(&f.subject)), !has_main_par2) {
+                files[i].held = false;
             }
         }
         let mut job = Job {
@@ -396,6 +435,50 @@ impl Job {
         }
     }
 
+    /// Vuelve a intentar los artículos que se daban por perdidos.
+    fn revive_failed(&mut self) {
+        for (fi, f) in self.files.iter_mut().enumerate().filter(|(_, f)| f.failed_segs > 0) {
+            for (si, s) in f.segments.iter_mut().enumerate().filter(|(_, s)| s.state == SegState::Failed) {
+                s.state = SegState::Pending;
+                s.attempts = 0;
+                f.failed_bytes -= s.bytes;
+                f.failed_segs -= 1;
+                f.remaining += 1;
+                f.complete = false;
+                if !f.held {
+                    self.failed_bytes -= s.bytes;
+                    self.failed_segs -= 1;
+                    self.remaining += 1;
+                    self.retry.push((fi as u32, si as u32));
+                }
+            }
+        }
+    }
+
+    /// Pone en la cola un archivo que estaba en reserva.
+    fn release(&mut self, fi: usize) {
+        let f = &mut self.files[fi];
+        f.held = false;
+        self.total_bytes += f.bytes;
+        self.remaining += f.remaining;
+        for (si, s) in f.segments.iter().enumerate() {
+            if s.state == SegState::Pending {
+                self.fresh.push_back((fi as u32, si as u32));
+            }
+        }
+    }
+
+    /// Vuelve a pedir lo que ya constaba como descargado de un archivo, porque ya no está en el disco.
+    fn redo_file(&mut self, fi: usize) {
+        let f = &mut self.files[fi];
+        f.synced.clear();
+        for s in f.segments.iter_mut().filter(|s| matches!(s.state, SegState::Done | SegState::Failed)) {
+            s.state = SegState::Pending;
+            s.tried = 0;
+            s.attempts = 0;
+        }
+    }
+
     /// Recalcula contadores y la cola de segmentos a partir del estado de cada segmento.
     pub(crate) fn recount(&mut self) {
         self.live_bytes = 0;
@@ -445,7 +528,7 @@ impl Job {
 
     /// Ya no queda nada por descargar (en debrid, solo cuando los archivos del servicio están en el PC).
     pub(crate) fn download_done(&self) -> bool {
-        self.remaining == 0 && self.debrid.as_ref().map_or(true, |d| d.phase == DebridPhase::Fetch && !self.files.is_empty())
+        self.remaining == 0 && self.x.closing == 0 && self.debrid.as_ref().map_or(true, |d| d.phase == DebridPhase::Fetch && !self.files.is_empty())
     }
 
     fn take(&mut self, fi: u32, si: u32) -> Task {
@@ -475,6 +558,14 @@ impl Job {
         t
     }
 
+    /// Deja sin descargar los archivos con una extensión no deseada.
+    fn hold(&mut self, unwanted: &[String]) {
+        for f in self.files.iter_mut().filter(|f| util::has_extension(&f.name, unwanted)) {
+            f.held = true;
+        }
+        self.recount();
+    }
+
     /// Prepara la precomprobación de todos los artículos que faltan por descargar.
     pub(crate) fn start_check(&mut self) {
         self.x.check.clear();
@@ -494,6 +585,11 @@ impl Job {
         self.x.checking = self.x.check_total > 0;
     }
 
+    /// ¿Toca empezar a extraer mientras se descarga el resto?
+    fn wants_unpack(&self) -> bool {
+        !self.x.unpacking && self.remaining > 0 && self.x.closing == 0 && self.options.extract && self.status.is_download() && self.ready_archive().is_some()
+    }
+
     /// Un archivo comprimido con todos sus volúmenes descargados sin errores y aún sin extraer.
     fn ready_archive(&self) -> Option<crate::postproc::ArchiveSet> {
         let files: Vec<(PathBuf, u64)> = self.files.iter().filter(|f| !f.is_par2).map(|f| (self.work_dir.join(&f.name), f.bytes)).collect();
@@ -508,7 +604,15 @@ impl Job {
 
     /// La precomprobación ya sabe que el trabajo no se podrá completar.
     fn check_hopeless(&self) -> bool {
-        self.failed_bytes > 0 && (self.is_hopeless() || !self.files.iter().any(|f| f.is_par2))
+        if self.failed_bytes == 0 {
+            return false;
+        }
+        if self.options.par2 && self.files.iter().any(|f| f.is_par2) {
+            return self.is_hopeless();
+        }
+        // Sin PAR2 cualquier hueco se queda, pero que falte un .nfo no importa.
+        let data: u64 = self.files.iter().filter(|f| !f.is_par2 && !f.held).map(|f| f.bytes).sum();
+        self.damaged().iter().any(|d| !crate::postproc::accessory(&d.name, d.bytes, data, 100))
     }
 
     pub(crate) fn seg_done(&mut self, fi: usize, bytes: u64) {
@@ -517,9 +621,7 @@ impl Job {
         f.remaining = f.remaining.saturating_sub(1);
         self.done_bytes += bytes;
         self.remaining = self.remaining.saturating_sub(1);
-        if f.remaining == 0 {
-            self.finish_file(fi);
-        }
+        self.x.unsynced.insert(fi);
     }
 
     fn seg_failed(&mut self, fi: usize, bytes: u64) {
@@ -530,28 +632,31 @@ impl Job {
         self.failed_bytes += bytes;
         self.failed_segs += 1;
         self.remaining = self.remaining.saturating_sub(1);
-        if f.remaining == 0 {
-            self.finish_file(fi);
-        }
     }
 
-    fn finish_file(&mut self, fi: usize) {
-        let work_dir = self.work_dir.clone();
+    /// Si al archivo ya no le falta ningún artículo, lo que hay que hacer con él fuera del cerrojo
+    /// (ver `Engine::close_file`).
+    fn finish_file(&mut self, fi: usize) -> Option<Closing> {
         let f = &mut self.files[fi];
-        f.handle = None;
+        if f.remaining > 0 || f.complete {
+            return None;
+        }
         f.complete = true;
-        if let Some(yn) = f.yenc_name.clone() {
-            let yn = util::sanitize_filename(&yn);
+        let out = f.handle.take();
+        let mut rename = None;
+        if let Some(yn) = f.yenc_name.as_deref().filter(|n| !n.trim().is_empty()) {
+            let yn = util::sanitize_filename(yn);
             // Si yEnc trae un nombre ofuscado y el NZB uno bueno, se queda el del NZB.
             let worse = util::looks_obfuscated(&yn) && !util::looks_obfuscated(&f.name);
-            if !yn.is_empty() && yn != f.name && !worse {
-                let from = work_dir.join(&f.name);
-                let to = work_dir.join(&yn);
-                if from.exists() && !to.exists() && std::fs::rename(&from, &to).is_ok() {
-                    f.name = yn;
-                }
+            if yn != f.name && !worse {
+                rename = Some((self.work_dir.join(&f.name), yn));
             }
         }
+        if out.is_none() && rename.is_none() {
+            return None;
+        }
+        self.x.closing += 1;
+        Some(Closing { fi, out, rename })
     }
 
     /// Estimación rápida: ¿faltan más datos de los que el PAR2 disponible puede reparar?
@@ -565,8 +670,28 @@ impl Job {
             .filter(|f| f.is_vol)
             .map(|f| f.bytes.saturating_sub(f.failed_bytes))
             .sum();
-        let data_failed: u64 = self.files.iter().filter(|f| !f.is_par2).map(|f| f.failed_bytes).sum();
-        data_failed > capacity
+        self.data_failed() > capacity
+    }
+
+    fn data_failed(&self) -> u64 {
+        self.files.iter().filter(|f| !f.is_par2).map(|f| f.failed_bytes).sum()
+    }
+
+    /// Sin PAR2 no hay reparación, pero un vídeo con algún hueco aún se puede ver: solo se deja a medias
+    /// si falta más de una vigésima parte.
+    fn too_much_lost(&self) -> bool {
+        let data: u64 = self.files.iter().filter(|f| !f.is_par2 && !f.held).map(|f| f.bytes).sum();
+        let repairable = self.options.par2 && self.files.iter().any(|f| f.is_par2);
+        !repairable && self.data_failed() * 20 > data
+    }
+
+    /// Archivos con artículos que faltan o que han llegado mal.
+    fn damaged(&self) -> Vec<Damage> {
+        self.files
+            .iter()
+            .filter(|f| !f.held && !f.is_par2 && f.failed_segs > 0)
+            .map(|f| Damage { name: f.name.clone(), bytes: f.bytes, articles: f.failed_segs })
+            .collect()
     }
 
     fn view(&self) -> JobView {
@@ -632,13 +757,71 @@ impl Job {
         }
     }
 
+    /// Dónde quedará, mientras no se ha entregado.
     fn final_dir(&self) -> PathBuf {
-        if self.options.create_folder {
-            self.dest_dir.join(util::sanitize_filename(&self.name))
-        } else {
-            self.dest_dir.clone()
+        match &self.x.moving {
+            Some(m) => m.to.clone(),
+            None if self.options.create_folder => self.dest_dir.join(util::sanitize_filename(&self.name)),
+            None => self.dest_dir.clone(),
         }
     }
+
+    /// Aplica lo que ya estaba descargado cuando se guardó.
+    fn restore_files(&mut self, saved: &[SavedFile]) {
+        if saved.len() != self.files.len() {
+            return;
+        }
+        for (f, sf) in self.files.iter_mut().zip(saved) {
+            let n = f.segments.len();
+            let (done, failed) = (hex_to_bits(&sf.done, n), hex_to_bits(&sf.failed, n));
+            for (i, s) in f.segments.iter_mut().enumerate() {
+                if done[i] {
+                    s.state = SegState::Done;
+                } else if failed[i] {
+                    s.state = SegState::Failed;
+                }
+            }
+            f.name = sf.name.clone();
+            f.held = sf.held;
+            f.synced = sf.done.clone();
+        }
+        self.recount();
+    }
+
+    /// Con `trust` a falso, de lo escrito hace un momento solo consta lo que ya está seguro en el disco.
+    fn saved_files(&self, trust: bool) -> Vec<SavedFile> {
+        self.files
+            .iter()
+            .enumerate()
+            .map(|(fi, f)| SavedFile {
+                name: f.name.clone(),
+                held: f.held,
+                done: if trust || !self.x.unsynced.contains(&fi) { f.done_bits() } else { f.synced.clone() },
+                failed: bits_to_hex(f.segments.iter().map(|s| s.state == SegState::Failed)),
+                remote: f.remote.clone(),
+                bytes: f.bytes,
+            })
+            .collect()
+    }
+}
+
+/// El volumen PAR2 más pequeño, de los que están en reserva, de cada juego que cumpla `want`. Los que
+/// tienen un nombre aleatorio no dicen de qué juego son: con `unnamed` se elige uno de todos ellos.
+fn smallest_vols(files: &[JobFile], want: impl Fn(&JobFile) -> bool, unnamed: bool) -> Vec<usize> {
+    let mut best: HashMap<String, usize> = HashMap::new();
+    for (i, f) in files.iter().enumerate().filter(|(_, f)| f.held && f.is_vol) {
+        let set = match f.vol_blocks {
+            0 if unnamed => String::new(),
+            0 => continue,
+            _ if want(f) => nzb::par2_base(&f.subject),
+            _ => continue,
+        };
+        let b = best.entry(set).or_insert(i);
+        if f.bytes < files[*b].bytes {
+            *b = i;
+        }
+    }
+    best.into_values().collect()
 }
 
 pub struct Task {
@@ -650,6 +833,18 @@ pub struct Task {
     /// Solo comprobar que existe (STAT), sin descargarlo.
     pub stat: bool,
 }
+
+/// Dónde va lo que ha llegado.
+enum Slot {
+    File(Arc<OutFile>),
+    /// El trabajo ya no está en la cola.
+    Gone,
+    /// El artículo dice que va en un sitio imposible.
+    Bad,
+}
+
+/// Lo que puede traer un artículo. Los normales no llegan a 1 MB.
+const MAX_ARTICLE: u64 = 16 * 1024 * 1024;
 
 pub enum Outcome {
     Ok { crc_ok: bool },
@@ -675,6 +870,12 @@ pub struct ServerRt {
     pub gate: Arc<Gate>,
     pub fails: u32,
     pub down_until: Option<Instant>,
+    /// Desde cuándo no se consigue entrar.
+    pub down_since: Option<Instant>,
+    /// Última vez que ha contestado a algo.
+    last_answer: Option<Instant>,
+    /// Si se cae, no se le espera.
+    optional: bool,
     /// El último intento de entrar fue rechazado (se vuelve a probar en `down_until`).
     pub auth_failed: bool,
     auth_tries: u32,
@@ -687,9 +888,23 @@ pub struct ServerRt {
     pub quota_hit: bool,
 }
 
+/// Cuánto se espera a un servidor caído antes de dar por perdido lo que solo le falta por contestar a él.
+const GIVE_UP: Duration = Duration::from_secs(10 * 60);
+
 impl ServerRt {
     fn available(&self, now: Instant) -> bool {
         !self.quota_hit && self.down_until.map_or(true, |t| now >= t)
+    }
+
+    /// ¿Hay que preguntarle antes de dar un artículo por perdido? No a los que se han quedado sin cuota,
+    /// ni a los que llevan demasiado caídos (o caídos sin más, si son opcionales).
+    fn counts(&self, now: Instant) -> bool {
+        !self.quota_hit && self.down_since.is_none_or(|t| !self.optional && now.duration_since(t) < GIVE_UP)
+    }
+
+    fn down(&mut self, now: Instant, wait: Duration) {
+        self.down_until = Some(now + wait);
+        self.down_since.get_or_insert(now);
     }
 }
 
@@ -726,6 +941,25 @@ pub struct HistoryEntry {
     pub category: String,
     /// Huella del NZB (para reconocer descargas repetidas).
     pub fingerprint: String,
+    /// Lo que hay en el destino que es solo de esta descarga: su carpeta o su archivo principal.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
+    /// Falló porque no cabía en el disco: la descarga está bien.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub disk_full: bool,
+    /// Lo descargado no sirve: al reintentar se baja todo otra vez.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub bad_data: bool,
+    /// La entrega al destino que se quedó a medias.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub moving: Option<Moving>,
+}
+
+impl HistoryEntry {
+    /// Carpeta provisional en la que se estaba preparando la entrega.
+    fn staging(&self) -> PathBuf {
+        crate::postproc::staging_dir(Path::new(&self.dest_dir), Path::new(&self.work_dir))
+    }
 }
 
 impl Default for HistoryEntry {
@@ -755,6 +989,10 @@ impl Default for HistoryEntry {
             indexer: None,
             category: crate::categories::default_name(),
             fingerprint: String::new(),
+            output: None,
+            disk_full: false,
+            bad_data: false,
+            moving: None,
         }
     }
 }
@@ -961,6 +1199,8 @@ struct SavedJob {
     #[serde(default)]
     debrid: Option<SavedDebrid>,
     #[serde(default)]
+    warning: Option<String>,
+    #[serde(default)]
     stats_id: Option<String>,
     #[serde(default)]
     servers: Vec<ServerUse>,
@@ -980,6 +1220,14 @@ struct SavedJob {
     fingerprint: String,
     #[serde(default)]
     unpacked: Vec<String>,
+    #[serde(default)]
+    touched: bool,
+    #[serde(default)]
+    redone: bool,
+    #[serde(default)]
+    salvage: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    moving: Option<Moving>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -992,6 +1240,19 @@ struct SavedFile {
     remote: Option<String>,
     #[serde(default)]
     bytes: u64,
+}
+
+/// Lo descargado de un trabajo que ha fallado. Va junto a su NZB y no en el historial, que se lee entero
+/// cada vez que se enseña.
+#[derive(Serialize, Deserialize)]
+struct SavedParts {
+    files: Vec<SavedFile>,
+    #[serde(default)]
+    touched: bool,
+}
+
+fn parts_file(nzb: &Path) -> PathBuf {
+    nzb.with_extension("parts.json")
 }
 
 fn bits_to_hex(bits: impl Iterator<Item = bool>) -> String {
@@ -1025,37 +1286,47 @@ fn hex_to_bits(s: &str, len: usize) -> Vec<bool> {
 
 pub struct RateLimiter {
     limit: AtomicU64,
-    state: Mutex<(f64, Instant)>,
+    /// Bytes de saldo (negativo = se deben), desde cuándo y cuántas veces ha cambiado el límite.
+    state: Mutex<(f64, Instant, u64)>,
+}
+
+impl Default for RateLimiter {
+    fn default() -> Self {
+        Self { limit: AtomicU64::new(0), state: Mutex::new((0.0, Instant::now(), 0)) }
+    }
 }
 
 impl RateLimiter {
-    fn new() -> Self {
-        Self { limit: AtomicU64::new(0), state: Mutex::new((0.0, Instant::now())) }
-    }
     pub fn set(&self, bytes_per_sec: u64) {
         self.limit.store(bytes_per_sec, Ordering::Relaxed);
-        *self.state.lock() = (0.0, Instant::now());
+        let mut s = self.state.lock();
+        *s = (0.0, Instant::now(), s.2 + 1);
     }
+
+    /// Apunta `n` bytes recibidos y espera lo que haga falta para no pasar del límite. Sin tope: con
+    /// muchas conexiones y un límite bajo, a cada una le toca esperar minutos. Si mientras tanto cambia
+    /// el límite, deja de esperar.
     pub async fn acquire(&self, n: u64) {
         let lim = self.limit.load(Ordering::Relaxed);
         if lim == 0 {
             return;
         }
-        let wait = {
+        let (until, turn) = {
             let mut s = self.state.lock();
             let now = Instant::now();
-            let elapsed = now.duration_since(s.1).as_secs_f64();
+            s.0 = (s.0 + now.duration_since(s.1).as_secs_f64() * lim as f64).min(lim as f64 * 0.5) - n as f64;
             s.1 = now;
-            s.0 = (s.0 + elapsed * lim as f64).min(lim as f64 * 0.5);
-            s.0 -= n as f64;
-            if s.0 < 0.0 {
-                Some(Duration::from_secs_f64((-s.0 / lim as f64).min(30.0)))
-            } else {
-                None
+            if s.0 >= 0.0 {
+                return;
             }
+            (now + Duration::from_secs_f64((-s.0 / lim as f64).min(86_400.0)), s.2)
         };
-        if let Some(w) = wait {
-            tokio::time::sleep(w).await;
+        loop {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() || self.state.lock().2 != turn {
+                return;
+            }
+            tokio::time::sleep(left.min(Duration::from_millis(500))).await;
         }
     }
 }
@@ -1137,13 +1408,24 @@ fn pin_index(servers: &[ServerRt], job: &Job) -> Option<usize> {
     servers.iter().position(|r| r.id == id).filter(|i| *i < 64)
 }
 
+fn mask(servers: &[ServerRt], which: impl Fn(&ServerRt) -> bool) -> u64 {
+    servers.iter().enumerate().filter(|(_, r)| which(r)).fold(0u64, |m, (i, _)| m | (1 << i))
+}
+
 fn avail_mask(servers: &[ServerRt]) -> u64 {
     let now = Instant::now();
-    servers
-        .iter()
-        .enumerate()
-        .filter(|(_, r)| r.available(now))
-        .fold(0u64, |m, (i, _)| m | (1 << i))
+    mask(servers, |r| r.available(now))
+}
+
+/// Servidores que tienen que decir que no tienen un artículo para darlo por perdido. Que uno no conteste
+/// durante un rato no es que no lo tenga. 0 = ahora mismo no se puede decidir nada.
+fn needed_mask(servers: &[ServerRt], job: &Job) -> u64 {
+    // Un trabajo limitado a un servidor solo depende de él.
+    if let Some(p) = pin_index(servers, job) {
+        return 1u64 << p;
+    }
+    let now = Instant::now();
+    mask(servers, |r| r.counts(now))
 }
 
 /// (máscara disponibles, máscara de servidores con más prioridad, ¿es del nivel principal?)
@@ -1198,7 +1480,7 @@ pub(crate) fn queue_position(jobs: &[Job], priority: i32, top: bool) -> usize {
 
 impl Engine {
     pub fn new(platform: Arc<dyn Platform>, paths: AppPaths, settings: Settings) -> Arc<Self> {
-        let limiter = RateLimiter::new();
+        let limiter = RateLimiter::default();
         limiter.set(settings.speed_limit_kbps * 1024);
         Arc::new_cyclic(|this| Engine {
             this: this.clone(),
@@ -1319,6 +1601,9 @@ impl Engine {
                         gate: Gate::new(max_conns, s.pipelining.clamp(1, 20), before),
                         fails: 0,
                         down_until: None,
+                        down_since: None,
+                        last_answer: None,
+                        optional: s.optional,
                         auth_failed: false,
                         auth_tries: 0,
                         last_error: None,
@@ -1334,14 +1619,17 @@ impl Engine {
             for r in st.servers.iter_mut() {
                 r.quota_hit = r.quota > 0 && st.quota.get(&r.id).is_some_and(|u| u.used >= r.quota);
             }
-            // Los índices de servidor han podido cambiar: reiniciar los intentos.
+            // Los índices de servidor han podido cambiar: reiniciar los intentos, también los de lo que
+            // está en vuelo, que vuelve a la cola al cerrarse su conexión.
             for job in st.jobs.iter_mut() {
-                for f in job.files.iter_mut() {
-                    for s in f.segments.iter_mut() {
-                        if s.state == SegState::Pending {
-                            s.tried = 0;
-                        }
-                    }
+                for s in job.files.iter_mut().flat_map(|f| f.segments.iter_mut()) {
+                    s.tried = 0;
+                }
+            }
+            // Un servidor que antes no estaba puede tener lo que ya se daba por perdido.
+            if !old.is_empty() && st.servers.iter().any(|r| !old.contains_key(&r.id)) {
+                for job in st.jobs.iter_mut().filter(|j| j.status.is_download() && j.debrid.is_none()) {
+                    job.revive_failed();
                 }
             }
         }
@@ -1445,12 +1733,18 @@ impl Engine {
         let mut hopeless = None;
         let mut quota_hit = None;
         let mut unpack = None;
+        let closing;
         {
             let mut guard = self.st.lock();
             let st = &mut *guard;
             let mut counted = None;
             if !stale {
                 if let Some(r) = st.servers.get_mut(s) {
+                    if matches!(outcome, Outcome::Ok { .. } | Outcome::Missing) {
+                        // Está vivo: los fallos de antes, de esta u otra conexión, ya no cuentan.
+                        r.last_answer = Some(Instant::now());
+                        r.fails = 0;
+                    }
                     match outcome {
                         Outcome::Ok { .. } => {
                             r.articles_ok += 1;
@@ -1474,45 +1768,43 @@ impl Engine {
                     }
                 }
             }
-            let avail = avail_mask(&st.servers);
             let Some(job) = st.jobs.iter_mut().find(|j| j.id == t.job_id) else { return };
-            let avail = match pin_index(&st.servers, job) {
-                Some(p) => 1u64 << p,
-                None => avail,
-            };
+            let needed = needed_mask(&st.servers, job);
             if let (Some(ok), Some(r)) = (counted, st.servers.get(s)) {
                 stats::count(&mut job.server_use, &r.id, &r.name, ok, t.bytes);
             }
             let fi = t.file as usize;
             let si = t.seg as usize;
-            let bit = if s < 64 { 1u64 << s } else { 0 };
+            // Con los servidores cambiados, `s` puede ser ya otro.
+            let bit = if s < 64 && !stale { 1u64 << s } else { 0 };
             let seg = &mut job.files[fi].segments[si];
             if seg.state != SegState::Active {
                 return;
             }
+            let nobody_left = |tried: u64| needed != 0 && tried & needed == needed;
             enum Next {
                 Done,
                 Failed,
                 Requeue,
             }
             let next = match outcome {
-                Outcome::Ok { crc_ok } => {
-                    if !crc_ok {
-                        seg.tried |= bit;
-                        if seg.tried & avail != avail {
-                            lwarn!("{}", t!("log.badCrc", id = t.message_id));
-                            Next::Requeue
-                        } else {
-                            Next::Done
-                        }
+                Outcome::Ok { crc_ok: true } => Next::Done,
+                Outcome::Ok { crc_ok: false } => {
+                    seg.tried |= bit;
+                    if nobody_left(seg.tried) {
+                        // Ninguno lo tiene bien. Lo que ha llegado se queda en el archivo, pero cuenta como
+                        // dañado: que lo arregle el PAR2 o que se sepa.
+                        lwarn!("{}", t!("log.badCrcAll", id = t.message_id));
+                        Next::Failed
                     } else {
-                        Next::Done
+                        lwarn!("{}", t!("log.badCrc", id = t.message_id));
+                        Next::Requeue
                     }
                 }
                 Outcome::Missing => {
                     seg.tried |= bit;
                     seg.attempts = 0;
-                    if avail != 0 && seg.tried & avail == avail {
+                    if nobody_left(seg.tried) {
                         Next::Failed
                     } else {
                         Next::Requeue
@@ -1524,7 +1816,7 @@ impl Engine {
                         seg.tried |= bit;
                         seg.attempts = 0;
                     }
-                    if avail != 0 && seg.tried & avail == avail {
+                    if nobody_left(seg.tried) {
                         Next::Failed
                     } else {
                         Next::Requeue
@@ -1532,7 +1824,7 @@ impl Engine {
                 }
                 Outcome::Returned => Next::Requeue,
             };
-            let was_complete = job.files[fi].complete;
+            let lost = matches!(next, Next::Failed);
             match next {
                 Next::Done => {
                     job.files[fi].segments[si].state = SegState::Done;
@@ -1547,14 +1839,16 @@ impl Engine {
                     job.retry.push((t.file, t.seg));
                 }
             }
-            if !was_complete && job.files[fi].complete && direct_unpack && !job.x.unpacking && job.remaining > 0 && job.options.extract && job.ready_archive().is_some() {
+            let was_complete = job.files[fi].complete;
+            closing = job.finish_file(fi);
+            if closing.is_none() && !was_complete && job.files[fi].complete && direct_unpack && job.wants_unpack() {
                 job.x.unpacking = true;
                 unpack = Some(job.id.clone());
             }
             if job.status.is_download() {
-                if abort_hopeless && job.is_hopeless() {
-                    hopeless = Some(job.id.clone());
-                } else if job.remaining == 0 {
+                if abort_hopeless && lost && (job.is_hopeless() || job.too_much_lost()) {
+                    hopeless = Some((job.id.clone(), job.options.par2 && job.files.iter().any(|f| f.is_par2)));
+                } else if job.download_done() {
                     job.status = JobStatus::Verifying;
                     job.post = Some(PostInfo { stage: "waiting".into(), ..Default::default() });
                     start_pp = Some(job.id.clone());
@@ -1565,23 +1859,90 @@ impl Engine {
         if matches!(outcome, Outcome::Returned) {
             self.work.notify_one();
         }
-        if let Some(id) = unpack {
-            let e = self.clone();
-            crate::rt::spawn(async move { crate::postproc::direct_unpack(e, id).await });
-        }
         if let Some(name) = quota_hit {
             lwarn!("{}", t!("log.quotaReached", name = name));
             self.toast("info", t!("toast.quotaReached", name = name));
             self.work.notify_waiters();
         }
-        if let Some(id) = hopeless {
-            let msg = t!("err.hopeless");
+        if let Some(id) = unpack {
+            let e = self.clone();
+            crate::rt::spawn(async move { crate::postproc::direct_unpack(e, id).await });
+        }
+        if let Some((id, par2)) = hopeless {
+            if let Some(c) = closing.and_then(|c| c.out) {
+                c.close();
+            }
             lerror!("{}", t!("log.hopeless", id = id));
-            self.fail_job(&id, msg, "download", false);
+            self.fail_job(&id, Failure::new("download", if par2 { t!("err.hopeless") } else { t!("err.hopelessNoPar2") }));
+            return;
+        }
+        if let Some(c) = closing {
+            self.close_file(&t.job_id, c);
         }
         if let Some(id) = start_pp {
             self.start_pp(id);
         }
+    }
+
+    /// Cierra un archivo ya descargado y le pone el nombre que traía yEnc. Se hace sin el cerrojo del
+    /// estado porque puede tardar (una carpeta de red); el trabajo no pasa al post-procesado hasta que acaba.
+    fn close_file(self: &Arc<Self>, id: &str, c: Closing) {
+        if let Some(out) = &c.out {
+            out.close();
+        }
+        let renamed = c.rename.and_then(|(from, name)| {
+            let to = from.with_file_name(&name);
+            (util::exists(&from) && !util::exists(&to) && std::fs::rename(&from, &to).is_ok()).then_some(name)
+        });
+        let direct_unpack = self.settings.read().direct_unpack;
+        let (mut start_pp, mut unpack) = (false, false);
+        {
+            let mut st = self.st.lock();
+            let Some(job) = st.jobs.iter_mut().find(|j| j.id == id) else { return };
+            if let Some(name) = renamed {
+                job.files[c.fi].name = name;
+            }
+            job.x.closing = job.x.closing.saturating_sub(1);
+            if direct_unpack && job.wants_unpack() {
+                job.x.unpacking = true;
+                unpack = true;
+            }
+            if job.status.is_download() && !job.x.checking && job.download_done() {
+                job.status = JobStatus::Verifying;
+                job.post = Some(PostInfo { stage: "waiting".into(), ..Default::default() });
+                start_pp = true;
+            }
+        }
+        if unpack {
+            let (e, id) = (self.clone(), id.to_string());
+            crate::rt::spawn(async move { crate::postproc::direct_unpack(e, id).await });
+        }
+        if start_pp {
+            self.start_pp(id.to_string());
+        }
+    }
+
+    /// Al abrir un archivo a medias, lo descargado antes ya no estaba: se vuelve a pedir.
+    pub fn file_lost(&self, id: &str, fi: usize) {
+        let mut st = self.st.lock();
+        let Some(job) = st.jobs.iter_mut().find(|j| j.id == id) else { return };
+        lwarn!("{}", t!("log.fileLost", name = job.name, file = job.files[fi].name));
+        job.files[fi].synced.clear();
+        let done: Vec<usize> = (0..job.files[fi].segments.len()).filter(|&i| job.files[fi].segments[i].state == SegState::Done).collect();
+        for si in done {
+            let s = &mut job.files[fi].segments[si];
+            s.state = SegState::Pending;
+            s.tried = 0;
+            let bytes = s.bytes;
+            let f = &mut job.files[fi];
+            f.done_bytes -= bytes;
+            f.remaining += 1;
+            job.done_bytes -= bytes;
+            job.remaining += 1;
+            job.retry.push((fi as u32, si as u32));
+        }
+        drop(st);
+        self.work.notify_waiters();
     }
 
     /// Resultado de un STAT de la precomprobación: `Some(existe)` o `None` si no se pudo preguntar.
@@ -1591,20 +1952,16 @@ impl Engine {
         let verdict = {
             let mut guard = self.st.lock();
             let st = &mut *guard;
-            let avail = avail_mask(&st.servers);
-            if found == Some(false) {
-                if let Some(r) = st.servers.get_mut(s) {
-                    r.articles_missing += 1;
-                }
+            if let (Some(found), Some(r)) = (found, st.servers.get_mut(s)) {
+                r.last_answer = Some(Instant::now());
+                r.fails = 0;
+                r.articles_missing += !found as u64;
             }
             let Some(job) = st.jobs.iter_mut().find(|j| j.id == t.job_id) else { return };
             if !job.x.checking {
                 return;
             }
-            let avail = match pin_index(&st.servers, job) {
-                Some(p) => 1u64 << p,
-                None => avail,
-            };
+            let needed = needed_mask(&st.servers, job);
             let (fi, si) = (t.file as usize, t.seg as usize);
             let bit = if s < 64 { 1u64 << s } else { 0 };
             let seg = &mut job.files[fi].segments[si];
@@ -1612,7 +1969,7 @@ impl Engine {
                 Some(true) => job.x.check_done += 1,
                 Some(false) => {
                     seg.tried |= bit;
-                    if avail != 0 && seg.tried & avail == avail {
+                    if needed != 0 && seg.tried & needed == needed {
                         seg.state = SegState::Failed;
                         job.seg_failed(fi, t.bytes);
                         job.x.check_done += 1;
@@ -1654,7 +2011,7 @@ impl Engine {
             let pp = {
                 let mut st = self.st.lock();
                 match st.jobs.iter_mut().find(|j| j.id == id) {
-                    Some(job) if job.remaining == 0 && job.status.is_download() => {
+                    Some(job) if job.download_done() && job.status.is_download() => {
                         job.status = JobStatus::Verifying;
                         job.post = Some(PostInfo { stage: "waiting".into(), ..Default::default() });
                         true
@@ -1668,7 +2025,7 @@ impl Engine {
             self.work.notify_waiters();
         } else {
             lerror!("{}", t!("log.precheckFailed", name = name, n = missing));
-            self.fail_job(&id, t!("err.precheckFailed", n = missing), "download", false);
+            self.fail_job(&id, Failure::new("download", t!("err.precheckFailed", n = missing)));
         }
     }
 
@@ -1755,15 +2112,15 @@ impl Engine {
     fn run_schedule(self: &Arc<Self>) {
         let now = chrono::Local::now().naive_local();
         let minute = now.and_utc().timestamp() / 60;
-        {
+        let last = {
             let mut st = self.st.lock();
             if st.sched_minute == Some(minute) {
                 return;
             }
-            st.sched_minute = Some(minute);
-        }
+            st.sched_minute.replace(minute)
+        };
         let rules = self.settings.read().schedule.clone();
-        for r in crate::schedule::due(&rules, now) {
+        for r in crate::schedule::due_since(&rules, last, now) {
             match r.action.as_str() {
                 "pause" => {
                     linfo!("{}", t!("log.schedPause"));
@@ -1781,37 +2138,34 @@ impl Engine {
         }
     }
 
-    pub fn file_handle(&self, t: &Task, dec: &YencDecoder) -> std::io::Result<Option<Arc<File>>> {
-        // Se conserva el tipo de error: si es que no queda sitio, se para la cola entera.
-        let context = |e: std::io::Error, msg: String| std::io::Error::new(e.kind(), msg);
+    /// Dónde escribir un artículo ya decodificado. No toca el disco: de eso se encarga su hilo.
+    fn out_file(&self, t: &Task, dec: &YencDecoder) -> Slot {
         let mut st = self.st.lock();
-        let Some(job) = st.jobs.iter_mut().find(|j| j.id == t.job_id) else { return Ok(None) };
-        let work_dir = job.work_dir.clone();
-        let f = &mut job.files[t.file as usize];
-        if f.yenc_name.is_none() {
-            f.yenc_name = dec.name.clone();
+        let Some(job) = st.jobs.iter_mut().find(|j| j.id == t.job_id) else { return Slot::Gone };
+        let fi = t.file as usize;
+        let f = &job.files[fi];
+        // La posición y el tamaño los pone quien hizo la publicación. Con uno absurdo, el disco falla y la
+        // descarga se para una y otra vez; así solo se pierde ese artículo.
+        let max = f.bytes.saturating_mul(2).max(f.segments.len() as u64 * MAX_ARTICLE);
+        if dec.offset().saturating_add(dec.data.len() as u64) > max {
+            return Slot::Bad;
         }
+        let real = f.yenc_name.clone().or_else(|| dec.name.clone());
         if let Some(h) = &f.handle {
-            return Ok(Some(h.clone()));
+            return Slot::File(h.clone());
         }
-        std::fs::create_dir_all(&work_dir)
-            .map_err(|e| { let msg = t!("err.createTemp", path = work_dir.display(), error = e); context(e, msg) })?;
-        let path = work_dir.join(&f.name);
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&path)
-            .map_err(|e| { let msg = t!("err.create", path = path.display(), error = e); context(e, msg) })?;
-        if let Some(sz) = dec.total_size {
-            if file.metadata().map(|m| m.len()).unwrap_or(0) < sz {
-                let _ = file.set_len(sz);
-            }
-        }
-        let h = Arc::new(file);
-        f.handle = Some(h.clone());
-        Ok(Some(h))
+        // Si Nebula se cerró de golpe justo después de ponerle el nombre definitivo, sigue con ese.
+        let renamed = real.as_deref().map(util::sanitize_filename).filter(|n| *n != f.name && !job.files.iter().any(|x| x.name == *n));
+        let out = OutFile::new(
+            job.work_dir.join(&f.name),
+            renamed.map(|n| job.work_dir.join(n)),
+            dec.total_size.filter(|&s| s <= max).unwrap_or(0),
+            f.done_bytes > 0,
+        );
+        let f = &mut job.files[fi];
+        f.yenc_name = real;
+        f.handle = Some(out.clone());
+        Slot::File(out)
     }
 
     pub fn write_error(self: &Arc<Self>, t: &Task, s: usize, gen: u64, err: std::io::Error) {
@@ -1833,14 +2187,22 @@ impl Engine {
             let msg = t!("err.diskWrite", error = err);
             lerror!("{}", msg);
             let mut st = self.st.lock();
+            let mut first = false;
             if let Some(job) = st.jobs.iter_mut().find(|j| j.id == t.job_id) {
-                if job.status.is_download() {
+                first = job.status.is_download();
+                if first {
                     job.status = JobStatus::Paused;
                     job.error = Some(msg.clone());
                 }
+                // Al reanudar se abren otra vez: si el disco se ha desconectado, los de ahora ya no sirven.
+                for f in job.files.iter_mut() {
+                    f.handle = None;
+                }
             }
             drop(st);
-            self.toast("error", msg);
+            if first {
+                self.toast("error", msg);
+            }
         }
     }
 
@@ -1856,13 +2218,25 @@ impl Engine {
     }
 
     pub fn server_ok(&self, s: usize) {
+        let now = Instant::now();
         let mut st = self.st.lock();
+        // Si no funcionaba ninguno, lo que ha vuelto es la conexión a internet: a los demás se les prueba
+        // ya, y el tiempo que se les espera empieza ahora.
+        let back = st.servers.iter().all(|r| r.down_since.is_some());
+        if back {
+            for r in st.servers.iter_mut().filter(|r| !r.auth_failed) {
+                r.down_until = None;
+                r.down_since = Some(now);
+            }
+        }
         if let Some(r) = st.servers.get_mut(s) {
             if r.last_error.is_some() {
                 linfo!("{}", t!("log.reconnected", name = r.name));
             }
             r.fails = 0;
             r.down_until = None;
+            r.down_since = None;
+            r.last_answer = Some(now);
             r.last_error = None;
             r.auth_failed = false;
             r.auth_tries = 0;
@@ -1877,6 +2251,7 @@ impl Engine {
         }
         let msg = e.message();
         let now = Instant::now();
+        let alive = self.timeout() + Duration::from_secs(5);
         let mut toast = None;
         {
             let mut st = self.st.lock();
@@ -1889,6 +2264,16 @@ impl Engine {
                 return Duration::from_secs(1);
             }
             let changed = r.last_error.as_deref() != Some(msg.as_str());
+            // Una conexión que no se abre no dice nada del servidor si por las demás está llegando algo.
+            // Esta espera un poco antes de volver a probar, y las otras siguen.
+            let healthy = r.counters.connected.load(Ordering::Relaxed) > 0 && r.last_answer.is_some_and(|t| now.duration_since(t) < alive);
+            if healthy && rejected.is_none() {
+                if changed {
+                    lwarn!("{}: {}", r.name, msg);
+                    r.last_error = Some(msg);
+                }
+                return Duration::from_secs(10);
+            }
             r.last_error = Some(msg.clone());
             r.fails += 1;
             match e {
@@ -1902,7 +2287,7 @@ impl Engine {
                     // vez más espaciado, que insistir con una contraseña mala bloquea la cuenta.
                     let mins = [1, 5, 15, 30][(r.auth_tries as usize).min(3)];
                     r.auth_tries += 1;
-                    r.down_until = Some(now + Duration::from_secs(mins * 60));
+                    r.down(now, Duration::from_secs(mins * 60));
                     linfo!("{}", t!("log.authRetry", name = r.name, n = mins));
                 }
                 NntpError::TooMany(_) => {
@@ -1913,7 +2298,8 @@ impl Engine {
                         lwarn!("{}: {}", r.name, msg);
                     }
                     if r.fails >= 4 {
-                        r.down_until = Some(now + Duration::from_secs((15u64 << r.fails.min(5)).min(300)));
+                        let secs = (15u64 << r.fails.min(5)).min(300);
+                        r.down(now, Duration::from_secs(secs));
                     }
                 }
                 _ => {
@@ -1927,7 +2313,7 @@ impl Engine {
                     }
                     if r.fails >= 3 {
                         let secs = (10u64 << (r.fails - 3).min(5)).min(300);
-                        r.down_until = Some(now + Duration::from_secs(secs));
+                        r.down(now, Duration::from_secs(secs));
                         if fails <= 3 {
                             toast = Some(t!("toast.cantConnect", name = r.name, error = msg));
                         }
@@ -2044,15 +2430,11 @@ impl Engine {
         self.st.lock().pending.remove(token);
     }
 
+    /// Carpeta temporal de un trabajo. Lleva su id: dos descargas con el mismo nombre no la comparten.
     fn work_dir_for(&self, dest: &Path, name: &str, id: &str) -> PathBuf {
         let inc = self.settings.read().incomplete_dir.trim().to_string();
-        let base = if inc.is_empty() { dest.join("_incompleto") } else { PathBuf::from(inc) };
-        let dir = base.join(name);
-        if dir.exists() {
-            base.join(format!("{}.{}", name, &id[..6]))
-        } else {
-            dir
-        }
+        let base = if inc.is_empty() { dest.join(crate::postproc::INCOMPLETE) } else { PathBuf::from(inc) };
+        base.join(format!("{}.{}", util::clip_name(name, 100, 160).trim_end_matches(['.', ' ']), &id[..8]))
     }
 
     /// Nombre de una descarga igual en la cola o ya completada, si la hay.
@@ -2069,12 +2451,17 @@ impl Engine {
     }
 
     pub fn add_job(self: &Arc<Self>, req: AddRequest) -> Result<String, String> {
-        let pending = self
-            .st
-            .lock()
-            .pending
-            .remove(&req.token)
-            .ok_or_else(|| t!("err.previewExpiredReAdd"))?;
+        let token = req.token.clone();
+        let pending = self.st.lock().pending.remove(&token).ok_or_else(|| t!("err.previewExpiredReAdd"))?;
+        let added = self.add_pending(&pending, req);
+        if added.is_err() {
+            // No se ha añadido: el NZB ya está bajado, que se pueda corregir y volver a intentarlo.
+            self.st.lock().pending.insert(token, pending);
+        }
+        added
+    }
+
+    fn add_pending(self: &Arc<Self>, pending: &PendingNzb, req: AddRequest) -> Result<String, String> {
         // La categoría pone lo que la petición no trae: carpeta, método, prioridad y post-procesado.
         let cat = crate::categories::resolve(&self.settings.read(), req.category.as_deref(), &req.newznab);
         let dest = if req.dest_dir.trim().is_empty() { cat.dest_dir.clone() } else { PathBuf::from(req.dest_dir.trim()) };
@@ -2121,7 +2508,7 @@ impl Engine {
             .map_err(|e| t!("err.createDest", path = dest.display(), error = e))?;
         let id = util::new_id();
         let nzb_path = self.paths.nzb.join(format!("{}.nzb", id));
-        std::fs::write(&nzb_path, &pending.raw).map_err(|e| t!("err.saveNzb", error = e))?;
+        write_atomic(&nzb_path, &pending.raw).map_err(|e| t!("err.saveNzb", error = e))?;
         let work_dir = self.work_dir_for(&dest, &name, &id);
         let password = req.password.filter(|p| !p.trim().is_empty());
         let options = req.options.clone().unwrap_or_default();
@@ -2152,10 +2539,7 @@ impl Engine {
         }
         if job.debrid.is_none() {
             if unwanted_action == "skip" && !bad.is_empty() {
-                for f in job.files.iter_mut().filter(|f| bad.contains(&f.name)) {
-                    f.held = true;
-                }
-                job.recount();
+                job.hold(&unwanted);
             }
             if precheck {
                 job.start_check();
@@ -2238,20 +2622,41 @@ impl Engine {
             self.debrid_forget(d);
         }
         linfo!("{}", t!("log.removed", name = job.name));
-        let work = job.work_dir.clone();
-        let nzb = job.nzb_path.clone();
-        drop(job);
+        let staging = crate::postproc::staging_dir(&job.dest_dir, &job.work_dir);
+        // Lo que se haya extraído no es más que una copia de lo descargado, salvo a mitad de la entrega.
+        let keep = !delete_files && job.x.moving.is_some();
+        let mut dirs = if keep { Vec::new() } else { vec![staging] };
         if delete_files {
-            std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(500));
-                util::remove_dir_retry(&work);
-                if let Some(parent) = work.parent() {
-                    let _ = std::fs::remove_dir(parent);
-                }
-                let _ = std::fs::remove_file(nzb);
-            });
+            dirs.push(job.work_dir.clone());
         }
+        self.forget_files(&[job.nzb_path.clone()], dirs);
         self.save_queue();
+    }
+
+    /// Borra los NZB y las carpetas temporales de descargas que ya no están ni en la cola ni en el
+    /// historial. Si otra usa la misma carpeta (pasaba con el mismo nombre hasta la 1.13.2), se queda.
+    fn forget_files(&self, nzbs: &[PathBuf], mut dirs: Vec<PathBuf>) {
+        for n in nzbs {
+            let _ = std::fs::remove_file(n);
+            let _ = std::fs::remove_file(parts_file(n));
+        }
+        {
+            let st = self.st.lock();
+            let jobs = st.jobs.iter().map(|j| (j.work_dir.as_path(), j.dest_dir.as_path()));
+            let used: Vec<(&Path, &Path)> = jobs.chain(st.history.iter().map(|h| (Path::new(&h.work_dir), Path::new(&h.dest_dir)))).collect();
+            dirs.retain(|d| d.parent().is_some() && !used.iter().any(|(work, dest)| *work == d || dest.starts_with(d)));
+        }
+        if dirs.is_empty() {
+            return;
+        }
+        std::thread::spawn(move || {
+            // Que dé tiempo a que se cierren los archivos y acaben par2 y 7-Zip.
+            std::thread::sleep(Duration::from_millis(500));
+            for d in dirs {
+                util::remove_dir_retry(&d);
+                crate::postproc::drop_incomplete(&d);
+            }
+        });
     }
 
     pub fn move_job(&self, id: &str, to: usize) {
@@ -2314,13 +2719,24 @@ impl Engine {
             .unwrap_or_default()
     }
 
-    /// Libera volúmenes PAR2 retenidos para cubrir `needed` bloques. Devuelve false si no hay suficientes.
-    /// `block_size` (el que informa par2) sirve para estimar los bloques de los volúmenes ofuscados,
-    /// cuyo nombre no dice cuántos traen; sin él se liberan todos los retenidos.
-    pub fn unhold_vols(&self, id: &str, needed: u32, block_size: Option<u64>) -> bool {
+    /// Libera volúmenes PAR2 retenidos para cubrir los `needed` bloques que le faltan al juego `set`, que en
+    /// disco tiene los archivos `names`. Devuelve false si no hay suficientes. `block_size` (el que informa
+    /// par2) sirve para estimar los bloques de los volúmenes ofuscados, cuyo nombre no dice cuántos traen;
+    /// sin él se liberan todos los retenidos. No los empieza a bajar: eso es `back_to_download`.
+    pub fn unhold_vols(&self, id: &str, set: SetId, names: &[String], needed: u32, block_size: Option<u64>) -> bool {
         let mut st = self.st.lock();
         let Some(job) = st.jobs.iter_mut().find(|j| j.id == id) else { return false };
-        let mut held: Vec<usize> = (0..job.files.len()).filter(|&i| job.files[i].held && job.files[i].is_vol).collect();
+        // Los de este juego se reconocen por el nombre. Con nombres aleatorios no se sabe de cuál son:
+        // valen todos los que no sean, por su nombre, de otro.
+        let base = |f: &JobFile| nzb::par2_base(&f.subject);
+        let (own, others): (Vec<&JobFile>, Vec<&JobFile>) = job.files.iter().filter(|f| f.is_par2 && !f.held).partition(|f| names.contains(&f.name));
+        let own: HashSet<String> = own.into_iter().map(base).collect();
+        let others: HashSet<String> = others.into_iter().map(base).collect();
+        let reserve: Vec<usize> = (0..job.files.len()).filter(|&i| job.files[i].held && job.files[i].is_vol).collect();
+        let mut held: Vec<usize> = reserve.iter().copied().filter(|&i| own.contains(&base(&job.files[i]))).collect();
+        if held.is_empty() {
+            held = reserve.into_iter().filter(|&i| !others.contains(&base(&job.files[i]))).collect();
+        }
         let blocks_of = |f: &JobFile| -> Option<u32> {
             if f.vol_blocks > 0 {
                 return Some(f.vol_blocks);
@@ -2336,7 +2752,7 @@ impl Engine {
         if held.is_empty() || (exact && available < needed) {
             return false;
         }
-        let target = (needed + needed / 20 + 1).min(available);
+        let target = (needed.saturating_add(needed / 20 + 1)).min(available);
         let chosen: Vec<usize> = if estimates.iter().any(|b| b.is_none()) || available < needed {
             // Sin forma de saber cuántos bloques traen: se bajan todos.
             held.clone()
@@ -2347,39 +2763,61 @@ impl Engine {
             if let Some(&one) = held.iter().find(|&&i| est(i) >= target) {
                 vec![one]
             } else {
-                let mut acc = 0;
+                let mut acc = 0u32;
                 let mut v = Vec::new();
                 for &i in held.iter().rev() {
                     if acc >= target {
                         break;
                     }
-                    acc += est(i);
+                    acc = acc.saturating_add(est(i));
                     v.push(i);
                 }
                 v
             }
         };
-        job.x.repair_next = true;
-        let mut blocks = 0u32;
+        let blocks = chosen.iter().map(|&i| blocks_of(&job.files[i]).unwrap_or(0)).fold(0u32, |a, b| a.saturating_add(b));
+        if !job.x.repair_next.contains(&set) {
+            job.x.repair_next.push(set);
+        }
         for i in chosen {
-            blocks = blocks.saturating_add(blocks_of(&job.files[i]).unwrap_or(0));
-            let f = &mut job.files[i];
-            f.held = false;
-            job.total_bytes += f.bytes;
-            job.remaining += f.remaining;
-            for (si, s) in f.segments.iter().enumerate() {
-                if s.state == SegState::Pending {
-                    job.fresh.push_back((i as u32, si as u32));
-                }
-            }
+            job.release(i);
         }
         linfo!("{}", t!("log.par2Extra", name = job.name, n = blocks));
-        job.status = JobStatus::Queued;
-        job.post = None;
-        drop(st);
-        self.dirty.store(true, Ordering::Relaxed);
-        self.work.notify_waiters();
         true
+    }
+
+    /// De los juegos PAR2 de los que no ha llegado nada que sirva para verificar, libera el volumen más
+    /// pequeño, que también trae el índice. `known`: archivos en disco de los juegos que ya se pueden usar.
+    /// Devuelve si ha liberado alguno.
+    pub fn release_index(&self, id: &str, known: &[String]) -> bool {
+        let mut st = self.st.lock();
+        let Some(job) = st.jobs.iter_mut().find(|j| j.id == id) else { return false };
+        let bases: HashSet<String> =
+            job.files.iter().filter(|f| known.contains(&f.name)).flat_map(|f| [nzb::par2_base(&f.subject), nzb::par2_base(&f.name)]).collect();
+        let chosen = smallest_vols(&job.files, |f| !bases.contains(&nzb::par2_base(&f.subject)), known.is_empty());
+        for &i in &chosen {
+            linfo!("{}", t!("log.par2Index", name = job.name, file = job.files[i].name));
+            job.release(i);
+        }
+        !chosen.is_empty()
+    }
+
+    /// Sale del post-procesado porque hay que bajar algo más. Al acabar vuelve a entrar.
+    pub fn back_to_download(self: &Arc<Self>, id: &str) {
+        let done = {
+            let mut st = self.st.lock();
+            let Some(job) = st.jobs.iter_mut().find(|j| j.id == id) else { return };
+            job.status = JobStatus::Queued;
+            job.post = None;
+            // No debería pasar, pero un trabajo en la cola sin nada que bajar se quedaría ahí para siempre.
+            job.download_done()
+        };
+        self.save_queue();
+        self.work.notify_waiters();
+        self.debrid_schedule();
+        if done {
+            self.start_pp(id.to_string());
+        }
     }
 
     // ---- Post-procesado ----
@@ -2418,13 +2856,18 @@ impl Engine {
             id: j.id.clone(),
             name: j.name.clone(),
             work_dir: j.work_dir.clone(),
-            final_dir: j.final_dir(),
+            staging: crate::postproc::staging_dir(&j.dest_dir, &j.work_dir),
+            dest_dir: j.dest_dir.clone(),
             password: j.password.clone(),
             options: j.options.clone(),
             pp_only: j.pp_only,
-            failed_segs: j.failed_segs,
+            salvage: j.x.salvage,
+            damaged: j.damaged(),
+            expected: if j.x.touched { Vec::new() } else { j.files.iter().filter(|f| !f.held && f.done_bytes > 0).map(|f| f.name.clone()).collect() },
             total: j.total_bytes,
-            repair_next: j.x.repair_next,
+            verified: j.x.verified.clone(),
+            repair_next: j.x.repair_next.clone(),
+            moving: j.x.moving.clone(),
             cancel: j.cancel.clone(),
             par2,
             sevenzip,
@@ -2433,6 +2876,68 @@ impl Engine {
             unwanted,
             unwanted_action,
         })
+    }
+
+    fn with_job<R>(&self, id: &str, f: impl FnOnce(&mut Job) -> R) -> Option<R> {
+        self.st.lock().jobs.iter_mut().find(|j| j.id == id).map(f)
+    }
+
+    /// Los juegos PAR2 que ya están comprobados: si hay que volver, no se miran otra vez.
+    pub fn set_verified(&self, id: &str, sets: Vec<SetId>) {
+        self.with_job(id, |j| {
+            j.x.repair_next.retain(|s| !sets.contains(s));
+            j.x.verified = sets;
+        });
+    }
+
+    /// par2 va a reparar: puede cambiar nombres en la carpeta temporal.
+    pub fn mark_touched(&self, id: &str) {
+        if self.with_job(id, |j| !std::mem::replace(&mut j.x.touched, true)) == Some(true) {
+            self.save_queue();
+        }
+    }
+
+    /// Archivos de la carpeta temporal que han cambiado de nombre (de, a).
+    pub fn renamed(&self, id: &str, names: Vec<(String, String)>) {
+        if names.is_empty() {
+            return;
+        }
+        self.with_job(id, |j| {
+            for f in &mut j.files {
+                if let Some((_, to)) = names.iter().find(|(from, _)| *from == f.name) {
+                    f.name = to.clone();
+                }
+            }
+        });
+        // Ya, y no dentro de unos segundos: con los nombres de antes se darían por desaparecidos.
+        self.save_queue();
+    }
+
+    /// Archivos descargados que ya no están en la carpeta temporal: se vuelven a pedir. La segunda vez que
+    /// pasa se dan por perdidos y los devuelve.
+    pub fn redo_files(&self, id: &str, names: &[String]) -> Option<Vec<Damage>> {
+        self.with_job(id, |j| {
+            let gone: Vec<usize> = (0..j.files.len()).filter(|&i| names.contains(&j.files[i].name)).collect();
+            if std::mem::replace(&mut j.x.redone, true) {
+                return Some(gone.iter().map(|&i| &j.files[i]).map(|f| Damage { name: f.name.clone(), bytes: f.bytes, articles: f.segments.len() as u32 }).collect());
+            }
+            for i in gone {
+                j.redo_file(i);
+            }
+            j.recount();
+            None
+        })
+        .unwrap_or_else(|| Some(Vec::new()))
+    }
+
+    /// Empieza la entrega al destino. Se guarda antes de mover nada.
+    pub fn set_moving(&self, id: &str, m: Moving) {
+        self.with_job(id, |j| j.x.moving = Some(m));
+        self.save_queue();
+    }
+
+    pub fn is_moving(&self, id: &str) -> bool {
+        self.with_job(id, |j| j.x.moving.is_some()).unwrap_or(false)
     }
 
     /// Siguiente archivo comprimido listo para extraer durante la descarga. Si no hay ninguno,
@@ -2463,11 +2968,8 @@ impl Engine {
         }
     }
 
-    pub fn unpack_done(&self, id: &str, first: String, out: Vec<PathBuf>) {
-        if let Some(job) = self.st.lock().jobs.iter_mut().find(|j| j.id == id) {
-            job.x.unpacked.push(first);
-            job.x.unpack_out.extend(out);
-        }
+    pub fn unpack_done(&self, id: &str, first: String) {
+        self.with_job(id, |j| j.x.unpacked.push(first));
         self.dirty.store(true, Ordering::Relaxed);
     }
 
@@ -2475,9 +2977,9 @@ impl Engine {
         self.st.lock().jobs.iter().any(|j| j.id == id && j.x.unpacking)
     }
 
-    /// Lo extraído durante la descarga: primeros volúmenes y archivos que salieron.
-    pub fn unpacked(&self, id: &str) -> (Vec<String>, Vec<PathBuf>) {
-        self.st.lock().jobs.iter().find(|j| j.id == id).map(|j| (j.x.unpacked.clone(), j.x.unpack_out.clone())).unwrap_or_default()
+    /// Lo extraído durante la descarga: el primer volumen de cada comprimido.
+    pub fn unpacked(&self, id: &str) -> Vec<String> {
+        self.with_job(id, |j| j.x.unpacked.clone()).unwrap_or_default()
     }
 
     pub fn set_stage(&self, id: &str, status: JobStatus, stage: &str, percent: f64, speed: u64, detail: &str) {
@@ -2525,6 +3027,10 @@ impl Engine {
             indexer: job.indexer.clone(),
             category: job.category.clone(),
             fingerprint: job.x.fingerprint.clone(),
+            output: None,
+            disk_full: false,
+            bad_data: false,
+            moving: job.x.moving.clone(),
         }
     }
 
@@ -2539,26 +3045,36 @@ impl Engine {
                 Vec::new()
             }
         };
-        for r in removed {
-            let _ = std::fs::remove_file(&r.nzb_path);
-        }
+        self.forget_history(removed);
         self.save_history();
         bus::emit(Event::History);
         crate::remote::publish_history();
     }
 
-    pub fn finish_job(&self, id: &str, warning: Option<String>) {
+    /// Descargas que salen del historial: ya no se podrán reintentar, así que lo que las fallidas tienen en
+    /// la carpeta temporal (pueden ser muchos GB) se quedaría ahí para siempre.
+    fn forget_history(&self, entries: Vec<HistoryEntry>) {
+        let nzbs: Vec<PathBuf> = entries.iter().map(|h| PathBuf::from(&h.nzb_path)).collect();
+        let dirs = entries.iter().filter(|h| h.status == "failed").flat_map(|h| [PathBuf::from(&h.work_dir), h.staging()]).collect();
+        self.forget_files(&nzbs, dirs);
+    }
+
+    pub fn finish_job(&self, id: &str, done: Delivered) {
         let job = {
             let mut st = self.st.lock();
             let Some(pos) = st.jobs.iter().position(|j| j.id == id) else { return };
             st.jobs.remove(pos)
         };
         let mut entry = Self::history_from(&job, "completed");
-        entry.warning = match (entry.warning.take(), warning.clone()) {
+        entry.dest = done.dir.to_string_lossy().to_string();
+        entry.output = done.output.map(|p| p.to_string_lossy().to_string());
+        entry.moving = None;
+        entry.warning = match (entry.warning.take(), done.warning.clone()) {
             (Some(a), Some(b)) => Some(format!("{} {}", a, b)),
             (a, b) => b.or(a),
         };
-        linfo!("{}{}", t!("log.completed", name = job.name), warning.as_ref().map(|w| format!(" ({})", t!("log.warning", detail = w))).unwrap_or_default());
+        let _ = std::fs::remove_file(parts_file(&job.nzb_path));
+        linfo!("{}{}", t!("log.completed", name = job.name), done.warning.map(|w| format!(" ({})", t!("log.warning", detail = w))).unwrap_or_default());
         if self.settings.read().notify_complete {
             self.notify_os(&t!("notify.completed"), &job.name);
         }
@@ -2569,22 +3085,31 @@ impl Engine {
         self.save_queue();
     }
 
-    pub fn fail_job(&self, id: &str, error: String, stage: &str, retry_extract: bool) {
+    pub fn fail_job(&self, id: &str, f: Failure) {
         let job = {
             let mut st = self.st.lock();
             let Some(pos) = st.jobs.iter().position(|j| j.id == id) else { return };
             st.jobs.remove(pos)
         };
         job.cancel.cancel();
-        let mut entry = Self::history_from(&job, "failed");
-        entry.error = Some(error.clone());
-        entry.failed_stage = Some(stage.into());
-        entry.can_retry_extract = retry_extract;
-        lerror!("{}", t!("log.failed", name = job.name, error = error));
-        if self.settings.read().notify_failed {
-            self.notify_os(&t!("notify.failed"), &format!("{}: {}", job.name, error));
+        // Qué está ya bajado, para que «Reintentar» solo pida lo que falta.
+        if !job.pp_only && job.debrid.is_none() {
+            let parts = SavedParts { files: job.saved_files(true), touched: job.x.touched };
+            if let Ok(data) = serde_json::to_vec(&parts) {
+                let _ = write_atomic(&parts_file(&job.nzb_path), &data);
+            }
         }
-        self.toast("error", format!("{}: {}", job.name, error));
+        let mut entry = Self::history_from(&job, "failed");
+        entry.error = Some(f.error.clone());
+        entry.failed_stage = Some(f.stage.into());
+        entry.can_retry_extract = f.retry_extract;
+        entry.disk_full = f.full;
+        entry.bad_data = f.bad_data && job.failed_segs == 0;
+        lerror!("{}", t!("log.failed", name = job.name, error = f.error));
+        if self.settings.read().notify_failed {
+            self.notify_os(&t!("notify.failed"), &format!("{}: {}", job.name, f.error));
+        }
+        self.toast("error", format!("{}: {}", job.name, f.error));
         self.record_stats(&job, &entry);
         crate::finish::on_job(self, &job, &entry, false);
         self.push_history(entry);
@@ -2633,10 +3158,10 @@ impl Engine {
             let Some(pos) = st.history.iter().position(|h| h.id == id) else { return };
             st.history.remove(pos)
         };
-        let _ = std::fs::remove_file(&entry.nzb_path);
-        if delete_files && entry.status == "failed" {
-            let w = PathBuf::from(&entry.work_dir);
-            std::thread::spawn(move || util::remove_dir_retry(&w));
+        if delete_files {
+            self.forget_history(vec![entry]);
+        } else {
+            self.forget_files(&[PathBuf::from(&entry.nzb_path)], Vec::new());
         }
         self.save_history();
     }
@@ -2649,59 +3174,71 @@ impl Engine {
             st.history = keep;
             rem
         };
-        for r in removed {
-            let _ = std::fs::remove_file(&r.nzb_path);
-        }
+        self.forget_history(removed);
         self.save_history();
     }
 
+    /// Vuelve a intentar una descarga aprovechando lo que ya está bajado: solo se piden los artículos que
+    /// faltaban. Si lo descargado no servía, o ya no está, empieza de cero.
     pub fn retry_history(self: &Arc<Self>, id: &str) -> Result<String, String> {
         let entry = {
             let st = self.st.lock();
             st.history.iter().find(|h| h.id == id).cloned().ok_or_else(|| t!("err.historyNotFound"))?
         };
+        let old_work = PathBuf::from(&entry.work_dir);
+        // Solo le faltaba llegar al destino.
+        if entry.moving.is_some() && (old_work.exists() || entry.staging().exists()) {
+            return self.retry_pp(entry, None);
+        }
         let raw = std::fs::read(&entry.nzb_path).map_err(|_| t!("err.nzbGone"))?;
         let nzb = nzb::parse(&raw)?;
         let new_id = util::new_id();
+        let nzb_path = PathBuf::from(&entry.nzb_path);
+        let dest = PathBuf::from(&entry.dest_dir);
         let via = crate::debrid_job::resolve(&self.settings.read(), entry.via.as_deref());
+        let saved: Option<SavedParts> = if via.is_none() && !entry.bad_data && old_work.exists() { crate::store::peek(&parts_file(&nzb_path)) } else { None };
+        let work = if saved.is_some() { old_work.clone() } else { self.work_dir_for(&dest, &entry.name, &new_id) };
         let mut job = match via {
-            Some((cfg, auto)) => Job::new_debrid(
-                new_id.clone(),
-                entry.name.clone(),
-                PathBuf::from(&entry.nzb_path),
-                PathBuf::from(&entry.dest_dir),
-                PathBuf::from(&entry.work_dir),
-                entry.password.clone(),
-                entry.options.clone(),
-                DebridJob::new(&cfg, auto, nzb.files.iter().filter(|f| !f.is_par2()).map(|f| f.bytes).sum()),
-            ),
-            None => Job::build(
-                new_id.clone(),
-                entry.name.clone(),
-                PathBuf::from(&entry.nzb_path),
-                PathBuf::from(&entry.dest_dir),
-                PathBuf::from(&entry.work_dir),
-                entry.password.clone(),
-                entry.options.clone(),
-                &nzb,
-            ),
+            Some((cfg, auto)) => {
+                let estimate = nzb.files.iter().filter(|f| !f.is_par2()).map(|f| f.bytes).sum();
+                Job::new_debrid(new_id.clone(), entry.name.clone(), nzb_path, dest, work, entry.password.clone(), entry.options.clone(), DebridJob::new(&cfg, auto, estimate))
+            }
+            None => Job::build(new_id.clone(), entry.name.clone(), nzb_path, dest, work, entry.password.clone(), entry.options.clone(), &nzb),
         };
         job.added_at = util::now_secs();
         job.stats_id = entry.stats_id.clone().unwrap_or_else(|| entry.id.clone());
         job.indexer = entry.indexer.clone();
         job.category = entry.category.clone();
         job.priority = crate::categories::find(&self.settings.read(), &entry.category).map_or(0, |c| c.priority);
+        job.x.fingerprint = entry.fingerprint.clone();
         if job.debrid.is_none() {
-            if let Some((sid, sname)) = pinned_server(&self.settings.read(), entry.via.as_deref()) {
+            let s = self.settings.read();
+            if let Some((sid, sname)) = pinned_server(&s, entry.via.as_deref()) {
                 job.server = Some(sid);
                 job.server_name = Some(sname);
             }
+            match &saved {
+                Some(p) => {
+                    job.restore_files(&p.files);
+                    job.x.touched = p.touched;
+                    job.revive_failed();
+                }
+                None if s.unwanted_action == "skip" => job.hold(&s.unwanted_extensions),
+                None => {}
+            }
+            if s.precheck && job.remaining > 0 {
+                job.start_check();
+            }
         }
+        let ready = job.download_done();
         {
             let mut st = self.st.lock();
             st.history.retain(|h| h.id != id);
             let pos = queue_position(&st.jobs, job.priority, false);
             st.jobs.insert(pos, job);
+        }
+        if saved.is_none() {
+            self.forget_files(&[], vec![old_work, entry.staging()]);
         }
         linfo!("{}", t!("log.retrying", name = entry.name));
         crate::finish::on_job_added(self);
@@ -2709,30 +3246,48 @@ impl Engine {
         self.save_queue();
         self.work.notify_waiters();
         self.debrid_schedule();
+        if ready {
+            self.start_pp(new_id.clone());
+        }
         Ok(new_id)
     }
 
+    /// Repite el post-procesado con lo que hay en la carpeta temporal, sin descargar nada. Si la descarga
+    /// está dañada, entrega lo que se pueda.
     pub fn retry_extract(self: &Arc<Self>, id: &str, password: Option<String>) -> Result<(), String> {
         let entry = {
             let st = self.st.lock();
             st.history.iter().find(|h| h.id == id).cloned().ok_or_else(|| t!("err.historyNotFound"))?
         };
-        if !Path::new(&entry.work_dir).exists() {
+        self.retry_pp(entry, password).map(|_| ())
+    }
+
+    fn retry_pp(self: &Arc<Self>, entry: HistoryEntry, password: Option<String>) -> Result<String, String> {
+        if !Path::new(&entry.work_dir).exists() && !(entry.moving.is_some() && entry.staging().exists()) {
             return Err(t!("err.tempGone"));
         }
         let pw = password.filter(|p| !p.is_empty()).or(entry.password.clone());
-        let job = Job::pp_only_job(&entry, pw);
+        let mut job = Job::pp_only_job(&entry, pw);
+        job.x.moving = entry.moving.clone();
+        job.x.fingerprint = entry.fingerprint.clone();
+        job.x.salvage = matches!(entry.failed_stage.as_deref(), Some("download" | "verify" | "repair"));
+        if job.x.salvage {
+            // Se entrega sabiendo que está dañada: que siga constando por qué.
+            job.warning = entry.error.clone().or(entry.warning.clone());
+        }
         let jid = job.id.clone();
         {
             let mut st = self.st.lock();
-            st.history.retain(|h| h.id != id);
+            st.history.retain(|h| h.id != entry.id);
             st.jobs.insert(0, job);
         }
         linfo!("{}", t!("log.retryExtract", name = entry.name));
+        // Que no se apague el equipo a mitad.
+        crate::finish::on_job_added(self);
         self.save_history();
         self.save_queue();
-        self.start_pp(jid);
-        Ok(())
+        self.start_pp(jid.clone());
+        Ok(jid)
     }
 
     // ---- Instantáneas / muestreo ----
@@ -2817,66 +3372,66 @@ impl Engine {
         last.unwrap_or_else(|| self.snapshot_tick())
     }
 
-    /// Falla segmentos que ya han probado todos los servidores disponibles.
+    /// Da por perdidos los artículos que ya no tienen a quién pedirse. Hace falta además de lo que mira
+    /// `complete`: un servidor caído deja de contar al cabo de un rato, sin que llegue ninguna respuesta.
     fn sweep(self: &Arc<Self>) {
         let mut to_pp = Vec::new();
         let mut verdicts = Vec::new();
+        let mut closing = Vec::new();
         {
             let mut guard = self.st.lock();
             let st = &mut *guard;
-            let avail = avail_mask(&st.servers);
-            if avail == 0 {
-                return;
-            }
             for job in st.jobs.iter_mut().filter(|j| j.status.is_download() && j.debrid.is_none()) {
-                let avail = match pin_index(&st.servers, job) {
-                    Some(p) => 1u64 << p,
-                    None => avail,
+                let needed = needed_mask(&st.servers, job);
+                if needed == 0 {
+                    continue;
+                }
+                let lost = |job: &Job, (fi, si): (u32, u32)| {
+                    let s = &job.files[fi as usize].segments[si as usize];
+                    s.state == SegState::Pending && s.tried & needed == needed
                 };
                 let mut i = 0;
                 while i < job.retry.len() {
-                    let (fi, si) = job.retry[i];
-                    let (state, tried, bytes) = {
-                        let s = &job.files[fi as usize].segments[si as usize];
-                        (s.state, s.tried, s.bytes)
-                    };
-                    if state == SegState::Pending && tried & avail == avail {
-                        job.retry.swap_remove(i);
-                        job.files[fi as usize].segments[si as usize].state = SegState::Failed;
-                        job.seg_failed(fi as usize, bytes);
-                    } else {
+                    if !lost(job, job.retry[i]) {
                         i += 1;
+                        continue;
+                    }
+                    let (fi, si) = job.retry.swap_remove(i);
+                    let (fi, si) = (fi as usize, si as usize);
+                    job.files[fi].segments[si].state = SegState::Failed;
+                    job.seg_failed(fi, job.files[fi].segments[si].bytes);
+                    if let Some(c) = job.finish_file(fi) {
+                        closing.push((job.id.clone(), c));
                     }
                 }
                 if job.x.checking {
                     let mut i = 0;
                     while i < job.x.check_retry.len() {
-                        let (fi, si) = job.x.check_retry[i];
-                        let (state, tried, bytes) = {
-                            let s = &job.files[fi as usize].segments[si as usize];
-                            (s.state, s.tried, s.bytes)
-                        };
-                        if state == SegState::Pending && tried & avail == avail {
-                            job.x.check_retry.swap_remove(i);
-                            job.files[fi as usize].segments[si as usize].state = SegState::Failed;
-                            job.seg_failed(fi as usize, bytes);
-                            job.x.check_done += 1;
-                        } else {
+                        if !lost(job, job.x.check_retry[i]) {
                             i += 1;
+                            continue;
                         }
+                        let (fi, si) = job.x.check_retry.swap_remove(i);
+                        let (fi, si) = (fi as usize, si as usize);
+                        job.files[fi].segments[si].state = SegState::Failed;
+                        job.seg_failed(fi, job.files[fi].segments[si].bytes);
+                        job.x.check_done += 1;
                     }
                     if let Some(v) = self.check_verdict(job) {
                         verdicts.push(v);
                     }
                     continue;
                 }
-                if job.remaining == 0 && job.status.is_download() {
+                if job.download_done() {
                     job.status = JobStatus::Verifying;
                     to_pp.push(job.id.clone());
                 }
             }
-            let cutoff = Instant::now() - Duration::from_secs(3600);
-            st.pending.retain(|_, p| p.created > cutoff);
+            let hour = Duration::from_secs(3600);
+            st.pending.retain(|_, p| p.created.elapsed() < hour);
+        }
+        for (id, c) in closing {
+            self.close_file(&id, c);
         }
         for id in to_pp {
             self.start_pp(id);
@@ -2886,10 +3441,26 @@ impl Engine {
         }
     }
 
+    /// Trabajos en los que se está haciendo algo ahora mismo: es lo que mantiene despierto el equipo. No
+    /// cuentan los que esperan en pausa, sin cuota o sin servidor; sí los que se están extrayendo o
+    /// moviendo, aunque la cola esté en pausa.
+    pub fn busy(&self) -> usize {
+        let st = self.st.lock();
+        let servers = avail_mask(&st.servers) != 0;
+        st.jobs
+            .iter()
+            .filter(|j| {
+                let moves = !st.paused || j.priority >= crate::categories::PRIO_FORCE;
+                j.status.is_pp() || (j.status.is_download() && moves && (servers || j.debrid.is_some()))
+            })
+            .count()
+    }
+
     async fn sampler(self: Arc<Self>) {
         let mut iv = tokio::time::interval(Duration::from_millis(500));
         let mut tick: u64 = 0;
         let mut saving: Option<tokio::task::JoinHandle<()>> = None;
+        let mut sweeping: Option<tokio::task::JoinHandle<()>> = None;
         loop {
             iv.tick().await;
             tick += 1;
@@ -2917,8 +3488,12 @@ impl Engine {
                 } else {
                     format!("Nebula — {}", t!("tray.queued", n = active))
                 };
-                self.platform.queue_status(if snap.paused { 0 } else { active }, tip);
-                self.sweep();
+                self.platform.queue_status(self.busy(), tip);
+                // Puede cerrar archivos en una carpeta de red que no contesta.
+                if sweeping.as_ref().is_none_or(|t| t.is_finished()) {
+                    let e = self.clone();
+                    sweeping = Some(tokio::task::spawn_blocking(move || e.sweep()));
+                }
             }
             // En un hilo aparte: forzar el paso al disco puede tardar si está muy ocupado. Si lo de
             // la vez anterior no ha acabado, se deja para la siguiente.
@@ -2926,7 +3501,7 @@ impl Engine {
                 let e = self.clone();
                 saving = Some(tokio::task::spawn_blocking(move || {
                     if e.dirty.swap(false, Ordering::Relaxed) {
-                        e.save_queue();
+                        e.save_progress();
                     }
                     e.save_indexer_stats();
                     e.save_quotas();
@@ -2941,57 +3516,88 @@ impl Engine {
 
     // ---- Persistencia ----
 
+    /// Guarda la cola cada pocos segundos, forzando antes el paso al disco de lo descargado. Si no, tras un
+    /// corte de luz se darían por buenos artículos que se quedaron en la memoria del sistema.
+    fn save_progress(&self) {
+        // Con el cerrojo solo se mira qué hay que forzar: hacerlo puede tardar.
+        let written: Vec<(String, usize, String, PathBuf)> = {
+            let mut st = self.st.lock();
+            let mut v = Vec::new();
+            for j in st.jobs.iter_mut() {
+                for fi in std::mem::take(&mut j.x.unsynced) {
+                    let f = &j.files[fi];
+                    v.push((j.id.clone(), fi, f.done_bits(), crate::debrid_job::local_path(&j.work_dir, &f.name)));
+                }
+            }
+            v
+        };
+        let synced: Vec<_> = written.into_iter().map(|(id, fi, bits, path)| (id, fi, crate::disk::sync(&path).is_ok().then_some(bits))).collect();
+        {
+            let mut st = self.st.lock();
+            for (id, fi, bits) in synced {
+                let Some(j) = st.jobs.iter_mut().find(|j| j.id == id) else { continue };
+                match (bits, j.files.get_mut(fi)) {
+                    (Some(bits), Some(f)) => f.synced = bits,
+                    // Estaría cambiando de nombre: a la siguiente.
+                    (None, Some(_)) => drop(j.x.unsynced.insert(fi)),
+                    _ => {}
+                }
+            }
+        }
+        self.save_queue();
+    }
+
     pub fn save_queue(&self) {
         // Con el cerrojo puesto antes de copiar la cola: lo último que se escribe es lo más nuevo.
         let _io = self.queue_io.lock();
-        let saved = {
-            let st = self.st.lock();
-            SavedQueue {
-                paused: st.paused,
-                jobs: st
-                    .jobs
-                    .iter()
-                    .map(|j| SavedJob {
-                        id: j.id.clone(),
-                        name: j.name.clone(),
-                        nzb_path: j.nzb_path.to_string_lossy().to_string(),
-                        dest_dir: j.dest_dir.to_string_lossy().to_string(),
-                        work_dir: j.work_dir.to_string_lossy().to_string(),
-                        password: j.password.clone(),
-                        options: j.options.clone(),
-                        status: j.status,
-                        added_at: j.added_at,
-                        started_at: j.started_at,
-                        pp_only: j.pp_only,
-                        total: j.total_bytes,
-                        debrid: j.debrid.as_ref().map(|d| d.saved()),
-                        stats_id: Some(j.stats_id.clone()),
-                        servers: j.server_use.clone(),
-                        indexer: j.indexer.clone(),
-                        server: j.server.clone(),
-                        server_name: j.server_name.clone(),
-                        category: j.category.clone(),
-                        priority: j.priority,
-                        checking: j.x.checking,
-                        fingerprint: j.x.fingerprint.clone(),
-                        unpacked: j.x.unpacked.clone(),
-                        files: j
-                            .files
-                            .iter()
-                            .map(|f| SavedFile {
-                                name: f.name.clone(),
-                                held: f.held,
-                                done: bits_to_hex(f.segments.iter().map(|s| s.state == SegState::Done)),
-                                failed: bits_to_hex(f.segments.iter().map(|s| s.state == SegState::Failed)),
-                                remote: f.remote.clone(),
-                                bytes: f.bytes,
-                            })
-                            .collect(),
-                    })
-                    .collect(),
-            }
-        };
-        match serde_json::to_vec(&saved) {
+        self.write_queue(self.queue_to_save(false));
+    }
+
+    /// `trust`: dar por guardado también lo que aún no se ha forzado al disco.
+    fn queue_to_save(&self, trust: bool) -> SavedQueue {
+        let st = self.st.lock();
+        SavedQueue {
+            paused: st.paused,
+            jobs: st
+                .jobs
+                .iter()
+                .map(|j| SavedJob {
+                    id: j.id.clone(),
+                    name: j.name.clone(),
+                    nzb_path: j.nzb_path.to_string_lossy().to_string(),
+                    dest_dir: j.dest_dir.to_string_lossy().to_string(),
+                    work_dir: j.work_dir.to_string_lossy().to_string(),
+                    password: j.password.clone(),
+                    options: j.options.clone(),
+                    status: j.status,
+                    added_at: j.added_at,
+                    started_at: j.started_at,
+                    pp_only: j.pp_only,
+                    total: j.total_bytes,
+                    debrid: j.debrid.as_ref().map(|d| d.saved()),
+                    warning: j.warning.clone(),
+                    stats_id: Some(j.stats_id.clone()),
+                    servers: j.server_use.clone(),
+                    indexer: j.indexer.clone(),
+                    server: j.server.clone(),
+                    server_name: j.server_name.clone(),
+                    category: j.category.clone(),
+                    priority: j.priority,
+                    checking: j.x.checking,
+                    fingerprint: j.x.fingerprint.clone(),
+                    unpacked: j.x.unpacked.clone(),
+                    touched: j.x.touched,
+                    redone: j.x.redone,
+                    salvage: j.x.salvage,
+                    moving: j.x.moving.clone(),
+                    files: j.saved_files(trust),
+                })
+                .collect(),
+        }
+    }
+
+    fn write_queue(&self, queue: SavedQueue) {
+        match serde_json::to_vec(&queue) {
             Ok(data) => {
                 if let Err(e) = write_atomic(&self.paths.queue_file(), &data) {
                     lerror!("{}", e);
@@ -3006,29 +3612,53 @@ impl Engine {
         let Some(saved) = crate::store::read_or_aside::<SavedQueue>(&self.paths.queue_file()) else { return Vec::new() };
         let mut pp = Vec::new();
         let mut jobs = Vec::new();
+        let mut broken = Vec::new();
         for sj in saved.jobs {
-            if sj.pp_only {
-                let entry = HistoryEntry {
-                    name: sj.name.clone(),
-                    size: sj.total,
-                    dest_dir: sj.dest_dir.clone(),
-                    work_dir: sj.work_dir.clone(),
-                    nzb_path: sj.nzb_path.clone(),
-                    options: sj.options.clone(),
-                    added_at: sj.added_at,
-                    stats_id: sj.stats_id.clone(),
-                    indexer: sj.indexer.clone(),
-                    category: sj.category.clone(),
-                    ..Default::default()
-                };
-                let mut job = Job::pp_only_job(&entry, sj.password.clone());
+            let entry = || HistoryEntry {
+                id: sj.id.clone(),
+                name: sj.name.clone(),
+                size: sj.total,
+                dest: sj.dest_dir.clone(),
+                dest_dir: sj.dest_dir.clone(),
+                work_dir: sj.work_dir.clone(),
+                nzb_path: sj.nzb_path.clone(),
+                password: sj.password.clone(),
+                options: sj.options.clone(),
+                added_at: sj.added_at,
+                stats_id: sj.stats_id.clone(),
+                indexer: sj.indexer.clone(),
+                category: sj.category.clone(),
+                fingerprint: sj.fingerprint.clone(),
+                ..Default::default()
+            };
+            let extras = |job: &mut Job| {
+                job.x.fingerprint = sj.fingerprint.clone();
+                job.x.touched = sj.touched;
+                job.x.redone = sj.redone;
+                job.x.salvage = sj.salvage;
+                job.x.moving = sj.moving.clone();
+                job.warning = sj.warning.clone();
+                // Lo extraído durante la descarga, si sigue ahí.
+                if !sj.unpacked.is_empty() && crate::postproc::staging_dir(&job.dest_dir, &job.work_dir).is_dir() {
+                    job.x.unpacked = sj.unpacked.clone();
+                    job.x.unpack_tried = sj.unpacked.clone();
+                }
+            };
+            let pp_only = || {
+                let mut job = Job::pp_only_job(&entry(), sj.password.clone());
                 job.id = sj.id.clone();
                 job.priority = sj.priority;
+                job.server_use = sj.servers.clone();
+                extras(&mut job);
+                job
+            };
+            if sj.pp_only {
+                let job = pp_only();
                 pp.push(job.id.clone());
                 jobs.push(job);
                 continue;
             }
-            if let Some(sd) = sj.debrid {
+            if let Some(sd) = sj.debrid.clone() {
                 let fetch = sd.phase == DebridPhase::Fetch;
                 let mut job = Job::new_debrid(
                     sj.id.clone(),
@@ -3060,12 +3690,14 @@ impl Engine {
                                     s.state = SegState::Done;
                                 }
                             }
+                            f.synced = sf.done.clone();
                             f
                         })
                         .collect();
                 }
                 job.recount();
-                if sj.status.is_pp() || (job.download_done() && sj.status != JobStatus::Paused) {
+                extras(&mut job);
+                if job.x.moving.is_some() || (sj.status.is_pp() && job.remaining == 0) || (job.download_done() && sj.status != JobStatus::Paused) {
                     job.status = JobStatus::Verifying;
                     pp.push(job.id.clone());
                 } else if sj.status == JobStatus::Paused {
@@ -3076,8 +3708,17 @@ impl Engine {
             }
             let nzb = match std::fs::read(&sj.nzb_path).map_err(|e| e.to_string()).and_then(|r| nzb::parse(&r)) {
                 Ok(n) => n,
+                // Para acabar la entrega no hace falta el NZB.
+                Err(_) if sj.moving.is_some() => {
+                    let job = pp_only();
+                    pp.push(job.id.clone());
+                    jobs.push(job);
+                    continue;
+                }
                 Err(e) => {
-                    lerror!("{}", t!("log.restoreFailed", name = sj.name, error = e));
+                    let error = t!("log.restoreFailed", name = sj.name, error = e);
+                    lerror!("{}", error);
+                    broken.push(HistoryEntry { status: "failed".into(), completed_at: util::now_secs(), error: Some(error), failed_stage: Some("download".into()), ..entry() });
                     continue;
                 }
             };
@@ -3100,29 +3741,12 @@ impl Engine {
             job.server_name = sj.server_name.clone();
             job.category = sj.category.clone();
             job.priority = sj.priority;
-            if sj.files.len() == job.files.len() {
-                for (f, sf) in job.files.iter_mut().zip(sj.files.iter()) {
-                    let n = f.segments.len();
-                    let done = hex_to_bits(&sf.done, n);
-                    let failed = hex_to_bits(&sf.failed, n);
-                    for (i, s) in f.segments.iter_mut().enumerate() {
-                        if done[i] {
-                            s.state = SegState::Done;
-                        } else if failed[i] {
-                            s.state = SegState::Failed;
-                        }
-                    }
-                    f.name = sf.name.clone();
-                    f.held = sf.held;
-                }
-                job.recount();
-            }
-            job.x.fingerprint = sj.fingerprint.clone();
-            job.x.unpacked = sj.unpacked.clone();
+            job.restore_files(&sj.files);
+            extras(&mut job);
             if sj.checking && !sj.status.is_pp() {
                 job.start_check();
             }
-            if sj.status.is_pp() || (job.download_done() && sj.status != JobStatus::Paused) {
+            if job.x.moving.is_some() || (sj.status.is_pp() && job.remaining == 0) || (job.download_done() && sj.status != JobStatus::Paused) {
                 job.status = JobStatus::Verifying;
                 pp.push(job.id.clone());
             } else if sj.status == JobStatus::Paused {
@@ -3136,6 +3760,9 @@ impl Engine {
         drop(st);
         if saved.paused {
             self.platform.tray_paused(true);
+        }
+        for entry in broken {
+            self.push_history(entry);
         }
         pp
     }
@@ -3172,7 +3799,10 @@ impl Engine {
                 r.gate.stop();
             }
         }
-        self.save_queue();
+        {
+            let _io = self.queue_io.lock();
+            self.write_queue(self.queue_to_save(true));
+        }
         self.save_history();
         self.save_indexer_stats();
         self.save_quotas();
@@ -3459,16 +4089,18 @@ impl Worker {
             lwarn!("{}", t!("log.badYenc", id = task.message_id));
             return e.complete(&task, sidx, gen, Outcome::Missing);
         };
-        let handle = match e.file_handle(&task, dec) {
-            Ok(Some(h)) => h,
-            // El trabajo ya no está.
-            Ok(None) => return,
-            Err(err) => return e.write_error(&task, sidx, gen, err),
+        let file = match e.out_file(&task, dec) {
+            Slot::File(f) => f,
+            Slot::Gone => return,
+            Slot::Bad => {
+                lwarn!("{}", t!("log.badYenc", id = task.message_id));
+                return e.complete(&task, sidx, gen, Outcome::Missing);
+            }
         };
         // Lo escribe el hilo de disco; esta conexión sigue con otro búfer.
         let data = std::mem::replace(&mut dec.data, e.disk.buffer());
         let offset = dec.offset();
-        e.disk.submit(e, crate::disk::Write { handle, data, offset, task, sidx, gen, crc_ok }).await;
+        e.disk.submit(e, crate::disk::Write { file, data, offset, task, sidx, gen, crc_ok }).await;
     }
 }
 

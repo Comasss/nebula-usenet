@@ -9,12 +9,13 @@
 //! igual que con NNTP. Al terminar se pasa por el mismo post-procesado (PAR2, extracción y mover).
 use crate::config::{DebridConfig, Settings};
 use crate::debrid::{self, DebridError, ErrKind, RemoteFile, RemoteState, Upload};
-use crate::engine::{write_all_at, Cancel, Engine, Job, JobFile, JobOptions, JobStatus, PostInfo, SegState, Segment};
+use crate::disk::OutFile;
+use crate::engine::{Cancel, Engine, Job, JobFile, JobOptions, JobStatus, PostInfo, SegState, Segment};
+use crate::postproc::Failure;
 use crate::{lerror, linfo, lwarn, nzb, util};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -249,6 +250,7 @@ pub fn job_file(name: String, size: u64, remote: String) -> JobFile {
         is_vol: nzb::vol_blocks_of(&name).is_some(),
         vol_blocks: nzb::vol_blocks_of(&name).unwrap_or(0),
         remaining: segments.len() as u32,
+        subject: name.clone(),
         name,
         bytes: size,
         segments,
@@ -260,6 +262,7 @@ pub fn job_file(name: String, size: u64, remote: String) -> JobFile {
         yenc_name: None,
         handle: None,
         remote: Some(remote),
+        synced: String::new(),
     }
 }
 
@@ -710,13 +713,10 @@ async fn chunk(
     run: &Cancel,
     written: &mut u64,
 ) -> Result<(), ChunkErr> {
-    let file = match e.debrid_file(id, t.fi) {
-        Ok(Some(f)) => f,
-        Ok(None) => return Err(ChunkErr::Stop),
-        Err(err) => return Err(ChunkErr::Disk(err)),
-    };
+    let Some(file) = e.debrid_file(id, t.fi) else { return Err(ChunkErr::Stop) };
     if t.len == 0 {
-        return Ok(());
+        // Un archivo vacío también hay que crearlo.
+        return e.debrid_write(id, t.fi, &file, Vec::new(), 0).await.map(|_| ()).map_err(ChunkErr::Disk);
     }
     let mut tries = 0u32;
     let mut refresh = false;
@@ -795,7 +795,7 @@ async fn chunk(
                 return Err(ChunkErr::Api(DebridError::new(ErrKind::Fatal, t!("dj.httpError", status = c, file = t.name))))
             }
         };
-        match stream(e, id, resp, &file, start, end + 1 - start, skip, cancel, run, written).await {
+        match stream(e, id, t.fi, resp, &file, start, end + 1 - start, skip, cancel, run, written).await {
             Ok(()) => return Ok(()),
             Err(StreamErr::Stop) => return Err(ChunkErr::Stop),
             Err(StreamErr::Disk(err)) => return Err(ChunkErr::Disk(err)),
@@ -820,8 +820,9 @@ enum StreamErr {
 async fn stream(
     e: &Arc<Engine>,
     id: &str,
+    fi: u32,
     mut resp: reqwest::Response,
-    file: &Arc<File>,
+    file: &Arc<OutFile>,
     mut off: u64,
     want: u64,
     mut skip: u64,
@@ -863,13 +864,7 @@ async fn stream(
         if buf.len() >= FLUSH || remaining == 0 {
             let len = buf.len() as u64;
             let data = std::mem::take(&mut buf);
-            let f = file.clone();
-            let at = off;
-            let back = tokio::task::spawn_blocking(move || write_all_at(&f, &data, at).map(|_| data))
-                .await
-                .map_err(|_| StreamErr::Disk(std::io::Error::other(t!("dj.writeInterrupted"))))?
-                .map_err(StreamErr::Disk)?;
-            buf = back;
+            buf = e.debrid_write(id, fi, file, data, off).await.map_err(StreamErr::Disk)?;
             buf.clear();
             off += len;
             *written += len;
@@ -1051,26 +1046,24 @@ impl Engine {
         }
     }
 
-    /// Archivo local abierto (y con su tamaño final reservado). None si el trabajo ya no existe.
-    fn debrid_file(&self, id: &str, fi: u32) -> std::io::Result<Option<Arc<File>>> {
+    /// Archivo local en el que escribir (se abre en la primera escritura). None si el trabajo ya no existe.
+    fn debrid_file(&self, id: &str, fi: u32) -> Option<Arc<OutFile>> {
         let mut st = self.st.lock();
-        let Some(j) = st.jobs.iter_mut().find(|j| j.id == id) else { return Ok(None) };
-        let work_dir = j.work_dir.clone();
-        let Some(f) = j.files.get_mut(fi as usize) else { return Ok(None) };
-        if let Some(h) = &f.handle {
-            return Ok(Some(h.clone()));
+        let j = st.jobs.iter_mut().find(|j| j.id == id)?;
+        let f = j.files.get_mut(fi as usize)?;
+        let path = local_path(&j.work_dir, &f.name);
+        Some(f.handle.get_or_insert_with(|| OutFile::new(path, None, f.bytes, f.done_bytes > 0)).clone())
+    }
+
+    /// Escribe en el disco sin bloquear las demás tareas. Devuelve el búfer.
+    async fn debrid_write(&self, id: &str, fi: u32, file: &Arc<OutFile>, data: Vec<u8>, at: u64) -> std::io::Result<Vec<u8>> {
+        let f = file.clone();
+        let back = tokio::task::spawn_blocking(move || f.write(&data, at).map(|_| data)).await;
+        // Lo que constaba como descargado de este archivo ya no estaba: hay que pedirlo otra vez.
+        if file.was_lost() {
+            self.file_lost(id, fi as usize);
         }
-        let path = local_path(&work_dir, &f.name);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&path)?;
-        if file.metadata().map(|m| m.len()).unwrap_or(0) != f.bytes {
-            file.set_len(f.bytes)?;
-        }
-        let h = Arc::new(file);
-        f.handle = Some(h.clone());
-        Ok(Some(h))
+        back.map_err(|_| std::io::Error::other(t!("dj.writeInterrupted")))?
     }
 
     /// Enlace de descarga de un archivo (se reutiliza mientras no caduque).
@@ -1210,7 +1203,7 @@ impl Engine {
             }
         }
         match then {
-            Then::Fail => self.fail_job(id, msg, "download", false),
+            Then::Fail => self.fail_job(id, Failure::new("download", msg)),
             Then::Next(p) => {
                 lwarn!("{}", t!("log.dj.tryNext", name = name, error = msg.trim_end_matches('.'), provider = p.label()));
                 self.debrid_clear_work(id).await;
@@ -1248,7 +1241,7 @@ impl Engine {
         let nzb = match parsed {
             Ok(n) => n,
             Err(err) => {
-                self.fail_job(id, format!("{} {}", msg, t!("dj.nntpAlsoFailed", error = err)), "download", false);
+                self.fail_job(id, Failure::new("download", format!("{} {}", msg, t!("dj.nntpAlsoFailed", error = err))));
                 return;
             }
         };

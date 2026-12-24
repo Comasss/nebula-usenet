@@ -9,9 +9,14 @@
 //! de llegada y marca cada segmento como hecho; la conexión no espera y sigue con el siguiente
 //! artículo con otro búfer. La cola está limitada para que un disco lento frene la descarga en
 //! vez de llenar la memoria.
+//!
+//! Ese hilo también abre y cierra los archivos. Con el estado del motor bloqueado no se toca el disco:
+//! si la carpeta está en un NAS dormido, la interfaz y la API seguirían sin responder hasta que despierte.
 use crate::engine::{write_all_at, Engine, Outcome, Task};
 use parking_lot::Mutex;
-use std::fs::File;
+use std::fs::{File, OpenOptions};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 use tokio::sync::mpsc;
 
@@ -27,8 +32,78 @@ pub fn is_full(e: &std::io::Error) -> bool {
     matches!(e.kind(), StorageFull | QuotaExceeded) || (cfg!(windows) && matches!(e.raw_os_error(), Some(112) | Some(39)))
 }
 
+/// Un archivo de la carpeta temporal. Se abre al escribir en él por primera vez.
+pub struct OutFile {
+    path: PathBuf,
+    /// Cómo se llama si ya se le había cambiado el nombre.
+    renamed: Option<PathBuf>,
+    /// Tamaño que tendrá, para reservarlo (0 = no se sabe).
+    size: u64,
+    /// Ya consta algo descargado en él: tiene que existir.
+    had_data: bool,
+    file: Mutex<Option<File>>,
+    lost: AtomicBool,
+}
+
+impl OutFile {
+    pub fn new(path: PathBuf, renamed: Option<PathBuf>, size: u64, had_data: bool) -> Arc<Self> {
+        Arc::new(OutFile { path, renamed, size, had_data, file: Mutex::new(None), lost: AtomicBool::new(false) })
+    }
+
+    pub fn write(&self, data: &[u8], offset: u64) -> std::io::Result<()> {
+        let mut g = self.file.lock();
+        let file = match &mut *g {
+            Some(f) => f,
+            slot => slot.insert(self.open()?),
+        };
+        write_all_at(file, data, offset)
+    }
+
+    fn open(&self) -> std::io::Result<File> {
+        // Se conserva el tipo de error: si es que no queda sitio, se para la cola entera.
+        let context = |e: std::io::Error, msg: String| std::io::Error::new(e.kind(), msg);
+        if let Some(dir) = self.path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| {
+                let msg = t!("err.createTemp", path = dir.display(), error = e);
+                context(e, msg)
+            })?;
+        }
+        if let Some(real) = self.renamed.as_ref().filter(|r| self.had_data && !crate::util::exists(&self.path) && crate::util::exists(r)) {
+            let _ = std::fs::rename(real, &self.path);
+        }
+        let file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&self.path).map_err(|e| {
+            let msg = t!("err.create", path = self.path.display(), error = e);
+            context(e, msg)
+        })?;
+        let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+        if len == 0 && self.had_data {
+            self.lost.store(true, Ordering::Relaxed);
+        }
+        if len < self.size {
+            let _ = file.set_len(self.size);
+        }
+        Ok(file)
+    }
+
+    /// ¿Se había descargado algo en este archivo y al abrirlo ya no estaba? Se dice una sola vez.
+    pub fn was_lost(&self) -> bool {
+        self.lost.swap(false, Ordering::Relaxed)
+    }
+
+    /// Lo cierra aunque alguien lo siga teniendo: en Windows, 7-Zip y par2 no pueden leer un archivo
+    /// abierto para escribir.
+    pub fn close(&self) {
+        *self.file.lock() = None;
+    }
+}
+
+/// Fuerza el paso al disco de un archivo ya escrito.
+pub fn sync(path: &std::path::Path) -> std::io::Result<()> {
+    OpenOptions::new().write(true).open(path)?.sync_data()
+}
+
 pub struct Write {
-    pub handle: Arc<File>,
+    pub file: Arc<OutFile>,
     pub data: Vec<u8>,
     pub offset: u64,
     pub task: Task,
@@ -82,7 +157,11 @@ impl DiskWriter {
 
 /// Escribe y marca el segmento; devuelve el búfer para reutilizarlo.
 fn write_now(e: &Arc<Engine>, w: Write) -> Vec<u8> {
-    match write_all_at(&w.handle, &w.data, w.offset) {
+    let done = w.file.write(&w.data, w.offset);
+    if w.file.was_lost() {
+        e.file_lost(&w.task.job_id, w.task.file as usize);
+    }
+    match done {
         Ok(()) => e.complete(&w.task, w.sidx, w.gen, Outcome::Ok { crc_ok: w.crc_ok }),
         Err(err) => e.write_error(&w.task, w.sidx, w.gen, err),
     }
