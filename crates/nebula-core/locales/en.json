@@ -228,6 +228,8 @@
   "imp.passwordFile": "The password file isn't imported: copy the passwords into Fallback passwords",
   "imp.prowlarrEmpty": "Prowlarr has no Usenet indexers",
   "imp.relativeDir": "{key} is a relative path ({dir}); choose the folder in Settings",
+  "imp.noJobFolder": "In SABnzbd, the category \"{name}\" doesn't create a folder for each download. In Nebula you choose that for all of them at once, under Downloads.",
+  "imp.whitelist": "SABnzbd's extension list holds the only ones allowed, and Nebula only has a list of unwanted ones: it isn't imported.",
   "imp.rss": "RSS feeds aren't imported; add them in RSS",
   "imp.schedSkipped": "Scheduled task skipped: {task}",
   "imp.scripts": "Scripts and extensions aren't imported",

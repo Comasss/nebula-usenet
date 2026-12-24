@@ -228,6 +228,8 @@
   "imp.passwordFile": "El archivo de contraseñas no se importa: copia las contraseñas en Contraseñas de reserva",
   "imp.prowlarrEmpty": "Prowlarr no tiene indexadores de Usenet",
   "imp.relativeDir": "{key} es una ruta relativa ({dir}); elige la carpeta en Ajustes",
+  "imp.noJobFolder": "En SABnzbd, la categoría «{name}» no crea una carpeta para cada descarga. En Nebula eso se elige para todas a la vez, en Descargas.",
+  "imp.whitelist": "La lista de extensiones de SABnzbd es de las únicas permitidas, y Nebula solo tiene lista de no deseadas: no se importa.",
   "imp.rss": "Los feeds RSS no se importan; añádelos en RSS",
   "imp.schedSkipped": "Tarea programada omitida: {task}",
   "imp.scripts": "Los scripts y extensiones no se importan",

@@ -228,6 +228,8 @@
   "imp.passwordFile": "パスワードファイルはインポートされません。予備パスワードにコピーしてください",
   "imp.prowlarrEmpty": "Prowlarr に Usenet インデクサーがありません",
   "imp.relativeDir": "{key} は相対パスです（{dir}）。設定でフォルダーを選んでください",
+  "imp.noJobFolder": "SABnzbd のカテゴリ「{name}」はダウンロードごとのフォルダーを作成しません。Nebula ではダウンロード設定で全カテゴリ共通の設定になります。",
+  "imp.whitelist": "SABnzbd の拡張子リストは許可リストですが、Nebula には除外リストしかないため、取り込みません。",
   "imp.rss": "RSS フィードはインポートされません。RSS で追加してください",
   "imp.schedSkipped": "スケジュールタスクをスキップしました: {task}",
   "imp.scripts": "スクリプトと拡張機能はインポートされません",

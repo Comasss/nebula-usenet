@@ -228,6 +228,8 @@
   "imp.passwordFile": "Le fichier de mots de passe n'est pas importé : copiez-les dans Mots de passe de secours",
   "imp.prowlarrEmpty": "Prowlarr n'a aucun indexeur Usenet",
   "imp.relativeDir": "{key} est un chemin relatif ({dir}) ; choisissez le dossier dans Réglages",
+  "imp.noJobFolder": "Dans SABnzbd, la catégorie « {name} » ne crée pas de dossier par téléchargement. Dans Nebula, ce choix vaut pour toutes, dans Téléchargements.",
+  "imp.whitelist": "La liste d'extensions de SABnzbd contient les seules autorisées, alors que Nebula n'a qu'une liste d'indésirables : elle n'est pas importée.",
   "imp.rss": "Les flux RSS ne sont pas importés ; ajoutez-les dans RSS",
   "imp.schedSkipped": "Tâche planifiée ignorée : {task}",
   "imp.scripts": "Les scripts et extensions ne sont pas importés",

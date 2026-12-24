@@ -228,6 +228,8 @@
   "imp.passwordFile": "El fitxer de contrasenyes no s'importa: copia les contrasenyes a Contrasenyes de reserva",
   "imp.prowlarrEmpty": "Prowlarr no té indexadors d'Usenet",
   "imp.relativeDir": "{key} és un camí relatiu ({dir}); tria la carpeta a Configuració",
+  "imp.noJobFolder": "A SABnzbd, la categoria «{name}» no crea una carpeta per a cada baixada. Al Nebula això es tria per a totes alhora, a Baixades.",
+  "imp.whitelist": "La llista d'extensions de SABnzbd és la de les úniques permeses, i el Nebula només té llista de no desitjades: no s'importa.",
   "imp.rss": "Els feeds RSS no s'importen; afegeix-los a RSS",
   "imp.schedSkipped": "Tasca programada omesa: {task}",
   "imp.scripts": "Els scripts i les extensions no s'importen",
