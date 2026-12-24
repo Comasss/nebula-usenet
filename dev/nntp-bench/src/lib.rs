@@ -258,7 +258,7 @@ impl Server {
                 if me.down.load(Ordering::SeqCst) {
                     return;
                 }
-                if me.answers.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_err() {
+                if me.answers.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_err() {
                     // Se queda abierta y sin decir nada hasta que el cliente se cansa.
                     let _ = tokio::io::copy(&mut { sock }, &mut tokio::io::sink()).await;
                     return;
@@ -351,7 +351,7 @@ impl Server {
                         } else {
                             w.write_all(format!("222 0 <{id}>\r\n").as_bytes()).await?;
                         }
-                        if self.cut_bodies.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok() {
+                        if self.cut_bodies.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok() {
                             w.write_all(&body[..body.len() / 2]).await?;
                             return w.flush().await;
                         }

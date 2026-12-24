@@ -1143,6 +1143,20 @@ pub struct AddRequest {
     pub force: bool,
 }
 
+/// Por qué no ha entrado un NZB en la cola.
+#[derive(Debug, Default, Clone)]
+pub struct Refused {
+    pub error: String,
+    /// Por lo que es (repetido, con archivos no deseados) y no por un problema que se pueda pasar solo.
+    pub rejected: bool,
+}
+
+impl From<String> for Refused {
+    fn from(error: String) -> Self {
+        Self { error, rejected: false }
+    }
+}
+
 impl AddRequest {
     /// Petición con todo por defecto (lo decide la categoría) para un NZB ya en vista previa.
     pub fn with_defaults(preview: &NzbPreview, paused: bool) -> Self {
@@ -2451,6 +2465,10 @@ impl Engine {
     }
 
     pub fn add_job(self: &Arc<Self>, req: AddRequest) -> Result<String, String> {
+        self.try_add(req).map_err(|r| r.error)
+    }
+
+    pub fn try_add(self: &Arc<Self>, req: AddRequest) -> Result<String, Refused> {
         let token = req.token.clone();
         let pending = self.st.lock().pending.remove(&token).ok_or_else(|| t!("err.previewExpiredReAdd"))?;
         let added = self.add_pending(&pending, req);
@@ -2461,7 +2479,7 @@ impl Engine {
         added
     }
 
-    fn add_pending(self: &Arc<Self>, pending: &PendingNzb, req: AddRequest) -> Result<String, String> {
+    fn add_pending(self: &Arc<Self>, pending: &PendingNzb, req: AddRequest) -> Result<String, Refused> {
         // La categoría pone lo que la petición no trae: carpeta, método, prioridad y post-procesado.
         let cat = crate::categories::resolve(&self.settings.read(), req.category.as_deref(), &req.newznab);
         let dest = if req.dest_dir.trim().is_empty() { cat.dest_dir.clone() } else { PathBuf::from(req.dest_dir.trim()) };
@@ -2483,7 +2501,7 @@ impl Engine {
             if let Some(other) = self.find_duplicate(&name, &fingerprint) {
                 lwarn!("{}", t!("log.duplicate", name = name, other = other));
                 match dup_action.as_str() {
-                    "skip" => return Err(t!("err.duplicate", name = other)),
+                    "skip" => return Err(Refused { error: t!("err.duplicate", name = other), rejected: true }),
                     "pause" => force_pause = true,
                     _ => {}
                 }
@@ -2499,7 +2517,7 @@ impl Engine {
             let list = bad.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
             lwarn!("{}", t!("log.unwanted", name = name, files = list));
             match unwanted_action.as_str() {
-                "fail" => return Err(t!("err.unwanted", files = list)),
+                "fail" => return Err(Refused { error: t!("err.unwanted", files = list), rejected: true }),
                 "skip" => notes.push(t!("warn.unwantedSkipped", files = list)),
                 _ => notes.push(t!("warn.unwanted", files = list)),
             }

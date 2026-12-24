@@ -3,7 +3,7 @@
 
 //! Lo que comparten las pruebas de extremo a extremo: el motor de verdad, sin interfaz, contra un servidor
 //! NNTP simulado (`dev/nntp-bench`) que puede fallar a propósito.
-#![allow(dead_code)]
+#![allow(dead_code, unused_imports)]
 pub use nebula_core::config::{AppPaths, ServerConfig, Settings};
 pub use nebula_core::engine::{AddRequest, Engine, HistoryEntry, JobStatus};
 pub use nntp_bench::{Post, Server};

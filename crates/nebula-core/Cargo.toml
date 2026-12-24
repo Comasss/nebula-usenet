@@ -27,6 +27,8 @@ futures-util = { version = "0.3", default-features = false }
 roxmltree = "0.21.2"
 crc32fast = "1"
 regex = "1"
+# Las reglas RSS: admite `(?!…)` y compañía, que las expresiones de Sonarr y del navegador también.
+fancy-regex = "0.16"
 uuid = { version = "1", features = ["v4"] }
 dirs = "6"
 flate2 = "1"
