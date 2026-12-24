@@ -1218,6 +1218,7 @@
       "sleep": "The PC is about to sleep",
       "hibernate": "The PC is about to hibernate",
       "sub": "The download queue is empty. Happening in {secs} s.",
+      "waiting": "The countdown starts once the script and notifications launched on finish are done.",
       "test": "This is a test: nothing will happen at the end."
     }
   },

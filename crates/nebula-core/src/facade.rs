@@ -236,7 +236,7 @@ impl Engine {
             if !self.platform.supports_power() {
                 return Err(t!("finish.windowsOnly"));
             }
-            crate::finish::start_power(self, &action.power, true);
+            crate::finish::start_power(self, &action.power, true, None);
             return Ok(());
         }
         let res = crate::finish::run(&action, &crate::finish::sample_event()).await;

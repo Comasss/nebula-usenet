@@ -1218,6 +1218,7 @@
       "sleep": "Il PC sta per sospendersi",
       "hibernate": "Il PC sta per andare in ibernazione",
       "sub": "La coda dei download è vuota. Tra {secs} s.",
+      "waiting": "Il conto alla rovescia parte quando finiscono lo script e le notifiche avviati al termine.",
       "test": "Questa è una prova: alla fine non succederà nulla."
     }
   },

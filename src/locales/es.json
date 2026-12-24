@@ -1218,6 +1218,7 @@
       "sleep": "El equipo se va a suspender",
       "hibernate": "El equipo se va a hibernar",
       "sub": "La cola de descargas está vacía. Ocurrirá en {secs} s.",
+      "waiting": "Empezará a contar cuando acabe lo que se ha lanzado al terminar (el script o los avisos).",
       "test": "Esto es una prueba: al terminar no pasará nada."
     }
   },

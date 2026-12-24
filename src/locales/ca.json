@@ -1218,6 +1218,7 @@
       "sleep": "L'equip se suspendrà",
       "hibernate": "L'equip s'hibernarà",
       "sub": "La cua de baixades és buida. Passarà d'aquí a {secs} s.",
+      "waiting": "El compte enrere començarà quan acabi el que s'ha llançat en acabar (l'script o els avisos).",
       "test": "Això és una prova: en acabar no passarà res."
     }
   },

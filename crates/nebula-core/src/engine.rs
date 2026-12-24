@@ -1384,6 +1384,8 @@ pub struct Engine {
     pub debrid_fetch: Semaphore,
     /// Serializa las peticiones de enlaces de descarga debrid.
     pub debrid_links: tokio::sync::Mutex<()>,
+    /// Turnos para enviar NZB a cada servicio debrid (por su id).
+    pub debrid_gates: Mutex<HashMap<String, Arc<crate::debrid_job::Gate>>>,
     pub dirty: AtomicBool,
     /// Una escritura de la cola (y del historial) cada vez, en el orden en que se piden.
     queue_io: Mutex<()>,
@@ -1522,6 +1524,7 @@ impl Engine {
             unpack_sem: Semaphore::new(1),
             debrid_fetch: Semaphore::new(1),
             debrid_links: tokio::sync::Mutex::new(()),
+            debrid_gates: Mutex::default(),
             dirty: AtomicBool::new(false),
             queue_io: Mutex::new(()),
             history_io: Mutex::new(()),
@@ -2636,9 +2639,7 @@ impl Engine {
             st.jobs.remove(pos)
         };
         job.cancel.cancel();
-        if let Some(d) = &job.debrid {
-            self.debrid_forget(d);
-        }
+        self.debrid_forget(&job);
         linfo!("{}", t!("log.removed", name = job.name));
         let staging = crate::postproc::staging_dir(&job.dest_dir, &job.work_dir);
         // Lo que se haya extraído no es más que una copia de lo descargado, salvo a mitad de la entrega.
@@ -3092,6 +3093,7 @@ impl Engine {
             (a, b) => b.or(a),
         };
         let _ = std::fs::remove_file(parts_file(&job.nzb_path));
+        self.debrid_forget(&job);
         linfo!("{}{}", t!("log.completed", name = job.name), done.warning.map(|w| format!(" ({})", t!("log.warning", detail = w))).unwrap_or_default());
         if self.settings.read().notify_complete {
             self.notify_os(&t!("notify.completed"), &job.name);
@@ -3110,6 +3112,7 @@ impl Engine {
             st.jobs.remove(pos)
         };
         job.cancel.cancel();
+        self.debrid_forget(&job);
         // Qué está ya bajado, para que «Reintentar» solo pida lo que falta.
         if !job.pp_only && job.debrid.is_none() {
             let parts = SavedParts { files: job.saved_files(true), touched: job.x.touched };
@@ -3677,7 +3680,6 @@ impl Engine {
                 continue;
             }
             if let Some(sd) = sj.debrid.clone() {
-                let fetch = sd.phase == DebridPhase::Fetch;
                 let mut job = Job::new_debrid(
                     sj.id.clone(),
                     sj.name.clone(),
@@ -3695,24 +3697,22 @@ impl Engine {
                 job.indexer = sj.indexer.clone();
                 job.category = sj.category.clone();
                 job.priority = sj.priority;
-                if fetch {
-                    job.files = sj
-                        .files
-                        .iter()
-                        .map(|sf| {
-                            let mut f = crate::debrid_job::job_file(sf.name.clone(), sf.bytes, sf.remote.clone().unwrap_or_default());
-                            let n = f.segments.len();
-                            let done = hex_to_bits(&sf.done, n);
-                            for (i, s) in f.segments.iter_mut().enumerate() {
-                                if done[i] {
-                                    s.state = SegState::Done;
-                                }
+                job.files = sj
+                    .files
+                    .iter()
+                    .map(|sf| {
+                        let mut f = crate::debrid_job::job_file(sf.name.clone(), sf.bytes, sf.remote.clone().unwrap_or_default());
+                        let n = f.segments.len();
+                        let done = hex_to_bits(&sf.done, n);
+                        for (i, s) in f.segments.iter_mut().enumerate() {
+                            if done[i] {
+                                s.state = SegState::Done;
                             }
-                            f.synced = sf.done.clone();
-                            f
-                        })
-                        .collect();
-                }
+                        }
+                        f.synced = sf.done.clone();
+                        f
+                    })
+                    .collect();
                 job.recount();
                 extras(&mut job);
                 if job.x.moving.is_some() || (sj.status.is_pp() && job.remaining == 0) || (job.download_done() && sj.status != JobStatus::Paused) {

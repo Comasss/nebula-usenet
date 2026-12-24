@@ -1218,6 +1218,7 @@
       "sleep": "O PC vai suspender",
       "hibernate": "O PC vai hibernar",
       "sub": "A fila de downloads está vazia. Acontece em {secs} s.",
+      "waiting": "A contagem começa quando terminarem o script e os avisos iniciados ao concluir.",
       "test": "Isto é um teste: no fim não acontecerá nada."
     }
   },

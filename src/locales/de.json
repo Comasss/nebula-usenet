@@ -1218,6 +1218,7 @@
       "sleep": "Der PC wechselt in den Energiesparmodus",
       "hibernate": "Der PC wechselt in den Ruhezustand",
       "sub": "Die Download-Warteschlange ist leer. In {secs} s.",
+      "waiting": "Der Countdown startet, sobald das Skript und die Benachrichtigungen vom Abschluss fertig sind.",
       "test": "Das ist ein Test: Am Ende passiert nichts."
     }
   },

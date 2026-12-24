@@ -5,8 +5,8 @@
 //! cola se queda vacía. Cada acción elige con cuáles de esos tres casos se dispara.
 //! - Notificaciones (Discord, Telegram, ntfy y webhook genérico): en todas las plataformas.
 //! - Script o programa: solo en el escritorio, con un tiempo límite y los datos en variables NEBULA_*.
-//! - Energía (apagar, suspender, hibernar): solo en Windows y solo con la cola vacía, tras una
-//!   cuenta atrás de 60 s que se puede cancelar desde una ventana, la notificación o la bandeja.
+//! - Energía (apagar, suspender, hibernar): solo con la cola vacía, cuando han acabado las demás acciones
+//!   y tras una cuenta atrás de 60 s que se puede cancelar desde una ventana, la notificación o la bandeja.
 //!
 //! Nada de esto bloquea las descargas: cada acción va en su propia tarea y sus errores van al Log.
 use crate::config::{FinishAction, Settings};
@@ -16,8 +16,8 @@ use crate::{lerror, linfo, lwarn};
 use parking_lot::Mutex;
 use serde::Serialize;
 use serde_json::json;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::LazyLock;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 use crate::bus;
 
@@ -67,6 +67,24 @@ pub struct Runtime {
     totals: Mutex<Totals>,
     power: Mutex<Option<Countdown>>,
     power_gen: AtomicU64,
+    /// Scripts y avisos en marcha: hasta que acaben no se apaga el equipo.
+    running: Arc<AtomicUsize>,
+}
+
+/// Una acción en marcha: cuenta mientras no se suelte.
+struct Running(Arc<AtomicUsize>);
+
+impl Running {
+    fn new(rt: &Runtime) -> Self {
+        rt.running.fetch_add(1, Ordering::SeqCst);
+        Running(rt.running.clone())
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 #[derive(Default)]
@@ -87,6 +105,11 @@ pub struct Countdown {
     pub remaining: u32,
     /// Prueba desde Ajustes: al terminar la cuenta atrás no se apaga nada.
     pub test: bool,
+    /// Parada hasta que acabe algún script o aviso.
+    pub waiting: bool,
+    /// Acción que se desactiva al apagar («Solo esta vez»).
+    #[serde(skip)]
+    once: Option<String>,
 }
 
 /// Segundos de la cuenta atrás antes de apagar, suspender o hibernar.
@@ -163,11 +186,10 @@ pub fn on_job(e: &Engine, job: &Job, entry: &HistoryEntry, ok: bool) {
     }
 }
 
-/// Se añadió algo a la cola: si había una cuenta atrás de apagado, se cancela.
+/// Se añadió algo a la cola: si había una cuenta atrás de apagado, se cancela. La acción sigue activada, y
+/// volverá a dispararse cuando se vacíe otra vez.
 pub fn on_job_added(e: &Engine) {
-    if e.finish.power.lock().is_some() {
-        cancel_power(e);
-    }
+    stop_power(e);
 }
 
 fn dispatch(e: &Engine, ev: Event, trigger: Trigger) {
@@ -175,23 +197,22 @@ fn dispatch(e: &Engine, ev: Event, trigger: Trigger) {
     for a in actions {
         if a.kind == "power" {
             if trigger == Trigger::QueueEmpty && e.platform.supports_power() {
-                if a.once {
-                    disarm_once(e, &a.id);
-                }
-                start_power(e, &a.power, false);
+                start_power(e, &a.power, false, a.once.then(|| a.id.clone()));
             }
             continue;
         }
         let ev = ev.clone();
+        let running = Running::new(&e.finish);
         crate::rt::spawn(async move {
-            if let Err(err) = run(&a, &ev).await {
+            let _running = running;
+            if let Err(err) = run_insisting(&a, &ev).await {
                 lerror!("{}", t!("finish.error", action = label(&a), error = err));
             }
         });
     }
 }
 
-/// "Solo esta vez": la acción se desactiva al dispararse.
+/// "Solo esta vez": la acción se desactiva al apagar, o si se cancela a mano la cuenta atrás.
 fn disarm_once(e: &Engine, id: &str) {
     change(e, |s| {
         if let Some(a) = s.finish_actions.iter_mut().find(|a| a.id == id) {
@@ -245,10 +266,25 @@ fn power_name(mode: &str) -> String {
 /// Ejecuta una acción (no la de energía) con el evento dado.
 pub async fn run(a: &FinishAction, ev: &Event) -> Result<(), String> {
     match a.kind.as_str() {
-        "discord" | "telegram" | "ntfy" | "webhook" => notify(a, ev).await,
+        "discord" | "telegram" | "ntfy" | "webhook" => notify(a, ev).await.map_err(|e| e.0),
         "script" => run_script(a, ev).await,
         other => Err(t!("finish.unknownKind", kind = other)),
     }
+}
+
+/// Como `run`, pero vuelve a intentar los avisos que no han salido por algo pasajero: al acabar una descarga
+/// de madrugada no hay nadie para mandarlos otra vez.
+async fn run_insisting(a: &FinishAction, ev: &Event) -> Result<(), String> {
+    if a.kind == "script" {
+        return run(a, ev).await;
+    }
+    for wait in [5, 30, 120] {
+        match notify(a, ev).await {
+            Err(Unsent(_, Some(asked))) => tokio::time::sleep(asked.max(Duration::from_secs(wait)).min(Duration::from_secs(300))).await,
+            r => return r.map_err(|e| e.0),
+        }
+    }
+    notify(a, ev).await.map_err(|e| e.0)
 }
 
 // ---------------------------------------------------------------------------
@@ -439,7 +475,16 @@ fn truncate(s: &str, max: usize) -> String {
     }
 }
 
-async fn notify(a: &FinishAction, ev: &Event) -> Result<(), String> {
+/// Un aviso que no ha salido: por qué, y cuánto esperar para repetirlo si merece la pena (cero si no lo dicen).
+struct Unsent(String, Option<Duration>);
+
+impl From<String> for Unsent {
+    fn from(e: String) -> Self {
+        Unsent(e, None)
+    }
+}
+
+async fn notify(a: &FinishAction, ev: &Event) -> Result<(), Unsent> {
     let (url, body) = request(a, ev)?;
     let mut req = HTTP
         .post(url)
@@ -449,18 +494,27 @@ async fn notify(a: &FinishAction, ev: &Event) -> Result<(), String> {
         req = req.bearer_auth(a.token.trim());
     }
     // Sin la URL en el error: lleva el token de Telegram o el secreto del webhook.
-    let res = req.send().await.map_err(|e| e.without_url().to_string())?;
+    let res = req.send().await.map_err(|e| Unsent(t!("finish.netError", error = crate::util::error_chain(&e.without_url())), Some(Duration::ZERO)))?;
     let status = res.status();
     if status.is_success() {
         return Ok(());
     }
+    let header = res.headers().get(reqwest::header::RETRY_AFTER).and_then(|v| v.to_str().ok()?.trim().parse::<f64>().ok());
     let raw = res.text().await.unwrap_or_default();
+    let again = (status.as_u16() == 429 || status.is_server_error()).then(|| Duration::from_secs_f64(header.or_else(|| asked_wait(&raw)).unwrap_or(0.0).clamp(0.0, 3600.0)));
     let detail = truncate(&error_detail(&raw), 200);
-    Err(if detail.is_empty() {
+    let msg = if detail.is_empty() {
         t!("finish.httpStatus", status = status.as_u16())
     } else {
         t!("finish.httpDetail", status = status.as_u16(), detail = detail)
-    })
+    };
+    Err(Unsent(msg, again))
+}
+
+/// Segundos que piden esperar Discord («retry_after») o Telegram («parameters.retry_after») en la respuesta.
+fn asked_wait(raw: &str) -> Option<f64> {
+    let v: serde_json::Value = serde_json::from_str(raw).ok()?;
+    v.get("retry_after").or_else(|| v.get("parameters")?.get("retry_after"))?.as_f64()
 }
 
 // ---------------------------------------------------------------------------
@@ -512,21 +566,30 @@ async fn run_script(a: &FinishAction, ev: &Event) -> Result<(), String> {
         .kill_on_drop(true);
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    // Un grupo para él y lo que lance, para poder pararlo todo junto.
+    #[cfg(unix)]
+    cmd.process_group(0);
     let secs = a.timeout_secs.clamp(1, 3600);
-    let child = cmd.spawn().map_err(|e| t!("finish.scriptStart", error = e))?;
-    // Si se pasa del tiempo, al soltar el proceso (kill_on_drop) se termina.
-    let out = match tokio::time::timeout(Duration::from_secs(secs as u64), child.wait_with_output()).await {
-        Err(_) => return Err(t!("finish.scriptTimeout", secs = secs)),
+    let mut child = cmd.spawn().map_err(|e| t!("finish.scriptStart", error = e))?;
+    let family = Family::of(&child);
+    let (stdout, stderr) = (Tail::read(child.stdout.take()), Tail::read(child.stderr.take()));
+    let status = match tokio::time::timeout(Duration::from_secs(secs as u64), child.wait()).await {
+        Err(_) => {
+            family.stop(&mut child).await;
+            return Err(t!("finish.scriptTimeout", secs = secs));
+        }
         Ok(r) => r.map_err(|e| e.to_string())?,
     };
-    if out.status.success() {
+    if status.success() {
         linfo!("{}", t!("finish.scriptDone", action = label(a)));
         return Ok(());
     }
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let tail = stderr.trim().lines().last().or_else(|| stdout.trim().lines().last()).unwrap_or("").trim().to_string();
-    let code = out.status.code().map(|c| c.to_string()).unwrap_or_else(|| "?".into());
+    let last = |text: String| text.trim().lines().last().unwrap_or("").trim().to_string();
+    let mut tail = last(stderr.finish().await);
+    if tail.is_empty() {
+        tail = last(stdout.finish().await);
+    }
+    let code = status.code().map(|c| c.to_string()).unwrap_or_else(|| "?".into());
     Err(if tail.is_empty() {
         t!("finish.scriptExit", code = code)
     } else {
@@ -534,8 +597,107 @@ async fn run_script(a: &FinishAction, ev: &Event) -> Result<(), String> {
     })
 }
 
+/// El final de lo que escribe un script. Se lee aparte: si deja algo en marcha con la salida abierta, no
+/// hay que esperar a que la cierre.
+#[cfg(not(target_os = "android"))]
+struct Tail {
+    text: Arc<Mutex<Vec<u8>>>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+#[cfg(not(target_os = "android"))]
+impl Tail {
+    const KEEP: usize = 16 * 1024;
+
+    fn read(from: Option<impl tokio::io::AsyncRead + Unpin + Send + 'static>) -> Self {
+        use tokio::io::AsyncReadExt;
+        let text = Arc::new(Mutex::new(Vec::new()));
+        let into = text.clone();
+        let task = tokio::spawn(async move {
+            let Some(mut from) = from else { return };
+            let mut buf = vec![0u8; 8192];
+            while let Ok(n) = from.read(&mut buf).await {
+                if n == 0 {
+                    break;
+                }
+                let mut t = into.lock();
+                t.extend_from_slice(&buf[..n]);
+                let extra = t.len().saturating_sub(Self::KEEP);
+                t.drain(..extra);
+            }
+        });
+        Tail { text, task }
+    }
+
+    async fn finish(mut self) -> String {
+        let _ = tokio::time::timeout(Duration::from_secs(2), &mut self.task).await;
+        self.task.abort();
+        let text = self.text.lock();
+        String::from_utf8_lossy(&text).to_string()
+    }
+}
+
+/// Un script y todo lo que haya lanzado. Al pasarse del tiempo hay que pararlo entero: si no, sigue lo que
+/// estuviera haciendo (un rsync, un ffmpeg) aunque el script ya no esté.
+#[cfg(unix)]
+#[cfg(not(target_os = "android"))]
+struct Family(Option<i32>);
+
+#[cfg(unix)]
+#[cfg(not(target_os = "android"))]
+impl Family {
+    fn of(child: &tokio::process::Child) -> Self {
+        Family(child.id().map(|p| p as i32))
+    }
+
+    async fn stop(&self, child: &mut tokio::process::Child) {
+        let signal = |s: i32| {
+            if let Some(group) = self.0 {
+                unsafe { libc::killpg(group, s) };
+            }
+        };
+        // Primero por las buenas, por si tiene algo que recoger.
+        signal(libc::SIGTERM);
+        let _ = tokio::time::timeout(Duration::from_secs(3), child.wait()).await;
+        signal(libc::SIGKILL);
+        let _ = child.kill().await;
+    }
+}
+
+#[cfg(windows)]
+struct Family(usize);
+
+#[cfg(windows)]
+impl Family {
+    fn of(child: &tokio::process::Child) -> Self {
+        use windows_sys::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW};
+        // No se cierran solos al soltarlo: un script puede dejar algo en marcha a propósito.
+        let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if let (false, Some(handle)) = (job.is_null(), child.raw_handle()) {
+            unsafe { AssignProcessToJobObject(job, handle as _) };
+        }
+        Family(job as usize)
+    }
+
+    async fn stop(&self, child: &mut tokio::process::Child) {
+        if self.0 != 0 {
+            unsafe { windows_sys::Win32::System::JobObjects::TerminateJobObject(self.0 as _, 1) };
+        }
+        let _ = child.kill().await;
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Family {
+    fn drop(&mut self) {
+        if self.0 != 0 {
+            unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0 as _) };
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
-// Energía (Windows)
+// Energía
 // ---------------------------------------------------------------------------
 
 /// Cuenta atrás en curso, si la hay.
@@ -543,8 +705,9 @@ pub fn power_status(rt: &Runtime) -> Option<Countdown> {
     rt.power.lock().clone()
 }
 
-/// Empieza la cuenta atrás (sustituye a la que hubiera). Muestra la ventana y la notificación.
-pub fn start_power(e: &Engine, mode: &str, test: bool) {
+/// Empieza la cuenta atrás (sustituye a la que hubiera). Muestra la ventana y la notificación. `once` es la
+/// acción que hay que desactivar al apagar, si era «Solo esta vez».
+pub fn start_power(e: &Engine, mode: &str, test: bool, once: Option<String>) {
     let rt = &e.finish;
     let mode = match mode {
         "sleep" | "hibernate" => mode.to_string(),
@@ -552,7 +715,7 @@ pub fn start_power(e: &Engine, mode: &str, test: bool) {
     };
     let gen = rt.power_gen.fetch_add(1, Ordering::SeqCst) + 1;
     let secs = if test { POWER_TEST_SECS } else { POWER_SECS };
-    let cd = Countdown { gen, mode: mode.clone(), remaining: secs, test };
+    let cd = Countdown { gen, mode: mode.clone(), remaining: secs, test, waiting: false, once: once.clone() };
     *rt.power.lock() = Some(cd.clone());
     linfo!("{}", t!("finish.powerStarted", action = power_name(&mode), secs = secs));
     bus::emit(bus::Event::PowerCountdown(cd));
@@ -561,25 +724,37 @@ pub fn start_power(e: &Engine, mode: &str, test: bool) {
     e.platform.notify_power(&power_name(&mode), &t!("finish.powerBody", secs = secs), &t!("finish.cancel"));
     let Some(e) = e.arc() else { return };
     crate::rt::spawn(async move {
-        for left in (0..secs).rev() {
+        let mut left = secs;
+        while left > 0 {
             tokio::time::sleep(Duration::from_secs(1)).await;
+            // Lo que se ha lanzado al acabar (copiar a otro disco, avisar) tiene que terminar antes.
+            let waiting = !test && e.finish.running.load(Ordering::SeqCst) > 0;
             let mut cur = e.finish.power.lock();
-            match cur.as_mut() {
-                Some(c) if c.gen == gen => {
-                    c.remaining = left;
-                    bus::emit(bus::Event::PowerCountdown(c.clone()));
-                }
-                _ => return,
+            let Some(c) = cur.as_mut().filter(|c| c.gen == gen) else { return };
+            if waiting && c.waiting {
+                continue;
             }
-            if left == 0 {
-                *cur = None;
+            c.waiting = waiting;
+            if !waiting {
+                left -= 1;
+                c.remaining = left;
             }
+            bus::emit(bus::Event::PowerCountdown(c.clone()));
         }
+        // Lo último antes de apagar, por si en este segundo ha entrado algo en la cola.
+        if !test && !e.st.lock().jobs.is_empty() {
+            stop_power(&e);
+            return;
+        }
+        *e.finish.power.lock() = None;
         e.platform.power_window(false);
         e.platform.refresh_power();
         if test {
             linfo!("{}", t!("finish.powerTestDone", action = power_name(&mode)));
             return;
+        }
+        if let Some(id) = once {
+            disarm_once(&e, &id);
         }
         linfo!("{}", t!("finish.powerNow", action = power_name(&mode)));
         e.save_queue();
@@ -590,14 +765,23 @@ pub fn start_power(e: &Engine, mode: &str, test: bool) {
     });
 }
 
-/// Cancela la cuenta atrás. Devuelve si había una.
+/// Cancela la cuenta atrás porque lo ha pedido el usuario. Devuelve si había una. Si era «Solo esta vez»,
+/// se da por gastada.
 pub fn cancel_power(e: &Engine) -> bool {
-    let Some(cd) = e.finish.power.lock().take() else { return false };
+    let Some(cd) = stop_power(e) else { return false };
+    if let Some(id) = cd.once {
+        disarm_once(e, &id);
+    }
+    true
+}
+
+fn stop_power(e: &Engine) -> Option<Countdown> {
+    let cd = e.finish.power.lock().take()?;
     lwarn!("{}", t!("finish.powerCancelled", action = power_name(&cd.mode)));
     bus::emit(bus::Event::PowerCancelled);
     e.platform.power_window(false);
     e.platform.refresh_power();
-    true
+    Some(cd)
 }
 
 /// Acción de energía que se dispara con la cola vacía, si hay una activa.
@@ -713,6 +897,41 @@ mod tests {
     }
 
     #[test]
+    fn waits_asked_by_the_service() {
+        assert_eq!(asked_wait(r#"{"message":"You are being rate limited.","retry_after":1.5}"#), Some(1.5));
+        assert_eq!(asked_wait(r#"{"ok":false,"error_code":429,"parameters":{"retry_after":14}}"#), Some(14.0));
+        assert_eq!(asked_wait("<html>"), None);
+    }
+
+    /// Un aviso que no sale por algo pasajero se repite, y el error dice la causa.
+    #[tokio::test]
+    async fn notifications_say_why_they_fail() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        let mut a = action("webhook");
+        a.url = format!("http://127.0.0.1:{port}/hook");
+        tokio::spawn(async move {
+            for answer in ["503 Service Unavailable", "404 Not Found", "200 OK"] {
+                let (mut s, _) = l.accept().await.unwrap();
+                let mut b = vec![0u8; 8192];
+                let _ = s.read(&mut b).await;
+                let _ = s.write_all(format!("HTTP/1.1 {answer}\r\nRetry-After: 7\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await;
+            }
+        });
+        let ev = sample_event();
+        let Err(Unsent(msg, again)) = notify(&a, &ev).await else { panic!("debería fallar") };
+        assert!(msg.contains("503"), "{msg}");
+        assert_eq!(again, Some(Duration::from_secs(7)));
+        // Un 404 no se arregla solo.
+        assert!(matches!(notify(&a, &ev).await, Err(Unsent(_, None))));
+        assert!(notify(&a, &ev).await.is_ok());
+        let Err(Unsent(msg, again)) = notify(&a, &ev).await else { panic!("ya no escucha nadie") };
+        assert!(msg.to_lowercase().contains("refused") || msg.contains("111") || msg.contains("61") || msg.contains("10061"), "{msg}");
+        assert_eq!(again, Some(Duration::ZERO));
+    }
+
+    #[test]
     fn triggers() {
         let mut a = action("discord");
         a.on_complete = true;
@@ -793,9 +1012,25 @@ mod tests {
             assert!(run(&a, &ev).await.is_err());
             assert!(start.elapsed() < Duration::from_secs(4));
 
+            // Al pasarse del tiempo se para también lo que haya lanzado, aunque no haga caso a la primera.
+            let alive = dir.join("vivo.txt");
+            std::fs::write(&script, format!("#!/bin/sh\ntrap '' TERM\n(trap '' TERM; while true; do date +%s%N > '{}'; sleep 0.1; done) &\nwait\n", alive.display())).unwrap();
+            assert!(run(&a, &ev).await.is_err());
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let before = std::fs::read_to_string(&alive).unwrap();
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            assert_eq!(std::fs::read_to_string(&alive).unwrap(), before, "sigue en marcha");
+
             std::fs::write(&script, "#!/bin/sh\necho roto >&2\nexit 3\n").unwrap();
             let err = run(&a, &ev).await.unwrap_err();
             assert!(err.contains('3') && err.contains("roto"), "{}", err);
+
+            // Si deja algo en marcha a propósito, no se espera a que acabe.
+            a.timeout_secs = 20;
+            std::fs::write(&script, "#!/bin/sh\nsleep 8 &\nexit 0\n").unwrap();
+            let start = std::time::Instant::now();
+            run(&a, &ev).await.unwrap();
+            assert!(start.elapsed() < Duration::from_secs(5));
             let _ = std::fs::remove_dir_all(dir);
         }
     }

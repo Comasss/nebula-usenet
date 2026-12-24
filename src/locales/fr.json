@@ -1218,6 +1218,7 @@
       "sleep": "Le PC va se mettre en veille",
       "hibernate": "Le PC va passer en veille prolongée",
       "sub": "La file de téléchargement est vide. Dans {secs} s.",
+      "waiting": "Le compte à rebours commence une fois terminés le script et les notifications lancés à la fin.",
       "test": "Ceci est un test : rien ne se passera à la fin."
     }
   },

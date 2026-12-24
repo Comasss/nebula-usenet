@@ -16,6 +16,16 @@ pub fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// Causa de un error de red. El texto de reqwest solo dice que falló la petición; el motivo (nombre que no
+/// existe, conexión rechazada, certificado…) va dentro.
+pub fn error_chain(e: &dyn std::error::Error) -> String {
+    let mut last = e;
+    while let Some(cause) = last.source() {
+        last = cause;
+    }
+    last.to_string()
+}
+
 pub fn now_secs() -> u64 {
     now_ms() / 1000
 }
