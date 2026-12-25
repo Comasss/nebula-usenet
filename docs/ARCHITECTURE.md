@@ -12,13 +12,13 @@ src                  the interface (Svelte), shared by every host
 
 ## nebula-core
 
-Everything that downloads and processes: the queue and the NNTP workers (`engine.rs`, `nntp.rs`, `yenc.rs`, with a single disk-writer thread in `disk.rs`), NZB parsing, post-processing with par2 and 7-Zip (`postproc.rs`, with the PAR2 sets in `par2.rs` and deobfuscation in `deobfuscate.rs`), the scheduler (`schedule.rs`) and per-server quotas (`quota.rs`), importing SABnzbd and NZBGet configurations and Prowlarr/NZBHydra2 indexers (`import.rs`), categories, debrid services, indexers, RSS, actions on finish, statistics, the Newznab and SABnzbd APIs, remote control, moving settings to another device, settings and their files, the log and the engine's translations (`locales/`).
+Everything that downloads and processes: the queue and the NNTP workers (`engine/`, `nntp.rs`, `yenc.rs`, with a single disk-writer thread in `disk.rs`), NZB parsing, post-processing with par2 and 7-Zip (`postproc.rs`, with the PAR2 sets in `par2.rs` and deobfuscation in `deobfuscate.rs`), the scheduler (`schedule.rs`) and per-server quotas (`quota.rs`), importing SABnzbd and NZBGet configurations and Prowlarr/NZBHydra2 indexers (`import.rs`), categories, debrid services, indexers, RSS, actions on finish, statistics, the Newznab and SABnzbd APIs, remote control, moving settings to another device, settings and their files, the log and the engine's translations (`locales/`).
 
 It depends on tokio, reqwest and the like, never on Tauri; CI checks that `cargo build -p nebula-core` works and that `cargo tree -p nebula-core` has no `tauri`.
 
 | Module | What it is |
 |---|---|
-| `engine.rs` | `Engine`: the queue, the history and the workers. Created with `Engine::new(platform, paths, settings)` and started with `start()`. |
+| `engine/` | `Engine`: the queue, the history and the workers. Created with `Engine::new(platform, paths, settings)` and started with `start()`. Its methods are spread over modules by subject: `queue` (adding, removing, ordering), `job` (one download inside), `servers` (which ones can be used and for what), `dispatch` (which article is next and what to do with the answer), `worker` (one connection), `pp` (what post-processing needs), `history`, `saved` (the queue on disk), `sampler` (what is looked at every half second), `views` (what is shown) and `limiter`. The disk and the network are never touched with the state locked. |
 | `conns.rs` | How many connections each server may open and when: one until it lets us in, fewer if it refuses some, and none until the old ones close after changing a server. |
 | `par2.rs` | Reads `.par2` files to know which set each one belongs to and which files it describes. An NZB can bring several sets, with files called anything: what counts is the identifier inside them, not the name. |
 | `postproc.rs` | Verifies and repairs every set, extracts in a temporary folder and moves the result to the destination in one go. What it had moved is written down, so it can go on after a cut. |

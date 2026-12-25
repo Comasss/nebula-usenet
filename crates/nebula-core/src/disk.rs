@@ -12,7 +12,7 @@
 //!
 //! Ese hilo también abre y cierra los archivos. Con el estado del motor bloqueado no se toca el disco:
 //! si la carpeta está en un NAS dormido, la interfaz y la API seguirían sin responder hasta que despierte.
-use crate::engine::{write_all_at, Engine, Outcome, Task};
+use crate::engine::{Engine, Outcome, Task};
 use parking_lot::Mutex;
 use std::fs::{File, OpenOptions};
 use std::path::PathBuf;
@@ -30,6 +30,25 @@ const POOL: usize = 48;
 pub fn is_full(e: &std::io::Error) -> bool {
     use std::io::ErrorKind::{QuotaExceeded, StorageFull};
     matches!(e.kind(), StorageFull | QuotaExceeded) || (cfg!(windows) && matches!(e.raw_os_error(), Some(112) | Some(39)))
+}
+
+#[cfg(unix)]
+fn write_all_at(f: &File, buf: &[u8], off: u64) -> std::io::Result<()> {
+    std::os::unix::fs::FileExt::write_all_at(f, buf, off)
+}
+
+#[cfg(windows)]
+fn write_all_at(f: &File, mut buf: &[u8], mut off: u64) -> std::io::Result<()> {
+    use std::os::windows::fs::FileExt;
+    while !buf.is_empty() {
+        let n = f.seek_write(buf, off)?;
+        if n == 0 {
+            return Err(std::io::Error::new(std::io::ErrorKind::WriteZero, t!("err.emptyWrite")));
+        }
+        buf = &buf[n..];
+        off += n as u64;
+    }
+    Ok(())
 }
 
 /// Un archivo de la carpeta temporal. Se abre al escribir en él por primera vez.
