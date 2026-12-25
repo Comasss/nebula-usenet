@@ -77,6 +77,7 @@ case "$TRIPLE" in
     ;;
 esac
 
-"$OUT/nebula-par2-$TRIPLE" -V | head -1
-"$OUT/nebula-7zz-$TRIPLE" i | head -3
+# Con `head`, que cierra antes de tiempo, el programa puede acabar por SIGPIPE y parar el script.
+"$OUT/nebula-par2-$TRIPLE" -V | sed -n 1p
+"$OUT/nebula-7zz-$TRIPLE" i | sed -n 1,3p
 ls -la "$OUT"/nebula-*

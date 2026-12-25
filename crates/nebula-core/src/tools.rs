@@ -2,7 +2,8 @@
 // Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
 
 //! Dónde están par2 y 7-Zip, según la plataforma:
-//! - Windows: los que Nebula lleva dentro y extrae en la carpeta `tools` (`par2.exe`, `7z.exe`).
+//! - Windows: los que Nebula lleva dentro y extrae en la carpeta `tools` (`par2.exe`, `7z.exe`); la línea de
+//!   comandos no los lleva, y usa los del PATH.
 //! - Android: van en el APK como bibliotecas nativas (`libpar2.so`, `lib7zz.so`), porque Android
 //!   solo deja ejecutar archivos de esa carpeta.
 //! - Resto (Linux, macOS): los de la carpeta `tools` si están; si no, los que van junto al
@@ -21,7 +22,7 @@ fn names(tool: Tool) -> &'static [&'static str] {
     #[cfg(windows)]
     return match tool {
         Tool::Par2 => &["par2.exe"],
-        Tool::SevenZip => &["7z.exe"],
+        Tool::SevenZip => &["7z.exe", "7zz.exe", "7za.exe"],
     };
     #[cfg(target_os = "android")]
     return match tool {
@@ -36,9 +37,8 @@ fn names(tool: Tool) -> &'static [&'static str] {
     };
 }
 
-/// Ruta de la herramienta: en `dir` si está; si no (fuera de Windows y Android), la primera que
-/// se encuentre en el PATH. Si no aparece, el nombre tal cual (fallará al ejecutarlo con un error
-/// que lo dice).
+/// Ruta de la herramienta: en `dir` si está; si no (fuera de Android), la primera que se encuentre en el PATH. Si no
+/// aparece, la que tendría que ser (fallará al ejecutarla con un error que lo dice).
 pub fn path(dir: &Path, tool: Tool) -> PathBuf {
     let list = names(tool);
     for n in list {
@@ -46,6 +46,10 @@ pub fn path(dir: &Path, tool: Tool) -> PathBuf {
         if p.is_file() {
             return p;
         }
+    }
+    #[cfg(windows)]
+    if let Some(p) = list.iter().find_map(|n| in_path(n)) {
+        return p;
     }
     #[cfg(not(any(windows, target_os = "android")))]
     {
