@@ -112,4 +112,8 @@ NEBULA_NEWZNAB=https://api.indexer.com NEBULA_NEWZNAB_KEY=key cargo test -p nebu
 
 ## License of what you send
 
-Nebula is under the [AGPL v3](LICENSE) with the additional terms in [NOTICE](NOTICE). What you send is published under that same license. Send only code you wrote or that has a compatible license, and say where it comes from.
+Nebula is under the [AGPL v3](LICENSE) with the additional terms in [NOTICE](NOTICE). By sending a pull request you accept this:
+
+- What you send is published under that same license. You keep the copyright on it.
+- You also give Genis, the author of Nebula, permission to use it and publish it under other licenses: free of charge, worldwide, with no end date and not exclusive. That's what lets him offer Nebula on [other terms](README.md#license), for example for a closed-source product, without having to ask everyone who sent something.
+- You wrote it, or its license allows all of this (MIT, for example). If a part isn't yours, say where it comes from.

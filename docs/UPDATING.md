@@ -17,7 +17,7 @@ The settings, the queue and the history are kept when you update. What was downl
 
 Nebula looks for a new [Release](../../../releases) when it opens and every 6 hours. A window shows what's new: you can update, leave it for later or skip that version. **Settings → About** checks by hand, installs a skipped version and turns the automatic check off.
 
-Before installing, Nebula compares the file with the checksum in the Release and, if the versions are [signed](RELEASING.md#signing-updates-recommended), with the signature. If something doesn't match, it doesn't install it.
+Before installing, Nebula compares the file with the checksum in the Release and, if the versions are [signed](RELEASING.md#signing-updates), with the signature. If something doesn't match, it doesn't install it.
 
 ## Docker
 

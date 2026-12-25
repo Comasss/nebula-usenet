@@ -38,22 +38,30 @@ gh attestation verify Nebula_1.13.0_x64-setup.exe --repo Comasss/nebula-usenet
 
 The APK is signed with the key in the secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. Only the job that signs can read them, and it runs nothing else. Without them a version isn't published, and on the other branches the APK carries a debug key: good for trying it, but it doesn't install over the official one.
 
-## Signing updates (recommended)
+## Signing updates
 
-The app never installs an update that doesn't match its checksum. The checksums are in the same Release as the files, though, so whoever managed to change one could change the other. With a signing key that isn't in the Releases, the app also refuses that. It takes five minutes, once:
+The app never installs an update that doesn't match its checksum. The checksums are in the same Release as the files, though, so whoever managed to change one could change the other. That's why they're signed with a key that isn't in the Releases. The public half is in `src-tauri/update-key.pub` and goes inside the apps, which refuse a version without that signature. If the file is empty, versions aren't signed and the apps don't ask for it.
 
-1. Create the key on your computer (OpenSSL 3; Git for Windows includes it) and print its public half:
+It takes five minutes, once:
+
+1. Create the key on your computer, with OpenSSL 3:
 
    ```bash
    openssl genpkey -algorithm ed25519 -out nebula-update.pem
-   openssl pkey -in nebula-update.pem -pubout -outform DER | tail -c 32 | base64
    ```
 
-2. In the repository, **Settings → Secrets and variables → Actions**:
-   - a **secret** `UPDATE_SIGNING_KEY` with the whole contents of `nebula-update.pem`;
-   - a **variable** `UPDATE_PUBLIC_KEY` with the line printed by the second command.
-3. Keep `nebula-update.pem` somewhere safe outside the repository (a password manager is fine), and never paste it anywhere else.
+   On Windows, PowerShell can do it with nothing to install. It leaves the key on the clipboard:
 
-From the next version on, the apps carry the public key and only accept updates signed with that one. Signing starts with that version too, so updating to it works as always.
+   ```powershell
+   $k = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($k)
+   "-----BEGIN PRIVATE KEY-----`n" + [Convert]::ToBase64String([byte[]]([Convert]::FromBase64String("MC4CAQAwBQYDK2VwBCIEIA==") + $k)) + "`n-----END PRIVATE KEY-----" | Set-Clipboard
+   ```
 
-**Don't lose the key or change it.** An app that carries a public key refuses any version not signed with its private half, so with a different key everyone would have to download the next version by hand. If you set only one of the two values, or they don't match, the build stops before publishing.
+2. In the repository, **Settings → Secrets and variables → Actions → New repository secret**: the name is `UPDATE_SIGNING_KEY` and the value, the whole key, with its BEGIN and END lines. Keep a copy somewhere safe outside the repository (a password manager is fine), and never paste it anywhere else.
+3. Push anything to a branch. The first job, **Versión**, stops and says what the public half is: put it in `src-tauri/update-key.pub`.
+
+From then on, every build checks that the two halves match before compiling anything. The first signed version installs over the previous ones as always, and the apps ask for the signature from the next one on.
+
+**Don't lose the key or change it.** An app that carries a public key refuses any version not signed with its private half, so with a different key everyone would have to download the next version by hand.
+
+A fork that publishes its own versions needs its own key, or that file empty, and its address in `REPO`, in `src-tauri/src/updater.rs`.
