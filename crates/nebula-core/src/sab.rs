@@ -399,7 +399,7 @@ fn queue<B: SabBackend>(b: &B, s: &Settings, call: &Call<'_>) -> Value {
     let filtered: Vec<(usize, &JobView)> = all
         .iter()
         .enumerate()
-        .filter(|(_, j)| cat_filter.as_ref().map_or(true, |c| cat_name(&j.category).eq_ignore_ascii_case(c)))
+        .filter(|(_, j)| cat_filter.as_ref().is_none_or(|c| cat_name(&j.category).eq_ignore_ascii_case(c)))
         .filter(|(_, j)| search.is_empty() || j.name.to_lowercase().contains(&search))
         .filter(|(_, j)| nzo_filter.is_empty() || nzo_filter.contains(&j.id))
         .map(|(i, j)| (i, *j))
@@ -498,7 +498,7 @@ fn history<B: SabBackend>(b: &B, _s: &Settings, call: &Call<'_>) -> Value {
     let search = call.str("search").to_lowercase();
     let nzo_filter: Vec<String> = ids(call.str("nzo_ids"));
     let keep = |name: &str, cat: &str, id: &str, failed: bool| {
-        cat_filter.as_ref().map_or(true, |c| cat_name(cat).eq_ignore_ascii_case(c))
+        cat_filter.as_ref().is_none_or(|c| cat_name(cat).eq_ignore_ascii_case(c))
             && (!failed_only || failed)
             && (search.is_empty() || name.to_lowercase().contains(&search))
             && (nzo_filter.is_empty() || nzo_filter.iter().any(|n| n == id))
@@ -868,13 +868,11 @@ pub(crate) mod tests {
             };
             async move { r }
         }
-        fn fetch_nzb(&self, url: String) -> impl Future<Output = Result<(Vec<u8>, String), String>> + Send {
-            async move {
-                if url.contains("bad") {
-                    Err("HTTP 404".into())
-                } else {
-                    Ok((NZB.as_bytes().to_vec(), "From.Url.nzb".to_string()))
-                }
+        async fn fetch_nzb(&self, url: String) -> Result<(Vec<u8>, String), String> {
+            if url.contains("bad") {
+                Err("HTTP 404".into())
+            } else {
+                Ok((NZB.as_bytes().to_vec(), "From.Url.nzb".to_string()))
             }
         }
         fn pause_job(&self, id: &str) {

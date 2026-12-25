@@ -629,7 +629,7 @@ async fn search(e: &Arc<Engine>, req: &Request, func: &str, peer: IpAddr) -> Res
     } else {
         total = total.saturating_sub(repeated as u64);
     }
-    found.sort_by(|(a, _), (b, _)| b.date.cmp(&a.date));
+    found.sort_by_key(|(i, _)| std::cmp::Reverse(i.date));
     let what = req.param("q").or_else(|| req.param("imdbid")).or_else(|| req.param("tvdbid")).unwrap_or("").to_string();
     crate::linfo!("{}", t!("log.api.search", query = what, from = peer, results = found.len()));
     let base = base_url(e, req);

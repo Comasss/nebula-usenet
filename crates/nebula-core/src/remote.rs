@@ -466,7 +466,7 @@ pub fn devices() -> Vec<DeviceView> {
             online: online.get(&d.id).copied().unwrap_or(0) > 0,
         })
         .collect();
-    out.sort_by(|a, b| b.paired_at.cmp(&a.paired_at));
+    out.sort_by_key(|d| std::cmp::Reverse(d.paired_at));
     out
 }
 
@@ -1208,7 +1208,7 @@ pub async fn discover(wait: Duration) -> Vec<Found> {
             }
         }
     }
-    found.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    found.sort_by_key(|a| a.name.to_lowercase());
     found
 }
 
@@ -1583,7 +1583,7 @@ async fn run_session(s: Arc<Session>, mut calls: mpsc::Receiver<(String, Value, 
                 fails += 1;
                 set_state(&s, "offline", Some(t!("remote.offline", name = pc.name)));
                 // La IP del PC puede haber cambiado: se busca otra vez en la red por su id.
-                if fails % 2 == 0 {
+                if fails.is_multiple_of(2) {
                     if let Some(f) = discover(Duration::from_millis(1500)).await.into_iter().find(|f| f.id == pc.id) {
                         if !pc.addresses().contains(&f.addr) {
                             let mut g = STORE.lock();
@@ -1781,7 +1781,6 @@ async fn call_once(pc: &Pc, op: &str, args: Value) -> Result<Value, String> {
 }
 
 /// Manda un NZB (`kind` "file" con su ruta, o "url") al PC `id`.
-#[allow(clippy::too_many_arguments)]
 pub async fn send_nzb(
     id: &str,
     kind: &str,
@@ -1948,7 +1947,7 @@ mod tests {
         }
         assert_eq!((devices().len(), pcs().len()), (1, 1));
         let pc = find_pc(&my_id()).unwrap();
-        assert!(matches!(connect_auth(&Pc { token: b64().encode([7u8; 32]), ..pc.clone() }).await, Ok(_)));
+        assert!(connect_auth(&Pc { token: b64().encode([7u8; 32]), ..pc.clone() }).await.is_ok());
 
         // Un NZB grande mientras el PC descarga: cada cambio de la cola cortaba su lectura.
         let busy = tokio::spawn(async {

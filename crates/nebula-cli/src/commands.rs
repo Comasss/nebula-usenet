@@ -359,7 +359,6 @@ async fn speed(c: &Client, json: bool, limit: Option<&str>) -> Res {
 
 // ---- búsqueda ----
 
-#[allow(clippy::too_many_arguments)]
 async fn search(c: &Client, json: bool, query: &str, only: &[String], newznab: Option<&str>, grab: Option<usize>, cat: &Option<String>, limit: usize) -> Res {
     // Los números de la lista son los de la última búsqueda: buscar otra vez gastaría otra petición a cada indexador, y
     // con un resultado nuevo entre medias el número sería el de otro.

@@ -241,7 +241,6 @@ struct Closing {
 }
 
 impl Job {
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn build(
         id: String,
         name: String,
@@ -343,7 +342,6 @@ impl Job {
     }
 
     /// Trabajo que descargará un servicio debrid. Los archivos se conocen cuando el servicio termina.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new_debrid(
         id: String,
         name: String,
@@ -528,7 +526,7 @@ impl Job {
 
     /// Ya no queda nada por descargar (en debrid, solo cuando los archivos del servicio están en el PC).
     pub(crate) fn download_done(&self) -> bool {
-        self.remaining == 0 && self.x.closing == 0 && self.debrid.as_ref().map_or(true, |d| d.phase == DebridPhase::Fetch && !self.files.is_empty())
+        self.remaining == 0 && self.x.closing == 0 && self.debrid.as_ref().is_none_or(|d| d.phase == DebridPhase::Fetch && !self.files.is_empty())
     }
 
     fn take(&mut self, fi: u32, si: u32) -> Task {
@@ -717,7 +715,7 @@ impl Job {
                 done = 0;
                 speed = if downloading { d.upload_speed } else { 0 };
                 let left = d.upload_total.saturating_sub(d.upload_sent.load(Ordering::Relaxed));
-                eta = if speed > 0 { left / speed } else { 0 };
+                eta = left.checked_div(speed).unwrap_or(0);
             } else if d.phase != DebridPhase::Fetch {
                 percent = d.remote_percent;
                 done = (self.total_bytes as f64 * percent / 100.0) as u64;
@@ -895,7 +893,7 @@ const GIVE_UP: Duration = Duration::from_secs(10 * 60);
 
 impl ServerRt {
     fn available(&self, now: Instant) -> bool {
-        !self.quota_hit && self.down_until.map_or(true, |t| now >= t)
+        !self.quota_hit && self.down_until.is_none_or(|t| now >= t)
     }
 
     /// ¿Hay que preguntarle antes de dar un artículo por perdido? No a los que se han quedado sin cuota,
@@ -1301,7 +1299,7 @@ fn bits_to_hex(bits: impl Iterator<Item = bool>) -> String {
 
 fn hex_to_bits(s: &str, len: usize) -> Vec<bool> {
     let bytes: Vec<u8> = (0..s.len() / 2).filter_map(|i| u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).ok()).collect();
-    (0..len).map(|i| bytes.get(i / 8).map_or(false, |b| b & (1 << (i % 8)) != 0)).collect()
+    (0..len).map(|i| bytes.get(i / 8).is_some_and(|b| b & (1 << (i % 8)) != 0)).collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -2661,7 +2659,7 @@ impl Engine {
         if delete_files {
             dirs.push(job.work_dir.clone());
         }
-        self.forget_files(&[job.nzb_path.clone()], dirs);
+        self.forget_files(std::slice::from_ref(&job.nzb_path), dirs);
         self.save_queue();
     }
 
@@ -3048,7 +3046,7 @@ impl Engine {
             added_at: job.added_at,
             completed_at: now,
             download_secs: secs,
-            avg_speed: if secs > 0 { job.done_bytes / secs } else { 0 },
+            avg_speed: job.done_bytes.checked_div(secs).unwrap_or(0),
             via: Some(match (&job.debrid, &job.server) {
                 (Some(d), _) => d.provider.clone(),
                 (None, Some(srv)) => format!("nntp:{}", srv),
@@ -3394,7 +3392,7 @@ impl Engine {
             paused,
             speed,
             remaining,
-            eta: if speed > 0 { remaining / speed } else { 0 },
+            eta: remaining.checked_div(speed).unwrap_or(0),
             speed_limit: limit,
             active_conns: servers.iter().map(|s| s.active).sum(),
             no_servers: st.servers.is_empty() || avail_mask(&st.servers) == 0,
@@ -3521,7 +3519,7 @@ impl Engine {
                 crate::remote::publish_queue(&snap);
             }
             self.debrid_schedule();
-            if tick % 4 == 0 {
+            if tick.is_multiple_of(4) {
                 let active = snap.jobs.iter().filter(|j| j.status.is_download() || j.status.is_pp()).count();
                 let tip = if snap.paused {
                     format!("Nebula — {}", t!("tray.paused", n = active))
@@ -3541,7 +3539,7 @@ impl Engine {
             }
             // En un hilo aparte: forzar el paso al disco puede tardar si está muy ocupado. Si lo de
             // la vez anterior no ha acabado, se deja para la siguiente.
-            if tick % 20 == 0 && saving.as_ref().is_none_or(|t| t.is_finished()) {
+            if tick.is_multiple_of(20) && saving.as_ref().is_none_or(|t| t.is_finished()) {
                 let e = self.clone();
                 saving = Some(tokio::task::spawn_blocking(move || {
                     if e.dirty.swap(false, Ordering::Relaxed) {

@@ -126,7 +126,7 @@ fn system_languages() -> Vec<String> {
 /// Salida de `defaults read -g AppleLanguages`: `(\n    "es-ES",\n    en\n)`.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn parse_apple_languages(text: &str) -> Vec<String> {
-    text.split(|c: char| c == ',' || c == '\n' || c == '(' || c == ')')
+    text.split([',', '\n', '(', ')'])
         .map(|s| s.trim().trim_matches('"').to_string())
         .filter(|s| !s.is_empty())
         .collect()

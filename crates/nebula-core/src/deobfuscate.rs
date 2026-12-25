@@ -62,7 +62,7 @@ pub fn is_random_name(name: &str) -> bool {
 /// (y lo mismo a sus acompañantes con el mismo nombre: subtítulos, .nfo…). Devuelve el nuevo nombre.
 pub fn rename_main(files: &[(PathBuf, u64)], job_name: &str) -> Option<String> {
     let mut sorted: Vec<&(PathBuf, u64)> = files.iter().filter(|(p, _)| !par2::has_extension(&util::file_name(p))).collect();
-    sorted.sort_by(|a, b| b.1.cmp(&a.1));
+    sorted.sort_by_key(|(_, size)| std::cmp::Reverse(*size));
     let (main, size) = sorted.first()?;
     // Varios archivos parecidos (una temporada): no se sabe cuál es cuál.
     if sorted.get(1).is_some_and(|(_, s2)| *s2 * 2 > *size) {

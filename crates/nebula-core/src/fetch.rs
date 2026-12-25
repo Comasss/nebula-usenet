@@ -140,16 +140,6 @@ pub fn explain_not_nzb(data: &[u8]) -> String {
     t!("fetch.invalid")
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn cd() {
-        assert_eq!(content_disposition_name("attachment; filename=\"My.Release.nzb\"").as_deref(), Some("My.Release.nzb"));
-        assert_eq!(content_disposition_name("attachment; filename*=UTF-8''Caf%C3%A9.nzb").as_deref(), Some("Café.nzb"));
-    }
-}
-
 /// Guarda un NZB en `dir` con un nombre único a partir de `name`. Devuelve la ruta final.
 pub fn save_nzb_file(data: &[u8], dir: &str, name: &str) -> Result<String, String> {
     let dir = std::path::PathBuf::from(dir.trim());
@@ -168,4 +158,14 @@ pub fn save_nzb_file(data: &[u8], dir: &str, name: &str) -> Result<String, Strin
     std::fs::write(&path, data).map_err(|e| t!("err.saveNzb", error = e))?;
     crate::linfo!("{}", t!("log.nzbSaved", path = path.display()));
     Ok(path.to_string_lossy().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn cd() {
+        assert_eq!(content_disposition_name("attachment; filename=\"My.Release.nzb\"").as_deref(), Some("My.Release.nzb"));
+        assert_eq!(content_disposition_name("attachment; filename*=UTF-8''Caf%C3%A9.nzb").as_deref(), Some("Café.nzb"));
+    }
 }

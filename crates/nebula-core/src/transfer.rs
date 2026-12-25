@@ -8,6 +8,7 @@
 //!   copiar y pegar.
 //! - Recibir: el QR lleva la dirección de este equipo y una clave de un solo uso. El móvil lo
 //!   escanea y manda sus ajustes cifrados con esa clave; aquí se piden confirmar.
+//!
 //! Si la dirección del QR no responde (una VPN o un adaptador virtual en el PC), el móvil pregunta
 //! por difusión quién tiene abierto ese puerto y lo intenta con quien contesta.
 //! Al importar, lo que llega actualiza lo que ya existe y se añade lo nuevo: no se borra nada.

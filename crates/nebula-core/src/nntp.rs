@@ -288,7 +288,7 @@ impl NntpConn {
             411 | 420 | 423 | 430 | 451 | 501 => Err(NntpError::NotFound),
             // La sesión ha caducado: con una conexión nueva se vuelve a entrar.
             480 if served && !self.user.is_empty() => Err(NntpError::Io(t!("nntp.closed"))),
-            480 | 481 | 482 => Err(classify_auth(code, msg)),
+            480..=482 => Err(classify_auth(code, msg)),
             400 | 502 | 503 if is_too_many(&msg) => Err(NntpError::TooMany(msg)),
             400 | 502 => Err(NntpError::Unavailable(msg)),
             _ => Err(NntpError::Protocol(format!("{} {}", code, msg))),

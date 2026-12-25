@@ -252,7 +252,7 @@ pub(crate) mod tests {
 
     pub fn packet(set: SetId, kind: &[u8; 16], body: &[u8]) -> Vec<u8> {
         let mut body = body.to_vec();
-        while body.len() % 4 != 0 {
+        while !body.len().is_multiple_of(4) {
             body.push(0);
         }
         let mut rest = set.to_vec();

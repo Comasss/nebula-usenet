@@ -1115,7 +1115,6 @@ enum StreamErr {
     Disk(std::io::Error),
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn stream(
     e: &Arc<Engine>,
     id: &str,

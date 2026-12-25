@@ -27,6 +27,15 @@ sha2 = "0.10"
 libc = "0.2"
 windows-sys = "0.59"
 
+# Lo que se deja pasar a clippy: son manías de estilo que aquí no ayudan. Lo demás, en la CI es un error.
+[workspace.lints.clippy]
+field_reassign_with_default = "allow"
+large_enum_variant = "allow"
+result_large_err = "allow"
+too_many_arguments = "allow"
+type_complexity = "allow"
+unit_arg = "allow"
+
 [profile.release]
 opt-level = 3
 lto = true

@@ -205,7 +205,7 @@ pub fn feeds(s: &Settings) -> Vec<RssFeed> {
                 name: ix.label(),
                 indexer: ix.id.clone(),
                 interval_min: saved.map_or(DEFAULT_INTERVAL, |f| f.interval_min),
-                enabled: saved.map_or(true, |f| f.enabled),
+                enabled: saved.is_none_or(|f| f.enabled),
                 ..Default::default()
             });
         }

@@ -139,7 +139,7 @@ pub fn parse_size(v: &str) -> Option<u64> {
         _ => (v, 1),
     };
     let n: f64 = num.trim().parse().ok()?;
-    (n >= 0.0 && n.is_finite()).then(|| (n * mult as f64) as u64)
+    (n >= 0.0 && n.is_finite()).then_some((n * mult as f64) as u64)
 }
 
 fn is_absolute(p: &str) -> bool {
@@ -226,7 +226,7 @@ pub fn parse_sabnzbd(text: &str) -> Imported {
                     pipelining: f("pipelining_requests").parse::<u32>().unwrap_or(2).clamp(1, 20),
                     priority: f("priority").parse().unwrap_or(0),
                     optional: truthy(&f("optional")),
-                    enabled: m.get("enable").map_or(true, |v| truthy(v)),
+                    enabled: m.get("enable").is_none_or(|v| truthy(v)),
                     retention_days: f("retention").parse().unwrap_or(0),
                     ..Default::default()
                 };
@@ -447,7 +447,7 @@ pub fn parse_nzbget(text: &str) -> Imported {
             connections: f("connections").parse::<u32>().unwrap_or(4).clamp(1, 200),
             priority: f("level").parse().unwrap_or(0),
             optional: truthy(&f("optional")),
-            enabled: g(&format!("server{}.active", n)).map_or(true, |v| truthy(&v)),
+            enabled: g(&format!("server{}.active", n)).is_none_or(|v| truthy(&v)),
             retention_days: f("retention").parse().unwrap_or(0),
             ..Default::default()
         });

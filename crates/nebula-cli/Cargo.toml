@@ -7,6 +7,9 @@ license.workspace = true
 repository.workspace = true
 edition.workspace = true
 
+[lints]
+workspace = true
+
 # El ejecutable se llama nebula-cli para no chocar con la app de escritorio (nebula.exe). En
 # Linux y Docker se publica como `nebula`.
 [[bin]]
