@@ -1,6 +1,6 @@
 # Moving from SABnzbd or NZBGet
 
-Nebula reads the configuration file of SABnzbd (`sabnzbd.ini`) or NZBGet (`nzbget.conf`) and adds its servers, categories, folders, options and scheduled tasks. It can also take the indexers from Prowlarr or NZBHydra2. Nothing is added until you confirm, and what you already have is never changed or duplicated.
+Nebula reads the configuration file of SABnzbd (`sabnzbd.ini`) or NZBGet (`nzbget.conf`) and adds its servers, categories, folders, options and scheduled tasks. It can also take the indexers from Prowlarr or NZBHydra2. Nothing is added until you confirm. Servers and categories you already have are never changed or duplicated, and settings you have changed in Nebula stay as they are unless you tick them.
 
 | From | Where |
 |---|---|
@@ -16,16 +16,19 @@ Where to find the file:
 | SABnzbd | `~/.sabnzbd/sabnzbd.ini`, or `/config/sabnzbd.ini` in Docker | `%LOCALAPPDATA%\sabnzbd\sabnzbd.ini` |
 | NZBGet | `~/.nzbget`, `/etc/nzbget.conf`, or `/config/nzbget.conf` in Docker | `nzbget.conf` in NZBGet's folder |
 
-In **Settings → Apps and devices → Import**, choose the file. A window shows everything Nebula found, with a switch for each server, category and setting, and one for all the scheduled tasks. Servers and categories you already have appear as **Already exists** and are left alone. Above the list, a note explains whatever can't be imported.
+In **Settings → Apps and devices → Import**, choose the file. A window shows everything Nebula found, with a switch for each server, category and setting, and one for all the scheduled tasks. Servers and categories you already have appear as **Already exists** and are left alone.
+
+Settings that would replace one you have changed in Nebula start switched off, with your current value next to the imported one. So do folders that don't exist on this device, such as the ones SABnzbd used outside its container. Settings that are already the same aren't listed. Above the list, a note explains whatever can't be imported.
 
 From the terminal, against a nebula-server:
 
 ```bash
 nebula import /config/sabnzbd.ini --dry-run   # only show what would be imported
-nebula import /config/sabnzbd.ini             # add everything
+nebula import /config/sabnzbd.ini             # add it
+nebula import /config/sabnzbd.ini --replace   # also replace settings you have already changed
 ```
 
-`nebula import` adds everything it finds (servers and categories that already exist are skipped). With `--json` it prints the preview and the result.
+`nebula import` adds what the window would tick: it skips servers and categories that already exist, and lists the settings it leaves as they are. With `--json` it prints the preview and the result.
 
 A server already exists when it has the same host, port and user. A category already exists when it has the same name, ignoring case. Importing the same file twice adds nothing new.
 
@@ -39,7 +42,7 @@ A server already exists when it has the same host, port and user. A category alr
 | Options | Pre-check, direct unpack, deobfuscation, PAR2 cleanup, extraction, unwanted extensions and their action, duplicate handling. | Speed limit (`DownloadRate`), PAR2 check, extraction, deleting archives, direct unpack, health check (cancel hopeless downloads), duplicate check. |
 | Scheduler | Pause, resume and speed limit tasks. A percentage limit is turned into KB/s with `bandwidth_max`. | `TaskN.*` with `PauseDownload`, `UnpauseDownload` and `DownloadRate`, one Nebula task per time. |
 
-Settings import as they are, so the folders keep the paths of the machine SABnzbd or NZBGet ran on. Check them in **Settings → Downloads → Folders** if Nebula runs elsewhere, or in Docker with different volumes.
+Folders keep the paths of the machine SABnzbd or NZBGet ran on. If you tick one that doesn't exist here, change it afterwards in **Settings → Downloads → Folders**.
 
 ### What isn't imported
 

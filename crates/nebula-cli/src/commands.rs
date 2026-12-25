@@ -18,7 +18,7 @@ pub async fn run(cli: &Cli, c: Client) -> Res {
             add(&c, json, sources, cat, priority, via, name, *paused).await
         }
         Command::Queue => queue(&c, json).await,
-        Command::Import { file, dry_run } => import(&c, json, file, *dry_run).await,
+        Command::Import { file, dry_run, replace } => import(&c, json, file, *dry_run, *replace).await,
         Command::History { limit, failed } => history(&c, json, *limit, *failed).await,
         Command::Pause { id } => pause(&c, json, id.as_deref(), true).await,
         Command::Resume { id } => pause(&c, json, id.as_deref(), false).await,
@@ -481,7 +481,7 @@ mod tests {
 }
 
 /// `nebula import`: lee el archivo, enseña lo que hay y lo añade todo (salvo con --dry-run).
-async fn import(c: &Client, json: bool, file: &std::path::Path, dry_run: bool) -> Res {
+async fn import(c: &Client, json: bool, file: &std::path::Path, dry_run: bool, replace: bool) -> Res {
     let bytes = std::fs::read(file).map_err(|e| Fail::new(format!("{}: {}", file.display(), e)))?;
     let text = String::from_utf8_lossy(&bytes).into_owned();
     let imp = c.invoke("import_preview", json!({ "text": text })).await?;
@@ -490,7 +490,9 @@ async fn import(c: &Client, json: bool, file: &std::path::Path, dry_run: bool) -
     };
     let servers = names("servers", &|s| format!("{}:{}", str(s, "host"), num(s, "port")));
     let categories = names("categories", &|c| str(c, "name").to_string());
-    let settings: Vec<String> = imp["settings"].as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();
+    // Lo que el usuario ya ha cambiado en Nebula se queda como está si no se pide lo contrario.
+    let keep = |k: &String| !replace && imp["kept"].get(k).is_some();
+    let (kept, settings): (Vec<String>, Vec<String>) = imp["settings"].as_object().map(|m| m.keys().cloned().partition(keep)).unwrap_or_default();
     let schedule = imp["schedule"].as_array().map_or(0, |a| a.len());
     let applied = if dry_run {
         None
@@ -516,6 +518,9 @@ async fn import(c: &Client, json: bool, file: &std::path::Path, dry_run: bool) -
     }
     if !settings.is_empty() {
         println!("{}", t!("cli.imp.settings", n = settings.len(), list = settings.join(", ")));
+    }
+    if !kept.is_empty() {
+        println!("{}", t!("cli.imp.kept", list = kept.join(", ")));
     }
     if schedule > 0 {
         println!("{}", t!("cli.imp.schedule", n = schedule));

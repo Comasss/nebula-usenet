@@ -269,7 +269,7 @@ impl Engine {
 
     /// Lee un `sabnzbd.ini` o `nzbget.conf` sin cambiar nada. `kind`: "sabnzbd", "nzbget" o vacío.
     pub fn import_preview(&self, kind: &str, text: &str) -> Result<crate::import::Imported, String> {
-        crate::import::parse(kind, text)
+        Ok(crate::import::review(&self.settings.read(), crate::import::parse(kind, text)?))
     }
 
     /// Añade a los ajustes lo elegido de una importación y los guarda.

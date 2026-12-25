@@ -11,7 +11,7 @@ use crate::categories::{Category, PP_GLOBAL, PRIO_FORCE, PRIO_HIGH, PRIO_LOW, PR
 use crate::config::{DebridConfig, IndexerConfig, ScheduleRule, ServerConfig, Settings};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(default, rename_all = "camelCase")]
@@ -22,9 +22,21 @@ pub struct Imported {
     pub categories: Vec<Category>,
     /// Ajustes sueltos con su nombre en `Settings` (camelCase): carpetas, velocidad, opciones…
     pub settings: Map<String, Value>,
+    /// Los de `settings` que no conviene cambiar sin que lo pida el usuario (ver `review`).
+    pub kept: BTreeMap<String, Kept>,
     pub schedule: Vec<ScheduleRule>,
     /// Lo que no se puede importar, explicado.
     pub warnings: Vec<String>,
+}
+
+/// Un ajuste que se queda como está si no se elige cambiarlo.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Kept {
+    /// Lo que tiene ahora Nebula.
+    pub current: Value,
+    /// La carpeta importada no existe en este equipo.
+    pub no_folder: bool,
 }
 
 /// Qué aplicar de lo importado.
@@ -49,6 +61,23 @@ pub struct Applied {
     pub schedule: usize,
     /// Servidores y categorías que ya estaban y no se han añadido.
     pub skipped: usize,
+}
+
+/// Compara los ajustes sueltos con los de Nebula. Quita los que ya son iguales y aparta los que pisarían
+/// algo que ha elegido el usuario, o que llevan a una carpeta que aquí no existe (la de otro equipo, o la de
+/// fuera de un contenedor).
+pub fn review(current: &Settings, mut imp: Imported) -> Imported {
+    let (Ok(Value::Object(now)), Ok(Value::Object(fresh))) = (serde_json::to_value(current), serde_json::to_value(Settings::default())) else { return imp };
+    imp.settings.retain(|k, v| now.get(k) != Some(v));
+    for (k, v) in &imp.settings {
+        let Some(value) = now.get(k) else { continue };
+        let folder = matches!(k.as_str(), "downloadDir" | "incompleteDir").then(|| v.as_str().unwrap_or("")).filter(|d| !d.is_empty());
+        let no_folder = folder.is_some_and(|d| !std::path::Path::new(d).is_dir());
+        if no_folder || fresh.get(k) != Some(value) {
+            imp.kept.insert(k.clone(), Kept { current: value.clone(), no_folder });
+        }
+    }
+    imp
 }
 
 /// Lee un archivo de configuración. `kind`: "sabnzbd", "nzbget" o vacío para adivinarlo.
@@ -708,6 +737,23 @@ dir = /data/movies
 newzbin = Movies > HD
 priority = -100
 "#;
+
+    #[test]
+    fn review_keeps_what_the_user_chose() {
+        let dir = std::env::temp_dir();
+        let mut imp = Imported::default();
+        for (k, v) in [("downloadDir", Value::from("/no/existe/aqui")), ("incompleteDir", Value::from(dir.to_string_lossy().to_string())), ("precheck", Value::from(true)), ("speedLimitKbps", Value::from(500)), ("deobfuscate", Value::from(false))] {
+            imp.settings.insert(k.into(), v);
+        }
+        let now = Settings { precheck: true, speed_limit_kbps: 900, ..Default::default() };
+        let r = review(&now, imp);
+        // Lo que ya es igual no se ofrece; lo que sigue de serie se cambia sin más.
+        assert_eq!(r.settings.keys().collect::<Vec<_>>().len(), 4);
+        assert!(!r.settings.contains_key("precheck"));
+        assert_eq!(r.kept.keys().map(String::as_str).collect::<Vec<_>>(), ["downloadDir", "speedLimitKbps"]);
+        assert!(r.kept["downloadDir"].no_folder);
+        assert_eq!(r.kept["speedLimitKbps"], Kept { current: Value::from(900), no_folder: false });
+    }
 
     #[test]
     fn sabnzbd() {

@@ -157,6 +157,9 @@ pub enum Command {
         /// Only show what would be imported.
         #[arg(long)]
         dry_run: bool,
+        /// Also replace settings you have already changed in Nebula, and folders that don't exist here.
+        #[arg(long)]
+        replace: bool,
     },
     /// Download an NZB without a server and wait until it finishes.
     Get {
@@ -225,7 +228,7 @@ mod tests {
     #[test]
     fn parses_import() {
         let c = Cli::try_parse_from(["nebula", "import", "sabnzbd.ini", "--dry-run"]).unwrap();
-        assert!(matches!(c.command, Command::Import { dry_run: true, .. }));
+        assert!(matches!(c.command, Command::Import { dry_run: true, replace: false, .. }));
     }
 
     #[test]
