@@ -17,6 +17,7 @@ import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 
 /**
  * Servicio en primer plano mientras hay descargas: evita que Android congele o cierre Nebula
@@ -30,12 +31,17 @@ class KeepAliveService : Service() {
   override fun onBind(intent: Intent?): IBinder? = null
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    starting = false
     val text = intent?.getStringExtra(EXTRA_TEXT) ?: ""
     val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
     try {
       ServiceCompat.startForeground(this, NOTIFICATION_ID, build(this, text), type)
       running = true
     } catch (e: Exception) {
+      stopSelf()
+      return START_NOT_STICKY
+    }
+    if (unwanted) {
       stopSelf()
       return START_NOT_STICKY
     }
@@ -81,6 +87,24 @@ class KeepAliveService : Service() {
     @Volatile
     var running = false
       private set
+
+    /** Se le ha pedido a Android y aún no lo ha arrancado. Estos dos solo se tocan desde el hilo principal. */
+    private var starting = false
+
+    /** Ya no hace falta: que se pare en cuanto arranque. */
+    private var unwanted = false
+
+    /** Lo enciende, o cambia el texto de su aviso. */
+    fun start(context: Context, text: String) {
+      ContextCompat.startForegroundService(context, Intent(context, KeepAliveService::class.java).putExtra(EXTRA_TEXT, text))
+      starting = true
+      unwanted = false
+    }
+
+    /** Lo apaga. Pararlo antes de que haya arrancado cerraría la app: entonces lo hace él mismo al arrancar. */
+    fun stop(context: Context) {
+      if (starting) unwanted = true else context.stopService(Intent(context, KeepAliveService::class.java))
+    }
 
     const val CHANNEL_ID = "downloads"
     const val NOTIFICATION_ID = 1

@@ -7,7 +7,8 @@
 // - girar el móvil no recarga la interfaz;
 // - quitar Nebula de Recientes no corta la descarga, y al volver a abrirla la interfaz la sigue, también en un
 //   móvil al que le cuesta;
-// - lo descargado es igual que el original.
+// - lo descargado es igual que el original, y al acabar se apaga el servicio que mantiene despierto el móvil;
+// - si un archivo que abre otra app no se puede leer, se dice.
 //
 //   node dev/android-test.mjs <app.apk> <nntp-bench> [--shots=<carpeta>]
 //
@@ -219,6 +220,14 @@ async function test() {
     must(sum.startsWith(post.sum), `${file}: ${sum}`);
   }
   done('lo descargado es igual que el original');
+
+  await until('sin descargas, el servicio se apaga', 30, () => !sh(`dumpsys activity services ${APP}`).includes('KeepAliveService'));
+  done('al acabar se apaga el servicio que mantiene despierto el móvil');
+
+  open('-a android.intent.action.VIEW -t application/x-nzb -d content://media/external/file/99999999');
+  await until('se avisa de un archivo que no se puede leer', 30, () => run('[...document.querySelectorAll(".toast")].some((x) => x.innerText.includes("No se pudo leer el archivo"))'));
+  shot('7-ilegible');
+  done('de un archivo que no se puede leer se avisa');
 }
 
 /** Lo que hace falta para saber qué ha pasado: el registro de Nebula y lo que Android cuenta de ella. */

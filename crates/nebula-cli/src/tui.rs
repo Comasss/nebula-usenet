@@ -24,6 +24,8 @@ struct App {
     /// La que se quita si se pulsa `d` otra vez.
     removing: Option<String>,
     message: String,
+    /// El servidor no contesta: el mensaje es ese, hasta que vuelva.
+    lost: bool,
 }
 
 impl App {
@@ -120,8 +122,16 @@ async fn event_loop(c: &Client, terminal: &mut ratatui::DefaultTerminal, app: &m
         }
         if last.elapsed() >= Duration::from_secs(1) {
             match c.invoke("get_queue", Value::Null).await {
-                Ok(q) => app.update(q),
-                Err(e) => app.message = e.msg,
+                Ok(q) => {
+                    app.update(q);
+                    if std::mem::take(&mut app.lost) {
+                        app.message.clear();
+                    }
+                }
+                Err(e) => {
+                    app.message = e.msg;
+                    app.lost = true;
+                }
             }
             last = Instant::now();
         }

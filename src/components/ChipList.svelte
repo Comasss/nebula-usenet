@@ -19,7 +19,7 @@
 </script>
 
 <div class="chips">
-  {#each items as p (p)}
+  {#each [...new Set(items)] as p (p)}
     <span class="pchip" in:scale={{ start: 0.7, duration: d(200) }}>
       <code>{p}</code>
       <button onclick={() => onchange(items.filter((x) => x !== p))} aria-label={removeLabel} title={removeLabel}><Icon name="x" size={12} /></button>

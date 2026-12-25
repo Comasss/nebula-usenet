@@ -104,8 +104,11 @@ class NebulaPlugin(private val first: Activity) : Plugin(first) {
     inbox.files.forEach { files.put(it) }
     val urls = JSArray()
     inbox.urls.forEach { urls.put(it) }
+    val errors = JSArray()
+    inbox.errors.forEach { errors.put(it) }
     res.put("files", files)
     res.put("urls", urls)
+    res.put("errors", errors)
     res.put("more", inbox.more)
     var clip = ""
     if (args.clipboard) {
@@ -143,14 +146,8 @@ class NebulaPlugin(private val first: Activity) : Plugin(first) {
   @Command
   fun keepAlive(invoke: Invoke) {
     val args = invoke.parseArgs(KeepAliveArgs::class.java)
-    val intent = Intent(ctx, KeepAliveService::class.java)
     try {
-      if (args.active) {
-        intent.putExtra(KeepAliveService.EXTRA_TEXT, args.text)
-        ContextCompat.startForegroundService(ctx, intent)
-      } else {
-        ctx.stopService(intent)
-      }
+      if (args.active) KeepAliveService.start(ctx, args.text) else KeepAliveService.stop(ctx)
       invoke.resolve()
     } catch (e: Exception) {
       // Android no deja iniciarlo desde segundo plano: se intentará al volver a la app.
@@ -179,15 +176,19 @@ class NebulaPlugin(private val first: Activity) : Plugin(first) {
     ctx.startActivity(Intent.createChooser(intent, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
   }
 
+  /** Cómo llama Android a una carpeta: `primary:Download/Nebula`, o `1A2B-3C4D:Nebula` si está en una tarjeta SD. */
+  private fun documentId(path: String): String {
+    val primary = Environment.getExternalStorageDirectory().absolutePath
+    val card = Regex("^/storage/([0-9A-Fa-f]{4}-[0-9A-Fa-f]{4})(/.*)?$").find(path)
+    return if (card != null) card.groupValues[1] + ":" + card.groupValues[2].trim('/') else "primary:" + path.removePrefix(primary).trim('/')
+  }
+
   /**
    * Abre la carpeta en un gestor de archivos. Si hay varios instalados, Android deja elegir con
    * cuál; si ninguno sabe abrir carpetas, se ofrece abrir el archivo principal de la descarga.
    */
   private fun openFolder(dir: File) {
-    val root = Environment.getExternalStorageDirectory().absolutePath
-    val rel = dir.absolutePath.removePrefix(root).trim('/')
-    val docId = if (rel.isEmpty()) "primary:" else "primary:$rel"
-    val docUri = DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", docId)
+    val docUri = DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", documentId(dir.absolutePath))
     val ownUri = FileProvider.getUriForFile(ctx, ctx.packageName + ".fileprovider", dir)
     // Cada gestor entiende una forma distinta de "esta carpeta". El permiso de lectura solo se
     // puede conceder sobre las URIs propias: en las del almacenamiento del sistema Android lo

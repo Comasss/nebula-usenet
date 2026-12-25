@@ -314,7 +314,7 @@
       </div>
       {#if files.length}
         <div class="files">
-          {#each files as file (file.name)}
+          {#each files as file, i (i)}
             {@const fp = file.bytes ? ((file.done + file.failed) / file.bytes) * 100 : 0}
             <div class="file" class:held={file.held}>
               <Icon name={file.par2 ? 'shield' : 'file'} size={14} />

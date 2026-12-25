@@ -204,6 +204,8 @@
     }
   }
 
+  // Con la barra de la carpeta elegida, que en el navegador es la del servidor.
+  const jobFolder = $derived(`${form.dest.replace(/[\\/]+$/, '')}${/^[a-z]:|\\/i.test(form.dest) ? '\\' : '/'}${form.name}`);
   const needed = $derived(preview ? preview.dataBytes : 0);
   const lowSpace = $derived(free !== null && needed > 0 && free < needed * 1.1);
   const remainingItems = $derived(ui.addItems.length - 1);
@@ -313,7 +315,7 @@
               {t('add.free', { size: f.bytes(free) })}{#if lowSpace} — {t('add.lowSpace')}{/if}
             {/if}
             {#if form.options.createFolder}
-              <span class="path truncate">→ {form.dest.replace(/[\\/]+$/, '')}\{form.name}</span>
+              <span class="path truncate">→ {jobFolder}</span>
             {/if}
           </div>
         </div>

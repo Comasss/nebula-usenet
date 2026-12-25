@@ -341,6 +341,9 @@ pub async fn app_resumed(e: Eng<'_>) -> Result<Resumed, String> {
             (s.clipboard_monitor, s.clipboard_patterns.clone())
         };
         let r = crate::android::resume(enabled).await;
+        for error in &r.errors {
+            e.toast("error", t!("err.readFile", error = error));
+        }
         let clipboard = if enabled { nebula_core::util::detect_nzb_urls(&r.clipboard, &patterns) } else { Vec::new() };
         Ok(Resumed { files: r.files, urls: r.urls, clipboard, storage: r.storage, more: r.more })
     }

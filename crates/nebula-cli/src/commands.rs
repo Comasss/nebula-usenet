@@ -364,7 +364,7 @@ async fn search(c: &Client, json: bool, query: &str, only: &[String], newznab: O
     // con un resultado nuevo entre medias el número sería el de otro.
     let wanted = json!({ "server": c.base, "query": query, "indexers": only, "newznab": newznab });
     let last = grab.and_then(|_| last_search(&wanted));
-    let mut items = match last {
+    let items = match last {
         Some(items) => items,
         None => {
             let items = ask_indexers(c, query, only, newznab).await?;
@@ -372,9 +372,8 @@ async fn search(c: &Client, json: bool, query: &str, only: &[String], newznab: O
             items
         }
     };
-    items.truncate(limit);
-
     if let Some(n) = grab {
+        // Entre todos: la lista se ha podido ver con otro `--limit`.
         let item = items.get(n.wrapping_sub(1)).ok_or_else(|| Fail::code(EXIT_USAGE, t!("cli.noResultN", n = n)))?;
         let newznab: Vec<u64> = list(item, "categoryIds").filter_map(Value::as_u64).collect();
         let with = Adding { cat: cat.as_deref(), name: Some(str(item, "title")), newznab, ..Default::default() };
@@ -386,6 +385,8 @@ async fn search(c: &Client, json: bool, query: &str, only: &[String], newznab: O
         }
         return Ok(());
     }
+    let mut items = items;
+    items.truncate(limit);
     if json {
         fmt::print_json(&Value::Array(items));
         return Ok(());

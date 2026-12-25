@@ -21,17 +21,20 @@ object Inbox {
   private val copying = AtomicInteger()
   private val files = mutableListOf<String>()
   private val urls = mutableListOf<String>()
+  private val errors = mutableListOf<String>()
 
-  class Content(val files: List<String>, val urls: List<String>, val more: Boolean)
+  /** `errors`: por qué no se han podido leer los que faltan. */
+  class Content(val files: List<String>, val urls: List<String>, val errors: List<String>, val more: Boolean)
 
   /** Lo que haya llegado. `more`: aún se está copiando algo, hay que volver a preguntar. */
   @Synchronized
   fun collect(): Content {
     // Primero si queda algo: lo que acabe entretanto ya está en la lista o se pedirá después.
     val more = copying.get() > 0
-    val got = Content(files.toList(), urls.toList(), more)
+    val got = Content(files.toList(), urls.toList(), errors.toList(), more)
     files.clear()
     urls.clear()
+    errors.clear()
     return got
   }
 
@@ -96,6 +99,7 @@ object Inbox {
       out.absolutePath
     } catch (e: Exception) {
       dir.deleteRecursively()
+      add(errors, e.message ?: e.toString())
       null
     }
   }
