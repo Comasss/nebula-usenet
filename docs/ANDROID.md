@@ -29,7 +29,7 @@ Press and hold a download or a history entry for its actions (pause, move, retry
 | Permission | What for |
 |---|---|
 | Notifications | The download notification, and the ones for finished downloads. |
-| Access to all files | Only to save outside `Download/`. Nebula asks when you choose another folder, and it's also in **Settings → General → App and notifications**. |
+| Access to all files | Only to save outside the default folder, `Download/Nebula`. Nebula suggests it when it opens: choose **Later** if you don't need it. It's also in **Settings → General → App and notifications**. |
 | Nearby devices (Android 17 and later) | To reach other devices on your network: moving settings over the Wi-Fi, controlling a computer, Prowlarr or a server at home. Without it those connections simply get no answer. |
 | Camera | To scan the QR code when [moving your settings](SETTINGS-QR.md). |
 | Install apps | To install the new version when you update. |
