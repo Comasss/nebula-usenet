@@ -213,6 +213,10 @@ fn forward_events(app: AppHandle) {
         loop {
             match rx.recv().await {
                 Ok(ev) => {
+                    #[cfg(target_os = "android")]
+                    if !android::window_open() {
+                        continue;
+                    }
                     let _ = app.emit(ev.name(), ev.payload());
                 }
                 Err(RecvError::Lagged(_)) => continue,
@@ -332,18 +336,21 @@ pub fn run() {
             let mut items = parse_args(&args, None);
             items.append(&mut OPEN_FIRST.lock());
             let minimized = items.is_empty() && (args.iter().any(|a| a == "--minimized") || settings.start_minimized);
-            #[cfg(desktop)]
-            app.manage(StartHidden(minimized));
             engine.open_items(items);
-            // Si la interfaz no llega a avisar de que está lista, se muestra la ventana igualmente.
-            let e2 = engine.clone();
-            tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(std::time::Duration::from_secs(6)).await;
-                if !minimized && !e2.ui_ready.load(std::sync::atomic::Ordering::SeqCst) {
-                    lerror!("{}", t!("log.uiTimeout"));
-                    e2.show_main();
-                }
-            });
+            #[cfg(desktop)]
+            {
+                app.manage(StartHidden(minimized));
+                // Si la interfaz no llega a avisar de que está lista, se muestra la ventana igualmente.
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(6)).await;
+                    if !minimized && !engine.ui_ready.load(std::sync::atomic::Ordering::SeqCst) {
+                        lerror!("{}", t!("log.uiTimeout"));
+                        engine.show_main();
+                    }
+                });
+            }
+            #[cfg(mobile)]
+            let _ = minimized;
             Ok(())
         })
         .on_window_event(|window, event| {

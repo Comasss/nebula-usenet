@@ -11,7 +11,9 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::OnceLock;
+use std::time::Duration;
 use tauri::plugin::{Builder, PluginHandle, TauriPlugin};
 use tauri::Wry;
 
@@ -27,9 +29,33 @@ pub fn plugin() -> TauriPlugin<Wry> {
         .build()
 }
 
+/// Cómo está la ventana, que puede cerrarse y volver a abrirse con Nebula en marcha. Lo dice MainActivity.kt.
+static WINDOW: AtomicI32 = AtomicI32::new(OPEN);
+const OPEN: i32 = 0;
+/// Se está abriendo o cerrando. Todo lo que se le pide a Android pasa por un buzón de ocho huecos (el de wry) que
+/// vacía el hilo principal. Si está lleno justo cuando es ese hilo el que tiene que dejar algo en él, la app se
+/// queda parada para siempre: mientras tanto no se le manda nada.
+const BUSY: i32 = 2;
+
+#[no_mangle]
+pub extern "system" fn Java_com_nebula_downloader_WindowState_set(_env: *mut libc::c_void, _class: *mut libc::c_void, state: i32) {
+    WINDOW.store(state, Ordering::SeqCst);
+}
+
+/// Si hay una interfaz a la que mandarle los eventos. Al abrirse otra vez, lo vuelve a pedir todo.
+pub fn window_open() -> bool {
+    WINDOW.load(Ordering::SeqCst) == OPEN
+}
+
 /// Llama a un comando del plugin de Kotlin. Nunca desde el hilo principal de Android.
 async fn call<T: DeserializeOwned>(cmd: &str, payload: serde_json::Value) -> Result<T, String> {
     let bridge = BRIDGE.get().ok_or_else(|| "Android bridge not ready".to_string())?;
+    for _ in 0..600 {
+        if WINDOW.load(Ordering::SeqCst) != BUSY {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     bridge.run_mobile_plugin_async(cmd, payload).await.map_err(|e| e.to_string())
 }
 

@@ -4,8 +4,9 @@
 // Prueba la app de Android en un emulador, con adb:
 // - la interfaz carga y guarda ajustes;
 // - un .nzb abierto desde otra app llega a la cola, y el botón «Añadir NZB» también;
-// - quitar Nebula de Recientes no corta la descarga, y al volver a abrirla la interfaz sigue viva;
-// - girar el móvil no la recarga;
+// - girar el móvil no recarga la interfaz;
+// - quitar Nebula de Recientes no corta la descarga, y al volver a abrirla la interfaz la sigue, también en un
+//   móvil al que le cuesta;
 // - lo descargado es igual que el original.
 //
 //   node dev/android-test.mjs <app.apk> <nntp-bench> [--shots=<carpeta>]
@@ -132,6 +133,8 @@ async function test() {
 
   quiet(() => adb('uninstall', APP));
   adb('install', '-g', apk);
+  quiet(() => adb('logcat', '-G', '16M'));
+  adb('logcat', '-c');
   open();
   let run = await connect();
   shot('1-inicio');
@@ -186,7 +189,7 @@ async function test() {
   must(slow.sent() > sent, `la descarga se ha parado (${sent})`);
   done('quitarla de Recientes no corta la descarga');
 
-  open();
+  open('--ei nebula.slow 8000');
   run = await connect();
   must(pid() === before, 'se ha abierto otro proceso');
   const percent = () => run('document.querySelector(".job")?.innerText');
@@ -218,15 +221,29 @@ async function test() {
   done('lo descargado es igual que el original');
 }
 
+/** Lo que hace falta para saber qué ha pasado: el registro de Nebula y lo que Android cuenta de ella. */
+function diagnose() {
+  quiet(() => shot('fallo'));
+  console.error(quiet(() => sh(`run-as ${APP} sh -c 'cat $(find . -name nebula.log)'`)));
+  const log = quiet(() => adb('logcat', '-d', '-b', 'main,system,crash,events', '-v', 'threadtime'));
+  if (shots) writeFileSync(join(shots, 'logcat.txt'), log);
+  const ours = /AndroidRuntime|DEBUG   |libc    |RustStdoutStderr|ANR in|am_(anr|crash|kill|proc_(start|died))[^\n]*nebula|Force finishing|nebula[^\n]*(died|killed|Killing)/i;
+  console.error(log.split('\n').filter((l) => ours.test(l)).slice(-150).join('\n'));
+  // Si se quedó parada, dónde estaba el hilo principal.
+  quiet(() => { adb('root'); adb('wait-for-device'); });
+  const traces = quiet(() => sh('cat /data/anr/* 2>/dev/null'));
+  if (shots && traces) writeFileSync(join(shots, 'anr.txt'), traces);
+  const at = traces.indexOf(`Cmd line: ${APP}`);
+  if (at >= 0) console.error(/"main" prio[\s\S]*?\n\n/.exec(traces.slice(at))?.[0] ?? '');
+}
+
 let failed;
 try {
   await test();
 } catch (e) {
   failed = e;
   console.error('  MAL  ', e.message);
-  quiet(() => shot('fallo'));
-  console.error(quiet(() => sh(`run-as ${APP} sh -c 'cat $(find . -name nebula.log)'`)));
-  console.error(quiet(() => adb('logcat', '-d', '-t', '400', '*:W')));
+  diagnose();
 }
 for (const p of servers) p.kill();
 process.exit(failed ? 1 : 0);

@@ -22,6 +22,16 @@ import androidx.core.view.WindowInsetsCompat
 /** Con qué nombre guarda Tauri el número de la ventana en el `Intent` (WryActivity.kt). */
 private const val WINDOW_ID = "__wryActivityId"
 
+/** Le dice al motor cómo está la ventana (android.rs). */
+object WindowState {
+  const val OPEN = 0
+  const val CLOSED = 1
+  /** Abriéndose o cerrándose. */
+  const val BUSY = 2
+
+  @JvmStatic external fun set(state: Int)
+}
+
 /**
  * La ventana de Nebula. Al quitarla de Recientes, Android la destruye y Tauri cerraría la app entera,
  * aunque el servicio en primer plano esté para que las descargas sigan. Si hay descargas, se le dice que es un
@@ -44,11 +54,14 @@ class MainActivity : TauriActivity() {
       current = null
       webView = null
     }
+    WindowState.set(WindowState.BUSY)
     super.onDestroy()
+    WindowState.set(WindowState.CLOSED)
   }
 
   override fun onWebViewCreate(webView: WebView) {
     Companion.webView = webView
+    WindowState.set(WindowState.OPEN)
   }
 
   override fun onNewIntent(intent: Intent) {
@@ -57,7 +70,12 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
-    closedId?.let { intent.putExtra(WINDOW_ID, it) }
+    closedId?.let {
+      intent.putExtra(WINDOW_ID, it)
+      WindowState.set(WindowState.BUSY)
+      // Para las pruebas (dev/android-test.mjs): un móvil al que le cuesta abrir la ventana.
+      if (BuildConfig.DEBUG) Thread.sleep(intent.getIntExtra("nebula.slow", 0).toLong())
+    }
     closedId = null
     current = this
     // Barras del sistema siempre con iconos claros: Nebula es oscura aunque el móvil esté en modo claro.
