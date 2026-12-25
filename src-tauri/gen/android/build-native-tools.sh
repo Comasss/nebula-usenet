@@ -7,10 +7,11 @@
 # que estén en la carpeta de bibliotecas de la app, por eso llevan ese nombre.
 #
 # Uso: NDK_HOME=/ruta/al/ndk ./build-native-tools.sh   (lo ejecuta el workflow de GitHub)
+# Las versiones están en dev/tools.sh.
 set -euo pipefail
 
-SEVENZIP_VERSION=26.06
-PAR2_VERSION=1.5.0
+HERE="$(cd "$(dirname "$0")" && pwd)"
+. "$HERE/../../../dev/tools.sh"
 API=24
 
 NDK="${NDK_HOME:-${ANDROID_NDK_HOME:-}}"
@@ -20,7 +21,6 @@ CC="$TC/aarch64-linux-android$API-clang"
 CXX="$TC/aarch64-linux-android$API-clang++"
 STRIP="$TC/llvm-strip"
 
-HERE="$(cd "$(dirname "$0")" && pwd)"
 OUT="$HERE/app/src/main/jniLibs/arm64-v8a"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -29,10 +29,7 @@ JOBS="$(nproc)"
 
 # ---- 7-Zip ----
 echo "::group::7-Zip $SEVENZIP_VERSION"
-v="${SEVENZIP_VERSION/./}"
-curl -fsSL --retry 3 "https://github.com/ip7z/7zip/releases/download/$SEVENZIP_VERSION/7z$v-src.tar.xz" -o "$WORK/7z.tar.xz"
-mkdir -p "$WORK/7z"
-tar -xJf "$WORK/7z.tar.xz" -C "$WORK/7z"
+source_of 7zip "$WORK/7z"
 # El NDK no tiene libpthread aparte (va dentro de libc): una vacía para que enlace.
 mkdir -p "$WORK/stub"
 "$TC/llvm-ar" rc "$WORK/stub/libpthread.a"
@@ -50,9 +47,7 @@ echo "::endgroup::"
 
 # ---- par2cmdline-turbo ----
 echo "::group::par2cmdline-turbo $PAR2_VERSION"
-curl -fsSL --retry 3 "https://github.com/animetosho/par2cmdline-turbo/archive/refs/tags/v$PAR2_VERSION.tar.gz" -o "$WORK/par2.tar.gz"
-mkdir -p "$WORK/par2"
-tar -xzf "$WORK/par2.tar.gz" -C "$WORK/par2" --strip-components=1
+source_of par2 "$WORK/par2"
 (
   cd "$WORK/par2"
   ./automake.sh

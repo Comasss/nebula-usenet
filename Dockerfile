@@ -12,16 +12,15 @@
 ARG BASE_IMAGE=debian:trixie-slim
 ARG RUST_IMAGE=rust:1-slim-trixie
 ARG NODE_IMAGE=node:22-trixie-slim
-ARG PAR2_VERSION=v1.5.0
-ARG SEVENZIP_VERSION=26.06
 
 # ---- Interfaz (Svelte → dist/) ----
 FROM ${NODE_IMAGE} AS ui
 WORKDIR /src
 COPY package.json package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
-# LICENSE y NOTICE se leen desde «Acerca de», dentro de la interfaz.
+# LICENSE, NOTICE y licenses/ se leen desde «Acerca de», dentro de la interfaz.
 COPY index.html vite.config.js LICENSE NOTICE ./
+COPY licenses licenses
 COPY src src
 RUN npm run build
 
@@ -53,15 +52,13 @@ RUN --mount=type=cache,id=cargo-registry,target=/usr/local/cargo/registry \
 FROM scratch AS server-bin
 COPY --from=server /out/nebula-server /out/nebula /
 
-# ---- par2cmdline-turbo y 7-Zip (con RAR) ----
+# ---- par2cmdline-turbo y 7-Zip (con RAR); las versiones, en dev/tools.sh ----
 FROM ${BASE_IMAGE} AS tools
 RUN apt-get update \
- && apt-get install -y --no-install-recommends build-essential automake autoconf \
+ && apt-get install -y --no-install-recommends build-essential automake autoconf git ca-certificates \
  && rm -rf /var/lib/apt/lists/*
-ARG PAR2_VERSION
-ARG SEVENZIP_VERSION
-ADD https://github.com/animetosho/par2cmdline-turbo.git#${PAR2_VERSION} /build/par2
-ADD https://github.com/ip7z/7zip.git#${SEVENZIP_VERSION} /build/7zip
+COPY dev/tools.sh /build/
+RUN . /build/tools.sh && source_of par2 /build/par2 && source_of 7zip /build/7zip
 RUN cd /build/par2 \
  && ./automake.sh \
  && ./configure \
@@ -81,6 +78,7 @@ COPY --from=tools /out/par2 /out/7zz /usr/local/bin/
 # nebula-server y la CLI: `docker exec nebula nebula status`
 COPY --from=server /out/nebula-server /out/nebula /usr/local/bin/
 COPY deploy/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+COPY LICENSE NOTICE licenses /usr/share/licenses/nebula/
 ENV NEBULA_DOCKER=1 \
     NEBULA_DATA_DIR=/config \
     NEBULA_DOWNLOAD_DIR=/downloads \

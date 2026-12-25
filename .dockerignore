@@ -6,6 +6,7 @@
 !vite.config.js
 !LICENSE
 !NOTICE
+!licenses/
 !src/
 !Cargo.toml
 !Cargo.lock
@@ -15,3 +16,4 @@
 !src-tauri/src/
 !deploy/
 !dev/nntp-bench/
+!dev/tools.sh
