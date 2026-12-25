@@ -6,6 +6,10 @@
 #   latest y vX.Y.Z (amd64 y arm64). También funciona subiendo una etiqueta vX.Y.Z.
 # - Una versión publicada no cambia: si esa Release ya existe, solo se compila y se prueba. Para publicar hay que
 #   subir la versión (docs/RELEASING.md).
+# - En las demás ramas se hace todo menos publicar: también se prueban las apps ya empaquetadas y se preparan los
+#   archivos y las notas de la Release (artefacto «release»).
+# - Las acciones de otros van fijadas por commit: una etiqueta se puede mover. Las actualiza Dependabot
+#   (.github/dependabot.yml).
 name: Build
 
 on:
@@ -37,7 +41,7 @@ jobs:
       version: ${{ steps.plan.outputs.version }}
       publish: ${{ steps.plan.outputs.publish }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - id: plan
         env:
@@ -68,6 +72,60 @@ jobs:
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "publish=$publish" >> "$GITHUB_OUTPUT"
 
+  # El estilo del código, los avisos de la interfaz y la interfaz en un navegador de verdad.
+  check:
+    name: Revisión e interfaz
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Dependencias del sistema
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
+            librsvg2-dev libdbus-1-dev libxdo-dev libssl-dev
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+          cache: npm
+
+      # Con la versión puesta: una nueva de Rust trae avisos nuevos de clippy, que aquí serían errores.
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: 1.100.0
+          components: clippy
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: . -> target
+          key: check
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Compilar interfaz
+        run: npm run build
+
+      - name: Avisos de la interfaz (svelte-check)
+        run: npm run check
+
+      - name: Avisos del código (clippy)
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: La interfaz en Chrome, en los 12 idiomas y con nebula-server
+        run: |
+          cargo build -p nebula-server --locked
+          npm run test:ui -- target/debug/nebula-server --shots="$RUNNER_TEMP/capturas"
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: failure()
+        with:
+          overwrite: true
+          name: capturas-interfaz
+          path: ${{ runner.temp }}/capturas
+          retention-days: 7
+
   test:
     name: Tests (${{ matrix.name }})
     runs-on: ${{ matrix.runner }}
@@ -79,28 +137,62 @@ jobs:
             runner: windows-latest
           - name: Linux
             runner: ubuntu-24.04
+          - name: macOS
+            runner: macos-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
-      # Lo que pide Tauri para compilar, y par2 y 7-Zip para las pruebas de extremo a extremo.
       - name: Dependencias del sistema
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
-            librsvg2-dev libdbus-1-dev libxdo-dev libssl-dev par2 7zip
+            librsvg2-dev libdbus-1-dev libxdo-dev libssl-dev automake autoconf
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
           cache: npm
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: . -> target
           key: test-${{ matrix.name }}
+
+      # Las pruebas de extremo a extremo usan los mismos par2 y 7-Zip que se reparten: en Windows, los de
+      # src-tauri/bin; en los demás se compilan (no valen para los paquetes: este Linux es más nuevo).
+      - name: Caché de par2 y 7-Zip
+        if: runner.os != 'Windows'
+        id: tools-cache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: src-tauri/bin/nebula-*
+          key: test-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('dev/tools.sh', 'dev/desktop-tools.sh') }}
+
+      - name: Compilar par2 y 7-Zip
+        if: runner.os != 'Windows' && steps.tools-cache.outputs.cache-hit != 'true'
+        run: |
+          [ "$RUNNER_OS" = Linux ] || brew install automake autoconf
+          dev/desktop-tools.sh ${{ runner.os == 'macOS' && 'universal-apple-darwin' || '' }}
+
+      - name: Usar esos par2 y 7-Zip
+        shell: bash
+        run: |
+          tools="$RUNNER_TEMP/tools"
+          mkdir -p "$tools"
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp src-tauri/bin/{par2.exe,7z.exe,7z.dll} "$tools"
+            cygpath -w "$tools" >> "$GITHUB_PATH"
+          else
+            triple=${{ runner.os == 'macOS' && 'universal-apple-darwin' || 'x86_64-unknown-linux-gnu' }}
+            cp "src-tauri/bin/nebula-par2-$triple" "$tools/par2"
+            cp "src-tauri/bin/nebula-7zz-$triple" "$tools/7zz"
+            echo "$tools" >> "$GITHUB_PATH"
+          fi
+          # Que falten es un error, no una prueba que se salta.
+          echo "NEBULA_TEST_TOOLS=1" >> "$GITHUB_ENV"
 
       - name: Instalar dependencias
         run: npm ci
@@ -109,7 +201,7 @@ jobs:
         run: npm run build
 
       - name: Tests del motor y la app (Rust)
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --no-fail-fast
 
       # El motor tiene que compilar sin Tauri (lo usan el servidor y la línea de comandos).
       - name: Motor sin Tauri (nebula-core)
@@ -125,16 +217,16 @@ jobs:
     name: Build Windows x64
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
           cache: npm
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: . -> target
           key: release
@@ -157,44 +249,64 @@ jobs:
           Get-ChildItem release | Format-Table Name, Length
           "VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
-      - uses: actions/upload-artifact@v4
+      # La app de verdad: abre un .nzb, lo descarga de un servidor simulado, lo repara y lo extrae.
+      - name: Probar la app
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          cargo build --release --locked -p nntp-bench
+          node dev/app-test.mjs --par2 src-tauri/bin/par2.exe --7z src-tauri/bin/7z.exe --bench target/release/nntp-bench.exe \
+            -- "$PWD/release/Nebula_${VERSION}_x64_portable.exe"
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
+          overwrite: true
           name: Nebula_${{ env.VERSION }}_x64
           path: release/*.exe
           if-no-files-found: error
 
-  # Linux: AppImage y .deb con par2 y 7-Zip dentro. Se compila en Ubuntu 22.04 para que funcione
-  # también en distribuciones con una glibc más antigua que la del runner más nuevo.
+  # Linux: AppImage y .deb con par2 y 7-Zip dentro. Se compila en Ubuntu 22.04 para que funcione también en
+  # distribuciones con una glibc más antigua que la del runner más nuevo. Va en un contenedor porque GitHub
+  # retira su máquina con esa versión en abril de 2027.
   linux:
     name: Build Linux x64 (AppImage y .deb)
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
+    container: ubuntu:22.04
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      # En un contenedor no hay FUSE: las AppImage con las que se empaqueta se extraen para ejecutarlas.
+      APPIMAGE_EXTRACT_AND_RUN: 1
+    defaults:
+      run:
+        shell: bash
     steps:
-      - uses: actions/checkout@v5
+      - name: Dependencias del sistema
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl wget git jq file xz-utils unzip xdg-utils \
+            desktop-file-utils patchelf build-essential automake autoconf perl pkg-config \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev libxdo-dev libssl-dev
 
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
           cache: npm
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: . -> target
-          key: linux-desktop
-
-      - name: Dependencias del sistema
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
-            librsvg2-dev libdbus-1-dev libxdo-dev libssl-dev patchelf file build-essential automake autoconf
+          key: linux-desktop-jammy
 
       - name: Caché de par2 y 7-Zip
         id: tools-cache
-        uses: actions/cache@v4
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: src-tauri/bin/nebula-*
-          key: desktop-tools-linux-x64-${{ hashFiles('dev/desktop-tools.sh') }}
+          key: desktop-tools-linux-x64-jammy-${{ hashFiles('dev/tools.sh', 'dev/desktop-tools.sh') }}
 
       - name: Compilar par2 y 7-Zip
         if: steps.tools-cache.outputs.cache-hit != 'true'
@@ -217,16 +329,74 @@ jobs:
           dpkg-deb -c "release/Nebula_${v}_linux_amd64.deb" | grep -E 'usr/bin/nebula-(par2|7zz)$'
           (cd release && chmod +x *.AppImage && ./Nebula_${v}_linux_x86_64.AppImage --appimage-extract >/dev/null \
             && ls squashfs-root/usr/bin/nebula-par2 squashfs-root/usr/bin/nebula-7zz && rm -rf squashfs-root)
+          # Nada puede pedir una glibc más nueva que la de Ubuntu 22.04.
+          for f in target/release/nebula src-tauri/bin/nebula-*; do
+            need=$(objdump -T "$f" | grep -oE 'GLIBC_[0-9.]+' | sort -uV | tail -1)
+            echo "$f: $need"
+            [ "$(printf 'GLIBC_2.35\n%s\n' "$need" | sort -V | tail -1)" = GLIBC_2.35 ]
+          done
           ls -la release
           echo "VERSION=$v" >> "$GITHUB_ENV"
 
-      - uses: actions/upload-artifact@v4
+      - name: Lo que necesita la prueba de la app
+        run: |
+          cargo build --release --locked -p nntp-bench
+          mkdir -p prueba
+          cp target/release/nntp-bench prueba/
+          cp src-tauri/bin/nebula-par2-x86_64-unknown-linux-gnu prueba/par2
+          cp src-tauri/bin/nebula-7zz-x86_64-unknown-linux-gnu prueba/7zz
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
+          overwrite: true
+          name: prueba-linux
+          path: prueba
+          retention-days: 1
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          overwrite: true
           name: Nebula_${{ env.VERSION }}_linux_x64
           path: |
             release/*.AppImage
             release/*.deb
           if-no-files-found: error
+
+  # Los paquetes de Linux en un Ubuntu más nuevo que el que los compila: que se instalen con sus dependencias y
+  # que la app abra un .nzb, lo descargue de un servidor simulado, lo repare y lo extraiga.
+  linux-app:
+    name: Probar la app en Linux
+    needs: linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          path: paquetes
+          pattern: "*linux*"
+          merge-multiple: true
+
+      - name: El .deb
+        run: |
+          chmod +x paquetes/{par2,7zz,nntp-bench,*.AppImage}
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb dbus-x11 ./paquetes/*.deb
+          xvfb-run -a dbus-run-session -- node dev/app-test.mjs --par2 paquetes/par2 --7z paquetes/7zz --bench paquetes/nntp-bench -- nebula
+
+      - name: La AppImage
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: 1
+        run: |
+          pkill -x nebula || true
+          sudo apt-get remove -y nebula
+          rm -rf ~/.config/Nebula
+          xvfb-run -a dbus-run-session -- node dev/app-test.mjs --par2 paquetes/par2 --7z paquetes/7zz --bench paquetes/nntp-bench -- "$(ls "$PWD"/paquetes/*.AppImage)"
 
   # macOS: un .dmg universal (Apple Silicon e Intel). Sin firmar: la primera vez se abre con clic
   # derecho → Abrir (docs/DESKTOP.md).
@@ -234,28 +404,28 @@ jobs:
     name: Build macOS (universal)
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
           cache: npm
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: . -> target
           key: macos
 
       - name: Caché de par2 y 7-Zip
         id: tools-cache
-        uses: actions/cache@v4
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: src-tauri/bin/nebula-*
-          key: desktop-tools-macos-universal-${{ hashFiles('dev/desktop-tools.sh') }}
+          key: desktop-tools-macos-universal-${{ hashFiles('dev/tools.sh', 'dev/desktop-tools.sh') }}
 
       - name: Compilar par2 y 7-Zip
         if: steps.tools-cache.outputs.cache-hit != 'true'
@@ -280,8 +450,17 @@ jobs:
           ls -la release
           echo "VERSION=$v" >> "$GITHUB_ENV"
 
-      - uses: actions/upload-artifact@v4
+      # La app de verdad, abierta por el sistema como al hacer doble clic en un .nzb.
+      - name: Probar la app
+        timeout-minutes: 15
+        run: |
+          cargo build --release --locked -p nntp-bench
+          node dev/app-test.mjs --par2 src-tauri/bin/nebula-par2-universal-apple-darwin --7z src-tauri/bin/nebula-7zz-universal-apple-darwin \
+            --bench target/release/nntp-bench -- open -a "$PWD/target/universal-apple-darwin/release/bundle/macos/Nebula.app"
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
+          overwrite: true
           name: Nebula_${{ env.VERSION }}_macos
           path: release/*.dmg
           if-no-files-found: error
@@ -291,23 +470,23 @@ jobs:
     needs: plan
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
           cache: npm
 
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with:
           distribution: temurin
           java-version: 21
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: aarch64-linux-android
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: . -> target
           key: android
@@ -325,10 +504,10 @@ jobs:
       # 7-Zip y par2 compilados para Android: solo se recompilan si cambia el script.
       - name: Caché de 7-Zip y par2 para Android
         id: tools-cache
-        uses: actions/cache@v4
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: src-tauri/gen/android/app/src/main/jniLibs
-          key: android-tools-${{ hashFiles('src-tauri/gen/android/build-native-tools.sh') }}
+          key: android-tools-${{ hashFiles('dev/tools.sh', 'src-tauri/gen/android/build-native-tools.sh') }}
 
       - name: Compilar 7-Zip y par2 para Android
         if: steps.tools-cache.outputs.cache-hit != 'true'
@@ -337,62 +516,152 @@ jobs:
       - name: Instalar dependencias
         run: npm ci
 
-      # Clave de firma: secretos ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS y
-      # ANDROID_KEY_PASSWORD. Son obligatorios para publicar. Sin ellos (PRs de forks) el APK
-      # se firma con la clave de depuración: sirve para probar, pero no se instala encima del oficial.
-      - name: Clave de firma
+      # Se firma con la clave de depuración; la de verdad la pone el trabajo siguiente.
+      - name: Compilar (tauri android build)
+        run: npx tauri android build --apk --target aarch64 --ci
+
+      - name: Preparar APK
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          apk=$(find src-tauri/gen/android/app/build/outputs/apk -name '*-release.apk' | head -1)
+          [ -n "$apk" ] || { echo "::error::No se generó el APK"; exit 1; }
+          cp "$apk" release/nebula.apk
+          for lib in libnebula_lib lib7zz libpar2; do
+            unzip -l release/nebula.apk "lib/arm64-v8a/$lib.so"
+          done
+          ls -la release
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          overwrite: true
+          name: apk-sin-firmar
+          path: release/nebula.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  # La firma va aparte para que la clave solo esté al alcance de este trabajo, que no ejecuta código de nadie más
+  # (ni del repositorio): solo apksigner. Secretos ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,
+  # ANDROID_KEY_ALIAS y ANDROID_KEY_PASSWORD, obligatorios para publicar. Sin ellos (PRs de forks) el APK se queda
+  # con la clave de depuración: sirve para probar, pero no se instala encima del oficial.
+  android-sign:
+    name: Firmar el APK
+    needs: [plan, android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: apk-sin-firmar
+
+      - name: Firmar
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           PUBLISHES: ${{ needs.plan.outputs.publish }}
+          OUT: Nebula_${{ needs.plan.outputs.version }}_android_arm64.apk
         run: |
           set -euo pipefail
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
           if [ -n "$KEYSTORE_B64" ]; then
             if [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
               echo "::error::Falta ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS o ANDROID_KEY_PASSWORD"
               exit 1
             fi
-            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/nebula.jks"
-            {
-              echo "NEBULA_KEYSTORE=$RUNNER_TEMP/nebula.jks"
-              echo "NEBULA_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
-              echo "NEBULA_KEY_ALIAS=$KEY_ALIAS"
-              echo "NEBULA_KEY_PASSWORD=$KEY_PASSWORD"
-            } >> "$GITHUB_ENV"
-            echo "Firma con la clave de los secretos"
+            key="$RUNNER_TEMP/nebula.jks"
+            trap 'rm -f "$key"' EXIT
+            (umask 077; echo "$KEYSTORE_B64" | base64 -d > "$key")
+            "$tools/apksigner" sign --ks "$key" --ks-pass env:KEYSTORE_PASSWORD --ks-key-alias "$KEY_ALIAS" --key-pass env:KEY_PASSWORD \
+              --out "$OUT" nebula.apk
+            echo "Firmado con la clave de los secretos"
           elif [ "$PUBLISHES" = "true" ]; then
             echo "::error::Faltan los secretos ANDROID_KEYSTORE_*: no se publica un APK sin la clave de firma oficial"
             exit 1
           else
-            echo "::warning::Sin secretos ANDROID_KEYSTORE_*: el APK se firma con la clave de depuración (solo para pruebas)"
+            echo "::warning::Sin secretos ANDROID_KEYSTORE_*: el APK va firmado con la clave de depuración (solo para pruebas)"
+            cp nebula.apk "$OUT"
           fi
+          "$tools/zipalign" -c -P 16 4 "$OUT"
+          "$tools/apksigner" verify --print-certs "$OUT"
 
-      - name: Compilar (tauri android build)
-        run: npx tauri android build --apk --target aarch64 --ci
-
-      - name: Borrar la clave de firma
-        if: always()
-        run: rm -f "$RUNNER_TEMP/nebula.jks"
-
-      - name: Preparar APK
-        run: |
-          set -euo pipefail
-          v=$(jq -r .version src-tauri/tauri.conf.json)
-          mkdir -p release
-          apk=$(find src-tauri/gen/android/app/build/outputs/apk -name '*-release.apk' | head -1)
-          [ -n "$apk" ] || { echo "::error::No se generó el APK"; exit 1; }
-          cp "$apk" "release/Nebula_${v}_android_arm64.apk"
-          unzip -l "release/Nebula_${v}_android_arm64.apk" | grep -E 'lib/arm64-v8a/' 
-          ls -la release
-          echo "VERSION=$v" >> "$GITHUB_ENV"
-
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: Nebula_${{ env.VERSION }}_android
-          path: release/*.apk
+          overwrite: true
+          name: Nebula_${{ needs.plan.outputs.version }}_android
+          path: Nebula_*.apk
           if-no-files-found: error
+
+  # La app en un emulador: abrir un .nzb desde otra app, quitarla de Recientes a media descarga, volver, girar…
+  android-app:
+    name: Probar la app en Android
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      # Sin información de depuración: el emulador y el SDK ya ocupan bastante disco.
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: x86_64-linux-android
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: . -> target
+          key: android-app
+
+      - name: Preparar el NDK y el emulador
+        run: |
+          tc="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          {
+            echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME"
+            echo "AR_x86_64_linux_android=$tc/llvm-ar"
+            echo "RANLIB_x86_64_linux_android=$tc/llvm-ranlib"
+          } >> "$GITHUB_ENV"
+          # El emulador necesita KVM.
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Compilar para el emulador
+        run: |
+          cargo build --locked -p nntp-bench
+          npx tauri android build --apk --debug --target x86_64 --ci
+
+      - name: Probar en el emulador
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          script: node dev/android-test.mjs src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk target/debug/nntp-bench --shots=capturas
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: "!cancelled()"
+        with:
+          overwrite: true
+          name: capturas-android
+          path: capturas
+          retention-days: 7
+          if-no-files-found: ignore
 
   # nebula-server para Linux: el binario estático y la imagen de Docker salen del mismo Dockerfile,
   # compilado en un runner de cada arquitectura (sin emulación).
@@ -416,17 +685,17 @@ jobs:
     env:
       PUBLISHES: ${{ needs.plan.outputs.publish }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Versión e imagen
         run: |
           echo "VERSION=$(jq -r .version src-tauri/tauri.conf.json)" >> "$GITHUB_ENV"
           echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/nebula" >> "$GITHUB_ENV"
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Compilar nebula-server y la CLI (binarios estáticos)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           target: server-bin
@@ -446,14 +715,15 @@ jobs:
           "release/nebula-server_${VERSION}_linux_${{ matrix.arch }}" --version
           "release/nebula_${VERSION}_linux_${{ matrix.arch }}" --version
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
+          overwrite: true
           name: nebula-server_${{ env.VERSION }}_linux_${{ matrix.arch }}
           path: release/*
           if-no-files-found: error
 
       - name: Construir la imagen
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           platforms: ${{ matrix.platform }}
@@ -492,7 +762,7 @@ jobs:
 
       - name: Entrar en GHCR
         if: env.PUBLISHES == 'true'
-        uses: docker/login-action@v3
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -501,7 +771,7 @@ jobs:
       - name: Subir la imagen de esta arquitectura
         id: push
         if: env.PUBLISHES == 'true'
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           platforms: ${{ matrix.platform }}
@@ -515,9 +785,10 @@ jobs:
           d="${{ steps.push.outputs.digest }}"
           touch "digests/${d#sha256:}"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: env.PUBLISHES == 'true'
         with:
+          overwrite: true
           name: digest-${{ matrix.arch }}
           path: digests/*
           if-no-files-found: error
@@ -532,17 +803,17 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           path: digests
           pattern: digest-*
           merge-multiple: true
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -559,15 +830,82 @@ jobs:
           docker buildx imagetools inspect "$image:v$v"
           echo "::notice::Imagen publicada: $image:v$v y $image:latest"
 
+  # Los archivos y las notas de la Release. En todas las ramas, para que al llegar a main no falle nada por primera vez.
+  pack:
+    name: Preparar la release
+    needs: [plan, check, test, build, linux, linux-app, macos, android-sign, server]
+    runs-on: ubuntu-latest
+    env:
+      v: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          path: release
+          pattern: "*ebula*_*"
+          merge-multiple: true
+
+      - name: Que estén todos, y sus sumas SHA-256
+        run: |
+          set -euo pipefail
+          cd release
+          sha256sum "Nebula_${v}_x64-setup.exe" "Nebula_${v}_x64_portable.exe" "Nebula_${v}_linux_x86_64.AppImage" \
+            "Nebula_${v}_linux_amd64.deb" "Nebula_${v}_macos_universal.dmg" "Nebula_${v}_android_arm64.apk" \
+            "nebula-server_${v}_linux_x64" "nebula-server_${v}_linux_arm64" "nebula_${v}_linux_x64" "nebula_${v}_linux_arm64" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          # Ni uno más: lo que no se nombra aquí no se publicaría con su suma.
+          [ "$(ls | wc -l)" = 11 ] || { ls; exit 1; }
+
+      - name: Notas
+        run: |
+          set -euo pipefail
+          tag="v$v"
+          short="${GITHUB_SHA::7}"
+          cat > notes.md <<EOF
+          <!-- nebula-autobuild -->
+          @CHANGES@
+          Automatic build of **Nebula $v** from commit [\`$short\`](https://github.com/$GITHUB_REPOSITORY/commit/$GITHUB_SHA).
+
+          | File | What it's for |
+          |---|---|
+          | \`Nebula_${v}_x64-setup.exe\` | Installer: shortcut, uninstaller and \`.nzb\` file association. |
+          | \`Nebula_${v}_x64_portable.exe\` | A single executable, no installation. Stores its data in \`%APPDATA%\\Nebula\`. |
+          | \`Nebula_${v}_linux_x86_64.AppImage\` | Linux desktop app, no installation: make it executable and open it. Updates itself. |
+          | \`Nebula_${v}_linux_amd64.deb\` | Linux desktop app for Debian, Ubuntu and derivatives (\`sudo apt install ./Nebula_${v}_linux_amd64.deb\`). |
+          | \`Nebula_${v}_macos_universal.dmg\` | macOS app (Apple Silicon and Intel, macOS 11 or later). Not signed: the first time, right-click → Open. |
+          | \`Nebula_${v}_android_arm64.apk\` | Android app (arm64, Android 7.0 or later). Open it on the phone to install it. |
+          | \`nebula-server_${v}_linux_x64\`, \`nebula-server_${v}_linux_arm64\` | nebula-server for Linux servers and NAS: web interface and SABnzbd/Newznab APIs. A single static binary; see [docs/SERVER.md](https://github.com/$GITHUB_REPOSITORY/blob/main/docs/SERVER.md). |
+          | \`nebula_${v}_linux_x64\`, \`nebula_${v}_linux_arm64\` | The \`nebula\` command line: control nebula-server or download an NZB on its own; see [docs/CLI.md](https://github.com/$GITHUB_REPOSITORY/blob/main/docs/CLI.md). |
+          | \`SHA256SUMS.txt\` | SHA-256 checksums to verify the files. \`gh attestation verify <file> --repo $GITHUB_REPOSITORY\` proves that a file came out of this repository's build. |
+
+          Docker: \`docker pull ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/nebula:v$v\` (amd64 and arm64), see [docs/DOCKER.md](https://github.com/$GITHUB_REPOSITORY/blob/main/docs/DOCKER.md).
+
+          Requirements: Windows 10/11 x64 with WebView2 (included in Windows 11; the installer downloads it if missing). Linux x64 with WebKitGTK 4.1 (Ubuntu 22.04, Debian 12, Fedora 36 or later). macOS 11 or later. Android 7.0+ on a 64-bit ARM phone or tablet.
+          EOF
+          # Las novedades de la versión, si están escritas (docs/releases/vX.Y.Z.md).
+          python3 - "docs/releases/$tag.md" <<'PY'
+          import pathlib, sys
+          news = pathlib.Path(sys.argv[1])
+          notes = pathlib.Path("notes.md")
+          text = news.read_text(encoding="utf-8").strip() + "\n\n" if news.exists() else ""
+          notes.write_text(notes.read_text(encoding="utf-8").replace("@CHANGES@\n", text), encoding="utf-8")
+          PY
+          cat notes.md
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          overwrite: true
+          name: release
+          path: |
+            release
+            notes.md
+          if-no-files-found: error
+
   release:
     name: Publicar release
-    # El .dmg no es imprescindible: si el job de macOS falla o no llega a correr, la release sale igual
-    # sin él.
-    if: >-
-      !cancelled() && needs.plan.outputs.publish == 'true'
-      && needs.test.result == 'success' && needs.build.result == 'success' && needs.linux.result == 'success'
-      && needs.android.result == 'success' && needs.server.result == 'success'
-    needs: [plan, test, build, linux, macos, android, server]
+    if: needs.plan.outputs.publish == 'true'
+    needs: [plan, pack]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -575,27 +913,11 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
-          path: release
-          pattern: Nebula_*
-          merge-multiple: true
-
-      - uses: actions/download-artifact@v4
-        with:
-          path: release
-          pattern: nebula-server_*
-          merge-multiple: true
-
-      - name: Sumas SHA-256
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          cd release
-          sha256sum *.exe *.AppImage *.deb *.dmg *.apk nebula-server_* nebula_* > SHA256SUMS.txt
-          cat SHA256SUMS.txt
+          name: release
 
       # Las apps compiladas con la clave pública no aceptan una versión sin esta firma, así que se
       # comprueba aquí con esa misma clave antes de publicar nada.
@@ -605,7 +927,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "$SIGNING_KEY" ] && [ -z "$NEBULA_UPDATE_KEY" ]; then
-            echo "::notice::Sin firma: faltan el secreto UPDATE_SIGNING_KEY y la variable UPDATE_PUBLIC_KEY (docs/RELEASING.md)"
+            echo "::warning::Sin firma: faltan el secreto UPDATE_SIGNING_KEY y la variable UPDATE_PUBLIC_KEY (docs/RELEASING.md)"
             exit 0
           fi
           if [ -z "$SIGNING_KEY" ] || [ -z "$NEBULA_UPDATE_KEY" ]; then
@@ -628,7 +950,7 @@ jobs:
       # gh attestation verify <archivo> --repo <este repositorio>
       - name: Certificado de procedencia
         continue-on-error: true
-        uses: actions/attest-build-provenance@v3
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-checksums: release/SHA256SUMS.txt
 
@@ -640,39 +962,6 @@ jobs:
         run: |
           set -euo pipefail
           tag="v$v"
-          short="${GITHUB_SHA::7}"
-          mac_row=""
-          if [ -e "release/Nebula_${v}_macos_universal.dmg" ]; then
-            mac_row="| \`Nebula_${v}_macos_universal.dmg\` | macOS app (Apple Silicon and Intel, macOS 11 or later). Not signed: the first time, right-click → Open. |"$'\n'
-          fi
-          cat > notes.md <<EOF
-          <!-- nebula-autobuild -->
-          @CHANGES@
-          Automatic build of **Nebula $v** from commit [\`$short\`](https://github.com/$GITHUB_REPOSITORY/commit/$GITHUB_SHA).
-
-          | File | What it's for |
-          |---|---|
-          | \`Nebula_${v}_x64-setup.exe\` | Installer: shortcut, uninstaller and \`.nzb\` file association. |
-          | \`Nebula_${v}_x64_portable.exe\` | A single executable, no installation. Stores its data in \`%APPDATA%\\Nebula\`. |
-          | \`Nebula_${v}_linux_x86_64.AppImage\` | Linux desktop app, no installation: make it executable and open it. Updates itself. |
-          | \`Nebula_${v}_linux_amd64.deb\` | Linux desktop app for Debian, Ubuntu and derivatives (\`sudo apt install ./Nebula_${v}_linux_amd64.deb\`). |
-          ${mac_row}| \`Nebula_${v}_android_arm64.apk\` | Android app (arm64, Android 7.0 or later). Open it on the phone to install it. |
-          | \`nebula-server_${v}_linux_x64\`, \`nebula-server_${v}_linux_arm64\` | nebula-server for Linux servers and NAS: web interface and SABnzbd/Newznab APIs. A single static binary; see [docs/SERVER.md](https://github.com/$GITHUB_REPOSITORY/blob/main/docs/SERVER.md). |
-          | \`nebula_${v}_linux_x64\`, \`nebula_${v}_linux_arm64\` | The \`nebula\` command line: control nebula-server or download an NZB on its own; see [docs/CLI.md](https://github.com/$GITHUB_REPOSITORY/blob/main/docs/CLI.md). |
-          | \`SHA256SUMS.txt\` | SHA-256 checksums to verify the files. \`gh attestation verify <file> --repo $GITHUB_REPOSITORY\` proves that a file came out of this repository's build. |
-
-          Docker: \`docker pull ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/nebula:v$v\` (amd64 and arm64), see [docs/DOCKER.md](https://github.com/$GITHUB_REPOSITORY/blob/main/docs/DOCKER.md).
-
-          Requirements: Windows 10/11 x64 with WebView2 (included in Windows 11; the installer downloads it if missing). Linux x64 with WebKitGTK 4.1 (Ubuntu 22.04, Debian 12, Fedora 36 or later). macOS 11 or later. Android 7.0+ on a 64-bit ARM phone or tablet.
-          EOF
-          # Las novedades de la versión, si están escritas (docs/releases/vX.Y.Z.md).
-          python3 - "docs/releases/$tag.md" <<'PY'
-          import pathlib, sys
-          news = pathlib.Path(sys.argv[1])
-          notes = pathlib.Path("notes.md")
-          text = news.read_text(encoding="utf-8").strip() + "\n\n" if news.exists() else ""
-          notes.write_text(notes.read_text(encoding="utf-8").replace("@CHANGES@\n", text), encoding="utf-8")
-          PY
           # Un borrador que quedó de un intento fallido se tira; algo ya publicado no se toca nunca.
           state=$(gh release view "$tag" --json isDraft -q .isDraft 2>/dev/null || true)
           if [ "$state" = false ]; then

@@ -390,7 +390,8 @@
     .graph { margin: 6px -14px 0; }
     .st-icon { width: 28px; height: 28px; margin-bottom: 8px; }
     .st-label { font-size: 9.5px; letter-spacing: 0.06em; line-height: 1.25; }
-    .st-value { font-size: 16px; white-space: nowrap; }
+    .st-value { font-size: 16px; line-height: 1.25; }
+    .st-value.big { white-space: nowrap; }
     .st-foot { font-size: 11px; }
     .list { margin-top: 16px; gap: 10px; }
     .empty { padding: 36px 8px 24px; }

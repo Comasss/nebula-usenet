@@ -11,7 +11,9 @@ lo descarga con cada programa, de uno en uno y con las mismas conexiones. Mide:
 
   - velocidad media y pico (por el lado del servidor, lo que el cliente recibe),
   - CPU (segundos y % medio de un núcleo) y RAM máxima de todo el árbol de procesos,
-  - tiempo de descarga y tiempo total con verificación, reparación y extracción,
+  - tiempo de descarga y tiempo total con verificación, reparación y extracción, desde que se le da el
+    NZB (lo que tarda en arrancar un programa que está siempre abierto no cuenta; `nebula get` arranca con
+    cada descarga, así que lo suyo sí),
   - y comprueba que el archivo extraído es idéntico al original.
 
 Uso (desde la raíz del repositorio, en Linux):
@@ -239,6 +241,7 @@ class Nebula:
         out = os.path.join(work, "out")
         os.makedirs(out)
         env = dict(os.environ, HOME=work, XDG_CONFIG_HOME=os.path.join(work, "cfg"), XDG_DATA_HOME=os.path.join(work, "data"))
+        self.t0 = time.monotonic()
         self.p = subprocess.Popen([self.bin, "get", nzb, "-o", out, "-s", f"nntp://test:test@127.0.0.1:{PORT}?conns={conns}"],
                                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, env=env)
         return self.p.pid, out
@@ -295,6 +298,7 @@ class Nzbget:
         with open(nzb, "rb") as f:
             content = base64.b64encode(f.read()).decode()
         # append(NZBFilename, Content, Category, Priority, AddToTop, AddPaused, DupeKey, DupeScore, DupeMode, PPParameters)
+        self.t0 = time.monotonic()
         self.rpc("append", [TITLE + ".nzb", content, "", 0, False, False, "", 0, "SCORE", []])
         return self.p.pid, os.path.join(main, "complete")
 
@@ -351,6 +355,7 @@ class Sabnzbd:
         self.p = subprocess.Popen([self.python, "-OO", self.bin, "-f", ini, "-s", f"127.0.0.1:{self.port}", "-b", "0", "--disable-file-log"],
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         wait_until(lambda: http_json(self.api("version")), 60)
+        self.t0 = time.monotonic()
         http_json(self.api("addlocalfile", name=nzb, nzbname=TITLE, pp=3))
         return self.p.pid, os.path.join(home, "complete")
 
@@ -416,8 +421,8 @@ def bench_one(cls, args, work, nzb, mock, info):
     os.makedirs(case)
     c = cls(args)
     base = mock.mark()
-    t0 = time.monotonic()
     pid, out = c.start(case, nzb, args.conns)
+    t0 = c.t0
     sampler = Sampler(pid)
     sampler.start()
     try:
