@@ -2,7 +2,7 @@
      Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE. -->
 <script>
   import { t, tn } from '../lib/i18n.svelte.js';
-  import { invoke } from '../lib/transport.js';
+  import { call } from '../lib/remote.svelte.js';
   import Icon from './Icon.svelte';
   import SpeedGraph from './SpeedGraph.svelte';
   import { ui } from '../lib/state.svelte.js';
@@ -50,7 +50,7 @@
   });
 
   function togglePause() {
-    invoke('set_paused', { paused: !ui.queue.paused });
+    call('set_paused', { paused: !ui.queue.paused });
   }
 </script>
 
@@ -58,7 +58,7 @@
   <div class="nav" style="--h:{ITEM_H}px; --gap:{GAP}px">
     <div class="pill" style="transform: translateY({active * (ITEM_H + GAP)}px)"></div>
     {#each items as it (it.id)}
-      <button class="item" data-nav={it.id} class:active={ui.view === it.id} onclick={() => (ui.view = it.id)}>
+      <button class="item" data-nav={it.id} class:active={ui.view === it.id} aria-current={ui.view === it.id ? 'page' : undefined} onclick={() => (ui.view = it.id)}>
         <Icon name={it.icon} size={18} />
         <span class="label">{t(`nav.${it.id}`)}</span>
         {#if it.id === 'downloads' && queueCount}
@@ -87,7 +87,8 @@
         class="pause-btn"
         class:paused={ui.queue.paused}
         onclick={togglePause}
-        title={ui.queue.paused ? t('sidebar.resumeAll') : t('sidebar.pauseAll')}>
+        title={ui.queue.paused ? t('sidebar.resumeAll') : t('sidebar.pauseAll')}
+        aria-label={ui.queue.paused ? t('sidebar.resumeAll') : t('sidebar.pauseAll')}>
         <Icon name={ui.queue.paused ? 'play' : 'pause'} size={15} stroke={2.4} />
       </button>
     </div>

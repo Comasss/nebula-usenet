@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only
      Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE. -->
 <script>
+  import { newId } from '../lib/id.js';
+  import { holdFocus, pushLayer } from '../lib/layers.js';
   import Select from '../components/Select.svelte';
   import { t, tn, num } from '../lib/i18n.svelte.js';
   import { invoke } from '../lib/transport.js';
@@ -63,7 +65,10 @@
 
   // Móvil: categorías como fila de chips (un toque) e indexadores en una hoja desde abajo.
   let ixSheet = $state(false);
-  let chipsEl;
+  $effect(() => {
+    if (ixSheet || pickerOpen) return pushLayer(() => (ixSheet = pickerOpen = false));
+  });
+  let chipsEl = $state();
   function pickCategory(id) {
     if (id === category) return;
     haptic('tick');
@@ -129,7 +134,7 @@
       return;
     }
     run.generation++;
-    run.searchId = crypto.randomUUID();
+    run.searchId = newId();
     S.lastQuery = S.query.trim();
     S.searched = true;
     S.expanded = null;
@@ -153,8 +158,11 @@
   function setAct(g, v) {
     for (const s of g.sources) S.actions[s.link] = v;
   }
+  // Ya se está añadiendo o guardando: un segundo clic no lo repite.
+  const busy = (g) => ['working', 'saving'].includes(actOf(g));
 
-  // Prueba cada fuente (indexador) en orden hasta que una funcione.
+  // Prueba cada fuente (indexador) en orden hasta que una funcione. Solo para pedir el NZB: si lo que
+  // falla viene después, pedírselo a otro no lo arregla y le gasta una descarga.
   async function tryEach(sources, fn) {
     let last;
     for (const src of sources) {
@@ -239,37 +247,36 @@
 
   // `target`: 'pc' o 'phone'. Sin indicarlo, mientras se controla un PC se descarga en el PC.
   async function download(g, sources = g.sources, via = null, el = null, target = null) {
+    if (busy(g)) return;
     if (target === 'pc' || (!target && remote.active)) return downloadOnPc(g, sources, via, el);
     setAct(g, 'working');
     haptic('tap');
     const s = ui.settings;
     try {
-      await tryEach(sources, async (src) => {
-        const p = await invoke('inspect_nzb_url', { url: src.link, indexerId: src.indexerId });
-        if (s.searchQuickAdd) {
-          // Sin carpeta ni opciones: las pone la categoría que toque por sus categorías Newznab.
-          await invoke('add_job', {
-            req: {
-              token: p.token,
-              name: g.title,
-              destDir: '',
-              password: p.password ?? null,
-              paused: s.addPaused,
-              top: false,
-              via,
-              newznab: src.categoryIds ?? [],
-            },
-          });
-          setAct(g, 'queued');
-          haptic('success');
-          flyTo(el, 'downloads');
-          const label = via ? viaLabel(s, via) : '';
-          toast('success', label ? t('add.queuedVia', { provider: label, name: g.title }) : t('add.queued', { name: g.title }), 3000);
-        } else {
-          setAct(g, null);
-          queueAdd([{ kind: 'url', value: src.link, preview: { ...p, name: g.title }, via, category: categoryForNewznab(s, src.categoryIds ?? []) }]);
-        }
-      });
+      const [src, p] = await tryEach(sources, async (src) => [src, await invoke('inspect_nzb_url', { url: src.link, indexerId: src.indexerId })]);
+      if (s.searchQuickAdd) {
+        // Sin carpeta ni opciones: las pone la categoría que toque por sus categorías Newznab.
+        await invoke('add_job', {
+          req: {
+            token: p.token,
+            name: g.title,
+            destDir: '',
+            password: p.password ?? null,
+            paused: s.addPaused,
+            top: false,
+            via,
+            newznab: src.categoryIds ?? [],
+          },
+        });
+        setAct(g, 'queued');
+        haptic('success');
+        flyTo(el, 'downloads');
+        const label = via ? viaLabel(s, via) : '';
+        toast('success', label ? t('add.queuedVia', { provider: label, name: g.title }) : t('add.queued', { name: g.title }), 3000);
+      } else {
+        setAct(g, null);
+        queueAdd([{ kind: 'url', value: src.link, preview: { ...p, name: g.title }, via, category: categoryForNewznab(s, src.categoryIds ?? []) }]);
+      }
     } catch (e) {
       setAct(g, 'error');
       haptic('error');
@@ -278,6 +285,7 @@
   }
 
   async function saveNzb(g, sources = g.sources) {
+    if (busy(g)) return;
     let dir = ui.settings.nzbSaveDir;
     if (ui.settings.nzbAskSaveDir || !dir) {
       dir = await pickFolder({ defaultPath: dir || undefined, title: t('common.whereSaveNzb') });
@@ -345,7 +353,7 @@
       <div class="layer" use:portal>
         {#if ixSheet}
           <div class="backdrop" transition:fade={{ duration: d(160) }} onclick={() => (ixSheet = false)} role="presentation"></div>
-          <div class="sheet" role="dialog" aria-label={t('search.searchIn')} transition:fly={{ y: 320, duration: d(280), easing: cubicOut }}>
+          <div class="sheet" role="dialog" aria-modal="true" aria-label={t('search.searchIn')} tabindex="-1" use:holdFocus transition:fly={{ y: 320, duration: d(280), easing: cubicOut }}>
             <div class="grip"></div>
             <div class="s-head">
               <span>{t('search.searchIn')}</span>
@@ -481,8 +489,8 @@
                     <span class="muted">{s.grabs != null ? t('search.grabsShort', { n: num(s.grabs) }) : ''}</span>
                     <span class="s-act">
                       {#if s.details}<button class="icon-btn" title={t('search.openInIndexer')} onclick={() => openUrl(s.details)}><Icon name="external" size={14} /></button>{/if}
-                      {#if nntp}<button class="icon-btn hold-ring" title={t('search.downloadFrom')} onclick={(e) => download(g, [s], null, e.currentTarget)} use:longpress={{ onlong: (el) => downloadWith(g, [s], el) }}><Icon name="download" size={14} /></button>{/if}
-                      <button class="icon-btn" title={t('search.saveFrom')} onclick={() => saveNzb(g, [s])}><Icon name="file" size={14} /></button>
+                      {#if nntp}<button class="icon-btn hold-ring" disabled={a === 'working' || a === 'saving'} title={t('search.downloadFrom')} aria-label={t('search.downloadFrom')} onclick={(e) => download(g, [s], null, e.currentTarget)} use:longpress={{ onlong: (el) => downloadWith(g, [s], el) }}><Icon name="download" size={14} /></button>{/if}
+                      <button class="icon-btn" disabled={a === 'working' || a === 'saving'} title={t('search.saveFrom')} aria-label={t('search.saveFrom')} onclick={() => saveNzb(g, [s])}><Icon name="file" size={14} /></button>
                     </span>
                   </div>
                 {/each}

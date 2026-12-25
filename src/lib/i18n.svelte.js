@@ -3,9 +3,10 @@
 
 // Traducciones de la interfaz. Los textos están en src/locales/<código>.json; `es` es el original
 // y `en` el idioma de reserva cuando falta una cadena o el idioma del sistema no está disponible.
+// Cada idioma va en su propio archivo y solo se cargan el que se usa y el de reserva.
 import { invoke } from './transport.js';
 
-const files = import.meta.glob('../locales/*.json', { eager: true, import: 'default' });
+const files = import.meta.glob('../locales/*.json', { import: 'default' });
 
 /** Idiomas disponibles, con su nombre en ese idioma y la configuración regional para fechas y números. */
 export const LANGUAGES = [
@@ -34,27 +35,40 @@ function flatten(obj, prefix = '', out = {}) {
 }
 
 const DICTS = {};
-for (const l of LANGUAGES) DICTS[l.code] = flatten(files[`../locales/${l.code}.json`]);
+const has = (code) => LANGUAGES.some((l) => l.code === code);
+
+async function load(lang) {
+  DICTS[lang] ??= flatten(await files[`../locales/${lang}.json`]());
+}
 
 /** Idioma del sistema (el primero de la lista de preferencias que esté traducido) o inglés. */
 export function systemLanguage() {
   const prefs = navigator.languages?.length ? navigator.languages : [navigator.language || FALLBACK];
   for (const p of prefs) {
     const base = String(p).toLowerCase().split(/[-_]/)[0];
-    if (DICTS[base]) return base;
+    if (has(base)) return base;
   }
   return FALLBACK;
 }
 
-export const i18n = $state({ lang: systemLanguage() });
+export const i18n = $state({ lang: FALLBACK });
 
-/** Aplica la preferencia guardada ('' = automático, según el sistema). */
-export function setLanguage(pref) {
-  const lang = pref && DICTS[pref] ? pref : systemLanguage();
+let wanted = null;
+/** Carga un idioma ('' = el del sistema) y pasa la interfaz a él. Hay que esperarla antes de pintar. */
+export async function useLanguage(pref) {
+  const lang = (wanted = has(pref) ? pref : systemLanguage());
+  await Promise.all([load(FALLBACK), load(lang)]);
+  // Mientras se cargaba se ha elegido otro.
+  if (lang !== wanted) return;
   i18n.lang = lang;
   document.documentElement.lang = lang;
-  invoke('set_language', { lang }).catch(() => {});
-  return lang;
+  document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+}
+
+/** Aplica la preferencia guardada ('' = automático, según el sistema), también en el motor. */
+export async function setLanguage(pref) {
+  await useLanguage(pref).catch(console.error);
+  invoke('set_language', { lang: i18n.lang }).catch(() => {});
 }
 
 /** Configuración regional (BCP 47) del idioma actual, para Intl y toLocale*. */
@@ -63,7 +77,7 @@ export function locale() {
 }
 
 function lookup(lang, key) {
-  return DICTS[lang]?.[key] ?? DICTS[FALLBACK][key] ?? DICTS.es[key];
+  return DICTS[lang]?.[key] ?? DICTS[FALLBACK]?.[key];
 }
 
 function fill(s, vars) {
@@ -74,6 +88,15 @@ function fill(s, vars) {
 /** Texto traducido. Las variables se escriben como {nombre} en el texto. */
 export function t(key, vars) {
   return fill(lookup(i18n.lang, key) ?? key, vars);
+}
+
+/** Número con los separadores del idioma actual. Crear el formato es lento, así que se guardan. */
+const formats = new Map();
+export function num(n, opts) {
+  const key = opts ? `${i18n.lang}${JSON.stringify(opts)}` : i18n.lang;
+  let f = formats.get(key);
+  if (!f) formats.set(key, (f = new Intl.NumberFormat(locale(), opts)));
+  return f.format(n);
 }
 
 const pluralRules = {};
@@ -93,9 +116,4 @@ const esc = (v) => String(v).replace(/[&<>"']/g, (c) => escapeMap[c]);
 export function th(key, vars) {
   const safe = vars ? Object.fromEntries(Object.entries(vars).map(([k, v]) => [k, esc(v)])) : undefined;
   return fill(lookup(i18n.lang, key) ?? key, safe);
-}
-
-/** Número con los separadores del idioma actual. */
-export function num(n, opts) {
-  return Number(n).toLocaleString(locale(), opts);
 }

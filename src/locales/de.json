@@ -45,7 +45,8 @@
   },
   "app": {
     "onlyNzb": "Es können nur .nzb-Dateien hinzugefügt werden",
-    "startError": "Fehler beim Start: {error}"
+    "startError": "Fehler beim Start: {error}",
+    "offline": "Keine Verbindung zum Nebula-Server. Neuer Versuch…"
   },
   "category": {
     "all": "Alle Kategorien",
@@ -227,6 +228,8 @@
     "removeFiles": "Auch die temporären Dateien löschen",
     "removeTitle": "Aus dem Verlauf entfernen",
     "retryExtract": "Entpacken wiederholen",
+    "keepAnyway": "Heruntergeladenes behalten",
+    "keepAnywayText": "Es wird nichts weiter heruntergeladen. Was sich entpacken lässt, kommt in den Zielordner, auch wenn es unvollständig oder beschädigt ist.",
     "retrying": "Neuer Versuch: {name}",
     "via": "Heruntergeladen über {provider}",
     "warning": "Warnung"
@@ -383,11 +386,13 @@
     "connections": "Gleichzeitige Verbindungen",
     "connectionsHint": "Prüfe, wie viele dein Tarif maximal erlaubt. Mehr Verbindungen sind nicht immer schneller.",
     "enabled": "Server aktiv",
+    "optional": "Optional: Antwortet er nicht, wird nicht auf ihn gewartet",
     "host": "Server (Host)",
     "hostPlaceholder": "news.anbieter.com",
     "hostRequired": "Gib die Serveradresse an.",
     "namePlaceholder": "Mein Server",
     "port": "Port",
+    "badPort": "Der Port muss eine Zahl von 1 bis 65535 sein.",
     "primary": "Primär",
     "retention": "Retention (Tage)",
     "retentionPlaceholder": "0 = unbekannt",
@@ -793,6 +798,7 @@
     "serverRequired": "Gib die Adresse des NNTP-Servers an (oder klicke auf „Überspringen“).",
     "serverTitle": "Dein Usenet-Server",
     "skip": "Überspringen",
+    "later": "Später einrichten",
     "start": "Los geht's",
     "step": {
       "done": "Fertig",
@@ -880,6 +886,7 @@
     "androidHint": "Wenn du das Android-Installationsprogramm geschlossen hast, tippe auf Installieren, um es erneut zu öffnen.",
     "openingInstaller": "Android-Installationsprogramm wird geöffnet…",
     "restarting": "Wird installiert… Nebula wird geschlossen und aktualisiert neu gestartet.",
+    "willRestart": "Beim Installieren wird Nebula geschlossen und wieder geöffnet.",
     "whatsNew": "Neuigkeiten",
     "activeDownloads": "Laufende Downloads werden fortgesetzt, wenn Nebula wieder geöffnet wird.",
     "manualOnly": "Für dieses System gibt es keine automatische Installation: Die Release-Seite wird geöffnet.",
@@ -914,6 +921,8 @@
     "key": "API-Schlüssel",
     "keyDesc": "Programme senden ihn bei jeder Anfrage. Wenn du ihn änderst, aktualisiere ihn dort.",
     "regenerate": "Neu erzeugen",
+    "regenerateTitle": "Neuen Schlüssel erzeugen?",
+    "regenerateText": "Der jetzige gilt dann nicht mehr: Sonarr, Radarr und die anderen kommen erst wieder hinein, wenn du dort den neuen einträgst.",
     "regenerated": "Neuer API-Schlüssel erzeugt: aktualisiere ihn in den Programmen, die die API nutzen.",
     "copy": "Kopieren",
     "copied": "In die Zwischenablage kopiert",
@@ -1049,7 +1058,6 @@
     "editRule": "Regel bearbeiten",
     "ruleSubtitle": "Was geholt wird, aus welchen Feeds und wie es heruntergeladen wird",
     "androidNote": "Unter Android funktionieren RSS-Regeln nur, solange Nebula geöffnet ist. Schließt du die App oder bleibt sie lange im Hintergrund, wird bis zu deiner Rückkehr nichts geprüft.",
-    "pausedNote": "Die Warteschlange ist pausiert: Bis zum Fortsetzen wird kein Feed abgefragt.",
     "noFeedsNote": "Aktiviere die Indexer-Suche oder füge eine RSS-URL hinzu, um Feeds zu haben.",
     "rules": "RSS-Regeln",
     "feeds": "Feeds",
@@ -1291,6 +1299,7 @@
     "notFound": "Nicht gefunden",
     "adminKey": "Admin-Schlüssel",
     "adminKeyDesc": "Für die Befehlszeile und deine Skripte (X-Api-Key-Header). Damit geht alles, auch das Anzeigen deiner Passwörter: Verwende in Sonarr und Radarr den API-Schlüssel aus dem Bereich API.",
+    "adminKeyRenew": "Der jetzige gilt dann nicht mehr: Die Befehlszeile und deine Skripte kommen erst wieder hinein, wenn du dort den neuen einträgst.",
     "adminKeyRenewed": "Neuer Admin-Schlüssel: Aktualisiere ihn in der CLI und in deinen Skripten."
   },
   "sched": {

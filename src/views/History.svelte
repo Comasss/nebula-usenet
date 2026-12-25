@@ -22,14 +22,15 @@
     const local = !remote.active;
     const actions = [
       ...(ok && local && !isServer ? [{ id: 'open', label: t('common.open'), icon: 'folder' }] : []),
-      ...(!ok && local && h.canRetryExtract ? [{ id: 'extract', label: t('history.retryExtract'), icon: 'key' }] : []),
+      ...(!ok && local && h.canRetryExtract ? [damaged(h) ? { id: 'keep', label: t('history.keepAnyway'), icon: 'package' } : { id: 'extract', label: t('history.retryExtract'), icon: 'key' }] : []),
       ...(!ok && local ? [{ id: 'retry', label: t('common.retry'), icon: 'refresh' }] : []),
       { id: 'details', label: t('common.details'), icon: 'info' },
       { id: 'remove', label: t('history.removeTitle'), icon: 'trash', danger: true },
     ];
     const a = await actionSheet({ title: h.name, subtitle: `${f.bytes(h.size)} · ${f.ago(h.completedAt)}`, actions });
-    if (a === 'open') invoke('open_path', { path: h.dest });
+    if (a === 'open') call('open_path', { path: h.dest });
     else if (a === 'extract') retryExtract(h);
+    else if (a === 'keep') keep(h);
     else if (a === 'retry') retry(h);
     else if (a === 'details') open = h.id;
     else if (a === 'remove') remove(h);
@@ -53,14 +54,23 @@
     completed: ui.history.filter((h) => h.status === 'completed').length,
     failed: ui.history.filter((h) => h.status === 'failed').length,
   });
+  const wanted = $derived(f.fold(search));
   const items = $derived(
-    ui.history.filter(
-      (h) =>
-        (filter === 'all' || h.status === filter) &&
-        (!catFilter || catKey(h) === catFilter) &&
-        (!search || h.name.toLowerCase().includes(search.toLowerCase()))
-    )
+    ui.history.filter((h) => (filter === 'all' || h.status === filter) && (!catFilter || catKey(h) === catFilter) && (!wanted || f.fold(h.name).includes(wanted)))
   );
+
+  // Puede tener miles de entradas: se pintan las primeras, y más según se baja.
+  const STEP = 60;
+  let shown = $state(STEP);
+  $effect(() => {
+    void [filter, catFilter, wanted];
+    shown = STEP;
+  });
+  function more(node) {
+    const seen = new IntersectionObserver((e) => e[0].isIntersecting && (shown += STEP), { rootMargin: '600px' });
+    seen.observe(node);
+    return { destroy: () => seen.disconnect() };
+  }
   const totalSize = $derived(ui.history.filter((h) => h.status === 'completed').reduce((a, h) => a + h.size, 0));
 
   async function retry(h) {
@@ -86,6 +96,22 @@
     if (!r.ok) return;
     try {
       await invoke('retry_extract', { id: h.id, password: r.value || null });
+      await refreshHistory();
+      ui.view = 'downloads';
+    } catch (e) {
+      toast('error', String(e));
+    }
+  }
+
+  // Falló antes de extraer: a lo descargado le falta algo que no se ha podido reparar.
+  const damaged = (h) => ['download', 'verify', 'repair'].includes(h.failedStage);
+
+  /** Entrega lo que haya, sabiendo que está mal. */
+  async function keep(h) {
+    const r = await ask({ title: t('history.keepAnyway'), message: `${h.name}\n\n${t('history.keepAnywayText')}`, confirmLabel: t('common.ok'), icon: 'package' });
+    if (!r.ok) return;
+    try {
+      await invoke('retry_extract', { id: h.id, password: null });
       await refreshHistory();
       ui.view = 'downloads';
     } catch (e) {
@@ -159,7 +185,7 @@
   </div>
 
   <div class="list">
-    {#each items as h (h.id)}
+    {#each items.slice(0, shown) as h (h.id)}
       {@const ok = h.status === 'completed'}
       <article class="hist card" class:failed={!ok} use:longpress={{ enabled: isMobile, onlong: () => menu(h), ms: 520 }} animate:flip={{ duration: d(320), easing: cubicOut }} in:fly={{ y: 12, duration: d(280) }} out:fade={{ duration: d(160) }}>
         <div class="h-top" onclick={() => (open = open === h.id ? null : h.id)} role="presentation">
@@ -181,14 +207,16 @@
             {#if remote.active}
               <!-- PC controlado: solo borrar. -->
             {:else if ok}
-              {#if !isServer}<button class="btn sm" onclick={() => invoke('open_path', { path: h.dest })}><Icon name="folder" size={14} /> {t('common.open')}</button>{/if}
+              {#if !isServer}<button class="btn sm" onclick={() => call('open_path', { path: h.dest })}><Icon name="folder" size={14} /> {t('common.open')}</button>{/if}
             {:else}
-              {#if h.canRetryExtract}
+              {#if h.canRetryExtract && damaged(h)}
+                <button class="btn sm" onclick={() => keep(h)}><Icon name="package" size={14} /> {t('history.keepAnyway')}</button>
+              {:else if h.canRetryExtract}
                 <button class="btn sm" onclick={() => retryExtract(h)}><Icon name="key" size={14} /> {t('history.retryExtract')}</button>
               {/if}
               <button class="btn sm" onclick={() => retry(h)}><Icon name="refresh" size={14} /> {t('common.retry')}</button>
             {/if}
-            <button class="icon-btn danger" onclick={() => remove(h)} title={t('history.removeTitle')}><Icon name="trash" size={15} /></button>
+            <button class="icon-btn danger" onclick={() => remove(h)} title={t('history.removeTitle')} aria-label={t('history.removeTitle')}><Icon name="trash" size={15} /></button>
           </div>
         </div>
         {#if !ok && h.error}
@@ -207,10 +235,13 @@
     {:else}
       <div class="empty" in:fade={{ duration: d(250) }}>
         <Icon name="history" size={36} stroke={1.6} />
-        <p>{search ? t('history.noMatch') : t('history.empty')}</p>
+        <p>{ui.history.length ? t('history.noMatch') : t('history.empty')}</p>
       </div>
     {/each}
   </div>
+  {#if items.length > shown}
+    {#key shown}<div class="more" use:more></div>{/key}
+  {/if}
 </div>
 
 <style>
@@ -248,6 +279,7 @@
   .h-details .wide { grid-column: 1 / -1; }
   .k { font-size: 11px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); font-weight: 650; }
   .v { font-size: 13px; margin-top: 2px; word-break: break-all; }
+  .more { height: 40px; }
   .empty { text-align: center; padding: 60px 20px; color: var(--muted); display: flex; flex-direction: column; align-items: center; gap: 6px; }
 
   @media (max-width: 720px) {

@@ -5,7 +5,7 @@
   // La abre el motor cuando la cola se queda vacía; al terminar o cancelar, la cierra él mismo.
   import { invoke, listen } from '../lib/transport.js';
   import { onMount } from 'svelte';
-  import { t, i18n } from '../lib/i18n.svelte.js';
+  import { t, useLanguage } from '../lib/i18n.svelte.js';
   import Icon from './Icon.svelte';
 
   let cd = $state(null);
@@ -15,7 +15,7 @@
     const offs = [];
     invoke('get_settings')
       .then((s) => {
-        if (s.language) i18n.lang = s.language;
+        useLanguage(s.language).catch(console.error);
         document.documentElement.dataset.accent = s.accent || 'nebula';
       })
       .catch(() => {});

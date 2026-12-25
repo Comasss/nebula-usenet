@@ -1,16 +1,18 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only
      Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE. -->
 <script>
-  // Selector de carpetas propio (Android no tiene uno que devuelva rutas): navega por el
-  // almacenamiento con el mismo estilo que el resto de Nebula.
+  // Selector de carpetas propio: en Android, que no tiene uno que devuelva rutas, y en el navegador, donde
+  // las carpetas son las del servidor.
   import { t } from '../lib/i18n.svelte.js';
   import { invoke } from '../lib/transport.js';
   import { fade } from 'svelte/transition';
   import Modal from './Modal.svelte';
   import Icon from './Icon.svelte';
   import { ui, ask, toast, d } from '../lib/state.svelte.js';
+  import { isAndroid } from '../lib/platform.js';
 
-  const ROOT = '/storage/emulated/0';
+  // En Android se empieza en el almacenamiento compartido, que es todo lo que se ve.
+  const ROOT = isAndroid ? '/storage/emulated/0' : '';
   const req = $derived(ui.folderPicker);
   let path = $state('');
   let dirs = $state([]);
@@ -22,7 +24,7 @@
   $effect(() => {
     if (req && req !== opened) {
       opened = req;
-      go(req.path || `${ROOT}/Download`, true);
+      go(req.path || (ROOT ? `${ROOT}/Download` : ui.settings?.downloadDir) || '/', true);
     }
   });
 
@@ -36,20 +38,24 @@
       dirs = r.dirs;
     } catch (e) {
       // La carpeta guardada ya no existe: se sube hasta una que sí.
-      const up = p.replace(/\/[^/]+\/?$/, '');
-      if (fallback && up && up !== p) return go(up, true);
+      const up = p.replace(/[\\/]+[^\\/]+[\\/]*$/, '');
+      if (fallback && up !== p) return go(up || '/', !!up);
       error = t('folder.error', { error: e });
     } finally {
       loading = false;
     }
   }
 
+  // Con nebula-server en Windows las rutas son `C:\\Users\\…`.
+  const sep = $derived(/^[a-z]:|^\\\\/i.test(path) ? '\\' : '/');
+  const join = (dir, name) => (dir.endsWith(sep) ? dir + name : dir + sep + name);
   const crumbs = $derived.by(() => {
-    if (!path.startsWith(ROOT)) return [{ label: path, path }];
-    const out = [{ label: t('folder.storage'), path: ROOT }];
-    let acc = ROOT;
-    for (const part of path.slice(ROOT.length).split('/').filter(Boolean)) {
-      acc += `/${part}`;
+    if (ROOT && !path.startsWith(ROOT)) return [{ label: path, path }];
+    const parts = path.slice(ROOT.length).split(sep).filter(Boolean);
+    const out = ROOT ? [{ label: t('folder.storage'), path: ROOT }] : sep === '/' ? [{ label: '/', path: '/' }] : [{ label: parts[0] ?? path, path: `${parts.shift()}${sep}` }];
+    let acc = out[0].path;
+    for (const part of parts) {
+      acc = join(acc, part);
       out.push({ label: part, path: acc });
     }
     return out;
@@ -60,8 +66,8 @@
     const name = r.ok ? r.value.trim().replace(/[\\/:*?"<>|]/g, '_') : '';
     if (!name) return;
     try {
-      await invoke('make_dir', { path: `${path}/${name}` });
-      go(`${path}/${name}`);
+      await invoke('make_dir', { path: join(path, name) });
+      go(join(path, name));
     } catch (e) {
       toast('error', String(e));
     }
@@ -76,6 +82,7 @@
 </script>
 
 {#if req}
+  <div class="layer">
   <Modal title={req.title || t('folder.title')} icon="folder" width={520} onclose={() => close(null)}>
     <div class="crumbs">
       {#each crumbs as c, i (c.path)}
@@ -97,7 +104,7 @@
         <div class="empty muted" in:fade={{ duration: d(150) }}>{t('folder.empty')}</div>
       {/if}
       {#each dirs as name (name)}
-        <button class="row" onclick={() => go(`${path}/${name}`)}>
+        <button class="row" onclick={() => go(join(path, name))}>
           <span class="r-icon"><Icon name="folder" size={16} /></span>
           <span class="truncate">{name}</span>
           <Icon name="chevron-right" size={14} />
@@ -111,9 +118,12 @@
       <button class="btn primary" onclick={() => close(path)} disabled={!!error || !path}><Icon name="check" size={16} /> {t('folder.use')}</button>
     {/snippet}
   </Modal>
+  </div>
 {/if}
 
 <style>
+  /* Por encima de quien la pide, que puede ser el asistente (200), y por debajo de una pregunta (260). */
+  .layer { position: relative; z-index: 255; }
   .crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; color: var(--muted); margin-bottom: 12px; }
   .crumb {
     border: none; background: transparent; color: var(--text-2);

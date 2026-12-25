@@ -9,7 +9,10 @@
   import logo from '../assets/logo.svg';
 
   let { status } = $props();
+  // Lo que dijo el servidor al abrir la página: no cambia hasta que se recarga.
+  // svelte-ignore state_referenced_locally
   const setup = !!status?.needsSetup;
+  // svelte-ignore state_referenced_locally
   const min = status?.minPassword ?? 8;
   let username = $state(setup ? 'admin' : '');
   let password = $state('');
@@ -17,6 +20,7 @@
   // El enlace que enseña el servidor al arrancar ya lo trae: #setup=XXXXX-XXXXX.
   let code = $state(/[#&]setup=([\w-]+)/.exec(location.hash)?.[1] ?? '');
   let busy = $state(false);
+  // svelte-ignore state_referenced_locally
   let error = $state(status ? '' : t('web.unreachable'));
 
   async function submit(e) {

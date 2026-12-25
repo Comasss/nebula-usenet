@@ -4,6 +4,7 @@
   import { t, tn } from '../lib/i18n.svelte.js';
   import { invoke } from '../lib/transport.js';
   import { ensureLanFor } from '../lib/lan.js';
+  import { blankServer, tidyServer } from '../lib/servers.js';
   import { fly, fade } from 'svelte/transition';
   import { flip } from 'svelte/animate';
   import { cubicOut } from 'svelte/easing';
@@ -25,27 +26,8 @@
     return ui.queue.servers.find((s) => s.id === id);
   }
 
-  function blank() {
-    return {
-      id: crypto.randomUUID().replaceAll('-', ''),
-      name: '',
-      host: '',
-      port: 563,
-      ssl: true,
-      verifyCert: true,
-      username: '',
-      password: '',
-      passwordEnc: '',
-      connections: 10,
-      priority: servers.length ? Math.max(...servers.map((s) => s.priority)) + 1 : 0,
-      enabled: true,
-      retentionDays: 0,
-      pipelining: 2,
-    };
-  }
-
   function add() {
-    editing = blank();
+    editing = blankServer({ priority: servers.length ? Math.max(...servers.map((s) => s.priority)) + 1 : 0 });
     isNew = true;
   }
 
@@ -55,13 +37,8 @@
   }
 
   async function save() {
-    if (!editing.host.trim()) {
-      toast('error', t('server.hostRequired'));
-      return;
-    }
-    editing.port = Number(editing.port) || (editing.ssl ? 563 : 119);
-    editing.priority = Number(editing.priority) || 0;
-    editing.retentionDays = Number(editing.retentionDays) || 0;
+    const wrong = tidyServer(editing);
+    if (wrong) return toast('error', wrong);
     const list = $state.snapshot(ui.settings.servers);
     const i = list.findIndex((s) => s.id === editing.id);
     const item = $state.snapshot(editing);

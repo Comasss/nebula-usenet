@@ -10,7 +10,10 @@
   import SettingMore from '../components/SettingMore.svelte';
   import NavRow from '../components/NavRow.svelte';
   import Select from '../components/Select.svelte';
-  import { ui, saveSettings, toast, d } from '../lib/state.svelte.js';
+  import { ui, saveSettings, ask, toast, d } from '../lib/state.svelte.js';
+  import { newId } from '../lib/id.js';
+  import { call } from '../lib/remote.svelte.js';
+  import { copyText } from '../lib/clipboard.js';
   import { settingsGroups, settingsAt, groupTitle, subTitle, subHint, sectionTitle, searchText, placeOf, hasSection, openPage, openSettings } from '../lib/settingsNav.js';
   import { usableDebrid, debridLabel, hasNntp } from '../lib/debrid.js';
   import ProgressBar from '../components/ProgressBar.svelte';
@@ -113,13 +116,25 @@
     if (dir) saveSettings({ [key]: dir });
   }
 
+  /** Número entre `min` y `max`. Si se deja vacío o no es un número, vuelve el que había. */
   function num(key, min, max) {
     return (e) => {
-      let v = Math.round(Number(String(e.target.value).replace(',', '.')));
-      if (isNaN(v)) v = min;
+      const text = String(e.target.value).trim().replace(',', '.');
+      let v = Math.round(Number(text));
+      if (!text || isNaN(v)) v = s[key];
       v = Math.max(min, Math.min(max, v));
       e.target.value = v;
-      saveSettings({ [key]: v });
+      if (v !== s[key]) saveSettings({ [key]: v });
+    };
+  }
+
+  /** Carpeta escrita a mano. `needed`: no se puede quedar sin ella, y vacía vuelve la que había. */
+  function folder(key, needed) {
+    return (e) => {
+      let v = e.target.value.trim();
+      if (!v && needed) v = s[key];
+      e.target.value = v;
+      if (v !== s[key]) saveSettings({ [key]: v });
     };
   }
 
@@ -190,11 +205,6 @@
     return () => off?.();
   });
 
-  function newKey() {
-    const b = crypto.getRandomValues(new Uint8Array(16));
-    return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
-  }
-
   // ---- nebula-server: herramientas y cuenta ----
   let tools = $state([]);
   async function loadTools() {
@@ -203,7 +213,8 @@
   }
   loadTools();
 
-  let account = $state({ user: '', current: '', next: '' });
+  let account = $state({ user: '', current: '', next: '', again: '' });
+  let showPw = $state(false);
   let adminKey = $state('');
   let showAdminKey = $state(false);
   if (isServer) {
@@ -225,9 +236,10 @@
   }
   async function changePassword(e) {
     e.preventDefault();
+    if (!showPw && account.next !== account.again) return void toast('error', t('web.mismatch'));
     try {
       await invoke('auth_change', { current: account.current, password: account.next });
-      account.current = account.next = '';
+      account.current = account.next = account.again = '';
       toast('success', t('web.passwordChanged'));
     } catch (err) {
       toast('error', String(err));
@@ -235,6 +247,8 @@
   }
 
   async function renewAdminKey() {
+    const r = await ask({ title: t('api.regenerateTitle'), message: t('web.adminKeyRenew'), confirmLabel: t('api.regenerate'), danger: true, icon: 'key' });
+    if (!r.ok) return;
     try {
       adminKey = await invoke('auth_renew_admin_key');
       toast('success', t('web.adminKeyRenewed'));
@@ -244,29 +258,17 @@
   }
 
   function setApi(v) {
-    saveSettings(v && !s.apiKey ? { apiEnabled: true, apiKey: newKey() } : { apiEnabled: v });
+    saveSettings(v && !s.apiKey ? { apiEnabled: true, apiKey: newId() } : { apiEnabled: v });
   }
 
   async function regenerateKey() {
-    if (await saveSettings({ apiKey: newKey() })) toast('success', t('api.regenerated'));
+    const r = await ask({ title: t('api.regenerateTitle'), message: t('api.regenerateText'), confirmLabel: t('api.regenerate'), danger: true, icon: 'key' });
+    if (!r.ok) return;
+    if (await saveSettings({ apiKey: newId() })) toast('success', t('api.regenerated'));
   }
 
   async function copy(text) {
-    try {
-      if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(text);
-      else {
-        // Por http en la red local el navegador no da acceso al portapapeles: se copia a la antigua.
-        const ta = Object.assign(document.createElement('textarea'), { value: text });
-        document.body.append(ta);
-        ta.select();
-        const ok = document.execCommand('copy');
-        ta.remove();
-        if (!ok) throw new Error('copy');
-      }
-      toast('success', t('api.copied'), 2500);
-    } catch (e) {
-      toast('error', String(e));
-    }
+    if (await copyText(text)) toast('success', t('api.copied'), 2500);
   }
 
   const updInfo = $derived(upd.info);
@@ -421,7 +423,7 @@
             <input class="input small" type="number" min="10" max="500" value={s.searchLimit} onchange={num('searchLimit', 10, 500)} />
           </SettingRow>
           <SettingRow label={t('settings.nzbDir')} description={t('settings.nzbDirDesc')}>
-            <input class="input path" value={s.nzbSaveDir} onchange={(e) => saveSettings({ nzbSaveDir: e.target.value })} />
+            <input class="input path" value={s.nzbSaveDir} onchange={folder('nzbSaveDir', true)} />
             <button class="btn sm" onclick={() => pick('nzbSaveDir')}>{t('common.browse')}</button>
           </SettingRow>
           <SettingRow label={t('settings.nzbAsk')} checked={s.nzbAskSaveDir} onchange={set('nzbAskSaveDir')} />
@@ -472,11 +474,11 @@
         {@render head('folders', 'folder')}
         <div class="card group">
           <SettingRow label={t('settings.downloadDir')} description={t('settings.downloadDirDesc')}>
-            <input class="input path" value={s.downloadDir} onchange={(e) => saveSettings({ downloadDir: e.target.value })} />
+            <input class="input path" value={s.downloadDir} onchange={folder('downloadDir', true)} />
             <button class="btn sm" onclick={() => pick('downloadDir')}>{t('common.browse')}</button>
           </SettingRow>
           <SettingRow label={t('settings.tempDir')} description={t('settings.tempDirDesc')}>
-            <input class="input path" value={s.incompleteDir} placeholder={t('settings.automatic')} onchange={(e) => saveSettings({ incompleteDir: e.target.value })} />
+            <input class="input path" value={s.incompleteDir} placeholder={t('settings.automatic')} onchange={folder('incompleteDir')} />
             <button class="btn sm" onclick={() => pick('incompleteDir')}>{t('common.browse')}</button>
           </SettingRow>
           <SettingRow label={t('settings.askDestination')} description={t('settings.askDestinationDesc')} checked={s.askDestination} onchange={set('askDestination')} />
@@ -491,7 +493,7 @@
         <div class="card group">
           <SettingRow icon="gauge" label={t('downloads.speedLimit')} description={t('settings.speedLimitDesc')}>
             <input class="input small" type="number" min="0" step="0.5" value={s.speedLimitKbps ? +(s.speedLimitKbps / 1024).toFixed(1) : 0}
-              onchange={(e) => { const v = Math.max(0, parseFloat(String(e.target.value).replace(',', '.')) || 0); saveSettings({ speedLimitKbps: Math.round(v * 1024) }); invoke('set_speed_limit', { kbps: Math.round(v * 1024) }); }} />
+              onchange={(e) => { const v = Math.max(0, parseFloat(String(e.target.value).replace(',', '.')) || 0); e.target.value = v; saveSettings({ speedLimitKbps: Math.round(v * 1024) }); }} />
             <span class="unit">MB/s</span>
           </SettingRow>
           <SettingRow label={t('add.paused')} description={t('settings.addPausedDesc')} checked={s.addPaused} onchange={set('addPaused')} />
@@ -739,9 +741,14 @@
           </SettingRow>
           <form class="pw" onsubmit={changePassword}>
             <div class="pw-title">{t('web.changePassword')}</div>
-            <input class="input" type="password" placeholder={t('web.currentPassword')} bind:value={account.current} autocomplete="current-password" />
-            <input class="input" type="password" placeholder={t('web.newPassword')} bind:value={account.next} autocomplete="new-password" />
-            <button class="btn sm" type="submit" disabled={!account.current || !account.next}>{t('common.save')}</button>
+            <input type="text" name="username" autocomplete="username" value={account.user} hidden readonly />
+            <input class="input" type={showPw ? 'text' : 'password'} placeholder={t('web.currentPassword')} aria-label={t('web.currentPassword')} bind:value={account.current} autocomplete="current-password" />
+            <input class="input" type={showPw ? 'text' : 'password'} placeholder={t('web.newPassword')} aria-label={t('web.newPassword')} bind:value={account.next} autocomplete="new-password" />
+            {#if !showPw}
+              <input class="input" type="password" placeholder={t('web.repeat')} aria-label={t('web.repeat')} bind:value={account.again} autocomplete="new-password" />
+            {/if}
+            <button type="button" class="btn ghost sm icon" onclick={() => (showPw = !showPw)} aria-label={t('common.showPassword')} title={t('common.showPassword')}><Icon name={showPw ? 'eye-off' : 'eye'} size={14} /></button>
+            <button class="btn sm" type="submit" disabled={!account.current || !account.next || (!showPw && !account.again)}>{t('common.save')}</button>
           </form>
           <SettingRow icon="key" label={t('web.adminKey')} description={t('web.adminKeyDesc')} wide>
             <input class="input key" readonly type={showAdminKey ? 'text' : 'password'} value={adminKey} onfocus={(e) => e.target.select()} />
@@ -815,8 +822,8 @@
             <button class="btn sm" onclick={() => openUrl(SOURCE_URL)}><Icon name="external" size={14} /> {t('settings.license.source')}</button>
             <button class="btn sm" onclick={() => (license = true)}><Icon name="book" size={14} /> {t('settings.license.view')}</button>
             {#if isDesktopApp}
-              <button class="btn sm" onclick={() => invoke('open_path', { path: ui.info.dataDir })}><Icon name="folder" size={14} /> {t('settings.dataDir')}</button>
-              <button class="btn sm" onclick={() => invoke('open_path', { path: ui.info.logDir })}><Icon name="logs" size={14} /> {t('settings.logsDir')}</button>
+              <button class="btn sm" onclick={() => call('open_path', { path: ui.info.dataDir })}><Icon name="folder" size={14} /> {t('settings.dataDir')}</button>
+              <button class="btn sm" onclick={() => call('open_path', { path: ui.info.logDir })}><Icon name="logs" size={14} /> {t('settings.logsDir')}</button>
             {/if}
           </div>
           <p class="legal">{@html th('settings.legal')}</p>

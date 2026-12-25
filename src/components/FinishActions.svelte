@@ -3,6 +3,7 @@
 <script>
   // Ajustes › Al terminar: acciones que se ejecutan cuando una descarga termina, falla o la cola
   // se queda vacía. En Android solo hay notificaciones; la energía, en la app de escritorio.
+  import { newId } from '../lib/id.js';
   import { t } from '../lib/i18n.svelte.js';
   import { invoke } from '../lib/transport.js';
   import { ensureLanFor } from '../lib/lan.js';
@@ -30,9 +31,6 @@
   const search = getContext('settings-search');
   const miss = $derived(!!search?.q && !fold(`${t('finish.title')} ${t('finish.desc')} ${KINDS.map((k) => t(`finish.kind.${k}`)).join(' ')}`).includes(search.q));
 
-  function newId() {
-    return crypto.randomUUID?.() ?? String(Date.now()) + Math.random().toString(16).slice(2);
-  }
 
   function blank(kind) {
     const power = kind === 'power';

@@ -8,6 +8,7 @@
   import { t } from '../lib/i18n.svelte.js';
   import { ui, d } from '../lib/state.svelte.js';
   import { haptic } from '../lib/feedback.js';
+  import { holdFocus, pushLayer } from '../lib/layers.js';
 
   const m = $derived(ui.actionSheet);
 
@@ -16,19 +17,14 @@
     haptic(a.danger ? 'long' : 'tap');
     m.resolve(a.id);
   }
-  function onkey(e) {
-    if (m && e.key === 'Escape') {
-      e.stopPropagation();
-      m.resolve(null);
-    }
-  }
+  $effect(() => {
+    if (m) return pushLayer(() => m.resolve(null));
+  });
 </script>
-
-<svelte:window onkeydown={onkey} />
 
 {#if m}
   <div class="backdrop" transition:fade={{ duration: d(160) }} onclick={() => m.resolve(null)} role="presentation"></div>
-  <div class="sheet" role="dialog" transition:fly={{ y: 320, duration: d(320), easing: cubicOut }}>
+  <div class="sheet" role="dialog" aria-modal="true" aria-label={m.title} tabindex="-1" use:holdFocus transition:fly={{ y: 320, duration: d(320), easing: cubicOut }}>
     <div class="panel glass">
       <div class="grip"></div>
       {#if m.title}

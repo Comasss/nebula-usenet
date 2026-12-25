@@ -9,8 +9,18 @@
 
   const dlg = $derived(ui.dialog);
   let showPw = $state(false);
+  // Las que salen solas no se pueden contestar en el primer instante: el clic iba a otra cosa.
+  let ready = $state(true);
+  $effect(() => {
+    showPw = false;
+    if (!dlg?.guard) return void (ready = true);
+    ready = false;
+    const timer = setTimeout(() => (ready = true), dlg.guard);
+    return () => clearTimeout(timer);
+  });
 
   function ok() {
+    if (!ready) return;
     closeDialog({ ok: true, checked: dlg.checked, value: dlg.value });
   }
   function cancel() {
@@ -19,6 +29,7 @@
 </script>
 
 {#if dlg}
+  {#key dlg.id}
   <div class="layer">
     <Modal title={dlg.title} icon={dlg.icon} iconKind={dlg.danger ? 'err' : 'accent'} width={460} onclose={cancel}>
       {#if dlg.message}<p class="msg">{dlg.message}</p>{/if}
@@ -49,10 +60,11 @@
       {/if}
       {#snippet footer()}
         <button class="btn ghost" onclick={cancel}>{dlg.cancelLabel}</button>
-        <button class="btn {dlg.danger ? 'danger' : 'primary'}" onclick={ok}>{dlg.confirmLabel}</button>
+        <button class="btn {dlg.danger ? 'danger' : 'primary'}" onclick={ok} disabled={!ready}>{dlg.confirmLabel}</button>
       {/snippet}
     </Modal>
   </div>
+  {/key}
 {/if}
 
 <style>

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
 
+import { newId } from './id.js';
 import { t } from './i18n.svelte.js';
 
 // Lógica de búsqueda en indexadores: categorías, presets, agrupación de duplicados y orden.
@@ -49,7 +50,7 @@ export const PRESETS = [
 ];
 
 export function blankIndexer() {
-  return { id: crypto.randomUUID().replaceAll('-', ''), name: '', url: '', apiKey: '', apiKeyEnc: '', apiPath: '/api', enabled: true };
+  return { id: newId(), name: '', url: '', apiKey: '', apiKeyEnc: '', apiPath: '/api', enabled: true };
 }
 
 // Sufijos que añaden algunos indexadores o reposters al mismo release.
@@ -64,7 +65,9 @@ export function normalizeTitle(title) {
     prev = s;
     s = s.replace(REPOST_TAG, '').trim();
   } while (s !== prev);
-  return s.replace(/[^a-z0-9]+/g, '');
+  // Letras y números de cualquier alfabeto: quedándose con a-z, todos los títulos en japonés o en ruso
+  // eran el mismo. Si no queda nada (solo símbolos), el título tal cual.
+  return s.normalize('NFKC').replace(/[^\p{L}\p{M}\p{N}]+/gu, '') || String(title);
 }
 
 function sameSize(a, b) {

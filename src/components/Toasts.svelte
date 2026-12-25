@@ -33,10 +33,12 @@
 
 <svelte:window onpointermove={move} onpointerup={up} onpointercancel={up} />
 
-<div class="toasts" class:top={isMobile}>
+<!-- Se leen en voz alta al salir: por eso el contenedor está siempre. -->
+<div class="toasts" class:top={isMobile} aria-live="polite">
   {#each ui.toasts as t (t.id)}
     <div
       class="toast {t.kind}"
+      role={t.kind === 'error' ? 'alert' : 'status'}
       class:glass={isMobile}
       class:dragging={swipe.id === t.id}
       style={swipe.id === t.id ? `transform: translateX(${swipe.dx}px); opacity: ${1 - Math.min(0.8, Math.abs(swipe.dx) / 220)}` : ''}

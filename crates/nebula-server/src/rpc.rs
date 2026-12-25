@@ -132,6 +132,7 @@ pub async fn call(e: &Arc<Engine>, cmd: &str, a: &Value) -> Result<Value, String
         "rss_status" => ok(rss::status(e)),
         "rss_check_now" => ok(rss::run(e, true).await?),
         "rss_preview" => ok(rss::preview(e, arg::<RssRule>(a, "rule")?).await?),
+        "rss_check_rule" => ok(rss::check_rule(&arg::<RssRule>(a, "rule")?)?),
         "rss_clear_log" => ok(rss::clear_log()),
 
         // ---- Acciones al terminar ----
@@ -156,5 +157,45 @@ mod tests {
         assert_eq!(arg::<Option<String>>(&a, "missing").unwrap(), None);
         assert!(arg::<String>(&a, "missing").is_err());
         assert_eq!(arg::<String>(&a, "id").unwrap(), "x");
+    }
+
+    /// Los comandos que pide la interfaz existen en la app y en el servidor. Los nombres van sueltos en cada
+    /// sitio, y uno que falta no da error al compilar: solo un botón que no hace nada.
+    #[test]
+    fn every_command_of_the_interface_exists() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let read = |p: &str| std::fs::read_to_string(root.join(p)).unwrap();
+        let server = read("crates/nebula-server/src/rpc.rs") + &read("crates/nebula-server/src/http.rs");
+        let app = read("src-tauri/src/lib.rs");
+        // La cámara, los permisos y controlar otro equipo son cosa de la app de Android.
+        const ONLY_ANDROID: [&str; 6] = ["camera_access", "scan_qr", "cancel_scan", "local_network", "open_app_settings", "remote_"];
+        let mut seen = 0;
+        let mut dirs = vec![root.join("src")];
+        while let Some(dir) = dirs.pop() {
+            for f in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = f.path();
+                if path.is_dir() {
+                    dirs.push(path);
+                    continue;
+                }
+                if !path.extension().is_some_and(|x| x == "js" || x == "svelte") {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap();
+                for start in ["invoke('", "call('"] {
+                    for rest in text.split(start).skip(1) {
+                        let cmd = rest.split('\'').next().unwrap();
+                        seen += 1;
+                        let at = format!("«{cmd}», que usa {}", path.display());
+                        assert!(cmd.starts_with("auth_") || app.contains(&format!("commands::{cmd},")), "falta en la app {at}");
+                        assert!(
+                            ONLY_ANDROID.iter().any(|x| cmd.starts_with(x)) || server.contains(&format!("\"{cmd}\"")),
+                            "falta en el servidor {at}"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(seen > 100, "{seen}");
     }
 }

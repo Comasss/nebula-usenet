@@ -103,9 +103,9 @@ async function connect() {
   socket = ws;
   ws.onopen = () => {
     session.onLink?.(true);
-    // Tras una reconexión, la interfaz vuelve a pedir el estado completo.
-    if (retry > 0) dispatch('reconnected', null);
     retry = 0;
+    // Lo que haya pasado mientras no se escuchaba se ha perdido: la interfaz vuelve a pedirlo todo.
+    dispatch('reconnected', null);
   };
   ws.onmessage = (m) => {
     try {

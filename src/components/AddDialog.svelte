@@ -25,18 +25,19 @@
   let free = $state(null);
   let form = $state({ name: '', dest: '', password: '', paused: false, top: false, via: 'nntp', options: {}, category: DEFAULT_CAT, priority: 0 });
   let cached = $state([]);
-  let loadedKey = null;
+  // Lo que se está mirando. Al cancelar o pasar al siguiente cambia, y lo que llegue tarde se tira.
+  let seq = 0;
+  let loadedItem = null;
 
   $effect(() => {
     const it = current;
-    if (!it) return;
-    const key = `${it.kind}:${it.value}`;
-    if (key === loadedKey) return;
-    loadedKey = key;
+    if (!it || it === loadedItem) return;
+    loadedItem = it;
     load(it);
   });
 
   async function load(it) {
+    const mine = ++seq;
     phase = 'loading';
     error = '';
     preview = null;
@@ -49,6 +50,7 @@
         : it.kind === 'file'
           ? await invoke('inspect_nzb_file', { path: it.value })
           : await invoke('inspect_nzb_url', { url: it.value });
+      if (mine !== seq) return void invoke('discard_pending', { token: p.token });
       const s = ui.settings;
       preview = p;
       // La categoría (elegida o deducida de las categorías Newznab del resultado) pone la carpeta,
@@ -73,6 +75,7 @@
       }
       updateFree();
     } catch (e) {
+      if (mine !== seq) return;
       error = String(e);
       phase = 'error';
     }
@@ -100,11 +103,9 @@
   const catOptions = $derived(categoryOptions(ui.settings));
 
   async function updateFree() {
-    try {
-      free = await invoke('disk_free', { path: form.dest });
-    } catch {
-      free = null;
-    }
+    const path = form.dest;
+    const left = await invoke('disk_free', { path }).catch(() => null);
+    if (path === form.dest) free = left;
   }
 
   async function browse() {
@@ -182,13 +183,13 @@
   }
 
   function retry() {
-    loadedKey = null;
     if (current) load(current);
   }
 
   function next() {
+    seq++;
     ui.addItems.shift();
-    loadedKey = null;
+    loadedItem = null;
     preview = null;
     phase = 'idle';
   }

@@ -40,6 +40,7 @@
   async function save() {
     const item = $state.snapshot(editing);
     item.url = item.url.trim().replace(/\/+$/, '');
+    item.apiKey = item.apiKey.trim();
     if (!/^https?:\/\//i.test(item.url)) {
       toast('error', t('indexers.urlInvalid'));
       return;

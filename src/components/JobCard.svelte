@@ -2,7 +2,6 @@
      Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE. -->
 <script>
   import { t, tn } from '../lib/i18n.svelte.js';
-  import { invoke } from '../lib/transport.js';
   import { remote as rc, call } from '../lib/remote.svelte.js';
   import { slide } from 'svelte/transition';
   import Icon from './Icon.svelte';
@@ -121,7 +120,7 @@
       if (p !== null && p !== undefined) setPriority(Number(p));
     }
     else if (a === 'details') expanded = !expanded;
-    else if (a === 'open') invoke('open_path', { path: job.dest });
+    else if (a === 'open') call('open_path', { path: job.dest });
     else if (a === 'remove') remove();
   }
 
@@ -249,7 +248,7 @@
           <Icon name={job.status === 'paused' ? 'play' : 'pause'} size={16} />
         </button>
       {/if}
-      {#if !rc.active && !isServer}<button class="icon-btn" onclick={() => invoke('open_path', { path: job.dest })} title={t('job.openDest')}><Icon name="folder" size={16} /></button>{/if}
+      {#if !rc.active && !isServer}<button class="icon-btn" onclick={() => call('open_path', { path: job.dest })} title={t('job.openDest')}><Icon name="folder" size={16} /></button>{/if}
       <button class="icon-btn danger" onclick={remove} title={t('common.remove')}><Icon name="trash" size={16} /></button>
       <button class="icon-btn chevron" class:open={expanded} onclick={() => (expanded = !expanded)} title={t('common.details')}><Icon name="chevron-down" size={17} /></button>
     </div>
@@ -258,14 +257,14 @@
 
   <div class="bar-row">
     <ProgressBar value={percent} kind={barKind} indeterminate={accepting && job.status === 'downloading'} active={(job.status === 'downloading' && !ui.queue.paused) || (pp && !waiting)} />
-    <span class="pct">{accepting ? '…' : `${percent.toFixed(1)}%`}</span>
+    <span class="pct">{accepting ? '…' : f.percent(percent)}</span>
   </div>
 
   {#if steps.length}
     <div class="steps">
       {#each steps as s}
         <div class="step" class:current={s.current}>
-          <div class="step-head"><span class="truncate">{s.label}</span><span class="step-pct">{s.indeterminate ? '…' : `${s.value.toFixed(0)}%`}</span></div>
+          <div class="step-head"><span class="truncate">{s.label}</span><span class="step-pct">{s.indeterminate ? '…' : f.percent(s.value, 0)}</span></div>
           <ProgressBar
             value={s.value}
             height={4}

@@ -3164,6 +3164,7 @@ impl Engine {
         if self.indexer_dirty.swap(false, Ordering::Relaxed) {
             let events = self.indexer_stats.lock().clone();
             stats::save_indexer(&self.paths, &events);
+            bus::emit(Event::Stats);
         }
     }
 

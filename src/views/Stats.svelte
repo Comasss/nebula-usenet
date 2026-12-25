@@ -7,7 +7,8 @@
 
 <script>
   import { t, tn, num, locale } from '../lib/i18n.svelte.js';
-  import { call } from '../lib/remote.svelte.js';
+  import { remote, call } from '../lib/remote.svelte.js';
+  import { listen } from '../lib/transport.js';
   import { fly, fade } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
   import Icon from '../components/Icon.svelte';
@@ -36,26 +37,35 @@
   const idx = $derived(!!ui.settings?.featureIndexers);
   const tab = $derived(sel.tab === 'indexers' && idx ? 'indexers' : sel.tab === 'downloads' && nntp ? 'downloads' : nntp ? 'downloads' : 'indexers');
 
-  async function load() {
-    const [r, e] = await Promise.all([call('get_stats').catch(() => []), call('get_indexer_stats').catch(() => [])]);
-    records = r ?? [];
-    events = e ?? [];
-    loaded = true;
+  // Hasta dónde llega el periodo: lo que se haya sabido por última vez.
+  let now = $state(Date.now() / 1000);
+
+  async function loadRecords() {
+    records = (await call('get_stats').catch(() => null)) ?? records;
+    now = Date.now() / 1000;
+  }
+  async function loadEvents() {
+    events = (await call('get_indexer_stats').catch(() => null)) ?? events;
+    now = Date.now() / 1000;
   }
 
-  // Se recargan cuando termina una descarga (el historial cambia a la vez) y cada poco
-  // mientras la vista está abierta, para incluir las búsquedas nuevas.
-  // En Android la vista sigue montada al cambiar de pestaña: solo se recarga mientras está a la
-  // vista, y al volver a ella se recarga en el acto.
+  // Pueden ser muchos miles: solo se vuelven a pedir cuando hay algo nuevo. Al terminar una descarga
+  // cambia el historial, y de las búsquedas avisa el motor (un PC controlado no: se le pregunta).
+  // En Android la vista sigue montada al cambiar de pestaña: solo se recarga mientras está a la vista.
   const shown = $derived(!isAndroid || ui.view === 'stats');
   $effect(() => {
     ui.history;
-    if (shown) load();
+    if (shown) loadRecords().then(() => (loaded = true));
   });
   $effect(() => {
     if (!shown) return;
-    const id = setInterval(load, 15000);
-    return () => clearInterval(id);
+    loadEvents();
+    if (remote.active) {
+      const id = setInterval(loadEvents, 60000);
+      return () => clearInterval(id);
+    }
+    const off = listen('stats', loadEvents);
+    return () => off.then((f) => f());
   });
 
   const ymd = (date) => {
@@ -78,7 +88,6 @@
   }
 
   const period = $derived.by(() => {
-    const now = Date.now() / 1000;
     if (sel.range === 'custom') {
       const a = parseDay(sel.from, false);
       const b = parseDay(sel.to, true);

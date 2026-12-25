@@ -38,11 +38,12 @@
   import Indexers from './views/Indexers.svelte';
   import Debrid from './views/Debrid.svelte';
   import Stats from './views/Stats.svelte';
-  import { ui, init, queueAdd, toast, d } from './lib/state.svelte.js';
+  import { ui, init, queueAdd, toast, d, still } from './lib/state.svelte.js';
   import { openPage, pageBack } from './lib/settingsNav.js';
   import RemoteBanner from './components/RemoteBanner.svelte';
   import { remote } from './lib/remote.svelte.js';
   import { ensureLan, usesLan } from './lib/lan.js';
+  import { closeTopLayer } from './lib/layers.js';
 
   const VIEWS = { search: Search, downloads: Downloads, history: History, stats: Stats, indexers: Indexers, servers: Servers, debrid: Debrid, settings: Settings, logs: Logs };
   const ORDER = ['search', 'downloads', 'history', 'stats', 'indexers', 'servers', 'debrid', 'settings', 'logs'];
@@ -95,7 +96,7 @@
   $effect(() => {
     if (!ui.settings) return;
     document.documentElement.dataset.accent = ui.settings.accent || 'nebula';
-    document.documentElement.dataset.anim = ui.settings.animations ? 'on' : 'off';
+    document.documentElement.dataset.anim = still() ? 'off' : 'on';
   });
 
   // Android 17: si algo de lo activo está en la red local (un Prowlarr en casa…), se pide su permiso.
@@ -111,15 +112,26 @@
   }
   let storageLater = $state(false);
 
+  // Carga inicial. Si falla (el servidor no contesta), se dice y se puede reintentar.
+  let failed = $state('');
+  async function start() {
+    // Ya estaba cargado: solo ha cambiado el diseño (ver platform.js).
+    if (ui.ready) return;
+    failed = '';
+    try {
+      await init();
+    } catch (e) {
+      console.error(e);
+      failed = t('app.startError', { error: e?.message ?? e });
+      return;
+    }
+    initUpdater();
+  }
+
   onMount(() => {
     let unlistenDrop;
     installRipples();
-    init()
-      .then(initUpdater)
-      .catch((e) => {
-        console.error(e);
-        toast('error', t('app.startError', { error: e }));
-      });
+    start();
     if (isDesktopApp) getCurrentWebview()
       .onDragDropEvent((ev) => {
         const p = ev.payload;
@@ -178,9 +190,7 @@
       onBackButtonPress(() => {
         const home = ui.settings?.featureIndexers ? 'search' : 'downloads';
         if (tr.scanning) cancelScan();
-        else if (ui.viaMenu) ui.viaMenu.resolve(null);
-        else if (ui.actionSheet) ui.actionSheet.resolve(null);
-        else if (document.querySelector('[role="dialog"], [role="listbox"]')) window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        else if (closeTopLayer()) return;
         else if (ui.view === 'settings' && ui.settingsPage) pageBack();
         else if (ui.view !== home) ui.view = home;
         else invoke('app_background');
@@ -189,11 +199,11 @@
         .catch(console.error);
     }
 
+    // En la ventana de la app no hay nada que recargar. En el navegador, sí.
     const onKey = (e) => {
-      if (e.ctrlKey && e.key.toLowerCase() === 'r') e.preventDefault();
-      if (e.key === 'F5') e.preventDefault();
+      if (e.key === 'F5' || (e.ctrlKey && e.key.toLowerCase() === 'r')) e.preventDefault();
     };
-    window.addEventListener('keydown', onKey);
+    if (!isServer) window.addEventListener('keydown', onKey);
     return () => {
       unlistenDrop?.();
       dragCleanup?.();
@@ -280,7 +290,9 @@
   <div class="body">
     {#if !isMobile}<Sidebar />{/if}
     <main bind:this={mainEl}>
-      {#if isAndroid && ui.ready && remote.active && ['downloads', 'history', 'stats'].includes(ui.view)}
+      {#if ui.offline && ui.ready}
+        <div class="storage alert warn" role="status"><Icon name="loader" size={16} class="spin" /> <span>{t('app.offline')}</span></div>
+      {:else if isAndroid && ui.ready && remote.active && ['downloads', 'history', 'stats'].includes(ui.view)}
         <RemoteBanner />
       {:else if isAndroid && ui.ready && !ui.storage && !storageLater}
         <div class="storage alert warn">
@@ -308,6 +320,14 @@
             <View />
           </div>
         {/key}
+      {:else if failed}
+        <div class="boot">
+          <div class="failed">
+            <Icon name="alert-triangle" size={22} />
+            <p class="selectable">{failed}</p>
+            <button class="btn primary" onclick={start}><Icon name="refresh" size={15} /> {t('common.retry')}</button>
+          </div>
+        </div>
       {:else}
         <div class="boot"><div class="spinner"></div></div>
       {/if}
@@ -365,5 +385,8 @@
   .st-actions { display: flex; gap: 8px; margin-top: 10px; }
   :global(html.mobile) main { border-radius: 0; border: none; }
   .boot { display: grid; place-items: center; }
+  .failed { display: flex; flex-direction: column; align-items: center; gap: 12px; max-width: 460px; padding: 24px; text-align: center; color: var(--text-2); }
+  .failed > :global(svg) { color: var(--warn); }
+  .failed p { margin: 0; line-height: 1.5; overflow-wrap: anywhere; }
   .spinner { width: 34px; height: 34px; border-radius: 50%; border: 3px solid var(--panel-3); border-top-color: var(--accent); animation: spin 0.8s linear infinite; }
 </style>

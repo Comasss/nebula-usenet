@@ -7,7 +7,7 @@
 //   Historial y Estadísticas enseñan las suyas y las acciones de esas pantallas van a él.
 import { invoke, listen } from './transport.js';
 import { t } from './i18n.svelte.js';
-import { ui, ask, closeDialog, toast, queueAdd, mergeQueue } from './state.svelte.js';
+import { ui, ask, withdrawDialog, toast, queueAdd, mergeQueue } from './state.svelte.js';
 import { actionSheet, haptic } from './feedback.js';
 import { viaOptions } from './debrid.js';
 
@@ -48,9 +48,8 @@ export const remote = $state({
 
 /** Igual que invoke, pero manda al PC lo que corresponde mientras se le controla. */
 export function call(cmd, args = {}) {
-  if (!remote.active || !OPS.has(cmd)) return invoke(cmd, args);
-  const p = invoke('remote_call', { op: cmd, args });
-  // Las acciones que fallan (PC apagado…) se avisan aquí; las lecturas las reintenta cada vista.
+  const p = remote.active && OPS.has(cmd) ? invoke('remote_call', { op: cmd, args }) : invoke(cmd, args);
+  // Las acciones que fallan (PC o servidor apagado…) se avisan aquí; las lecturas las reintenta cada vista.
   if (!cmd.startsWith('get_')) p.catch((e) => toast('error', String(e), 6000));
   return p;
 }
@@ -257,18 +256,16 @@ export async function routeShared(items) {
 
 // ---- PC: peticiones de emparejamiento ----
 
-let pairDialog = null;
-
 async function onPairRequest(p) {
-  pairDialog = p.req;
   const r = await ask({
+    id: `pair-${p.req}`,
+    guard: 800,
     title: t('remote.pairTitle', { name: p.name }),
     message: t('remote.pairText', { name: p.name, code: `${p.code.slice(0, 3)} ${p.code.slice(3)}`, from: p.from }),
     confirmLabel: t('remote.approve'),
     cancelLabel: t('remote.reject'),
     icon: 'smartphone',
   });
-  if (pairDialog === p.req) pairDialog = null;
   invoke('remote_pair_answer', { req: p.req, ok: !!r.ok }).catch(() => {});
 }
 
@@ -294,9 +291,7 @@ export async function initRemote() {
       }
     });
     await listen('remote-queue', (e) => {
-      if (!remote.active) return;
-      if (isAndroid) mergeQueue(e.payload);
-      else ui.queue = e.payload;
+      if (remote.active) mergeQueue(e.payload);
     });
     await listen('remote-history', (e) => {
       if (remote.active) ui.history = e.payload;
@@ -306,12 +301,7 @@ export async function initRemote() {
     });
   } else {
     await listen('remote-pair-request', (e) => onPairRequest(e.payload));
-    await listen('remote-pair-closed', (e) => {
-      // El móvil se ha ido o ha pasado el tiempo: se cierra el aviso si sigue abierto.
-      if (pairDialog === e.payload.req && ui.dialog) {
-        pairDialog = null;
-        closeDialog({ ok: false });
-      }
-    });
+    // El móvil se ha ido o ha pasado el tiempo.
+    await listen('remote-pair-closed', (e) => withdrawDialog(`pair-${e.payload.req}`));
   }
 }

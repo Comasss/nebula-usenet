@@ -45,7 +45,8 @@
   },
   "app": {
     "onlyNzb": "Seuls les fichiers .nzb peuvent être ajoutés",
-    "startError": "Erreur au démarrage : {error}"
+    "startError": "Erreur au démarrage : {error}",
+    "offline": "Pas de connexion avec le serveur Nebula. Nouvelle tentative…"
   },
   "category": {
     "all": "Toutes les catégories",
@@ -227,6 +228,8 @@
     "removeFiles": "Supprimer aussi les fichiers temporaires",
     "removeTitle": "Retirer de l'historique",
     "retryExtract": "Relancer l'extraction",
+    "keepAnyway": "Garder ce qui a été téléchargé",
+    "keepAnywayText": "Rien d’autre n’est téléchargé. Ce qui peut être extrait est placé dans le dossier de destination, même si c’est incomplet ou endommagé.",
     "retrying": "Nouvelle tentative : {name}",
     "via": "Téléchargé via {provider}",
     "warning": "Avertissement"
@@ -383,11 +386,13 @@
     "connections": "Connexions simultanées",
     "connectionsHint": "Vérifiez le maximum autorisé par votre abonnement. Plus de connexions n'est pas toujours plus rapide.",
     "enabled": "Serveur activé",
+    "optional": "Facultatif : s’il ne répond pas, ne pas l’attendre",
     "host": "Serveur (hôte)",
     "hostPlaceholder": "news.fournisseur.com",
     "hostRequired": "Indiquez l'adresse du serveur.",
     "namePlaceholder": "Mon serveur",
     "port": "Port",
+    "badPort": "Le port doit être un nombre entre 1 et 65535.",
     "primary": "Principal",
     "retention": "Rétention (jours)",
     "retentionPlaceholder": "0 = inconnue",
@@ -793,6 +798,7 @@
     "serverRequired": "Indiquez l'adresse du serveur NNTP (ou cliquez sur « Passer »).",
     "serverTitle": "Votre serveur Usenet",
     "skip": "Passer",
+    "later": "Configurer plus tard",
     "start": "Commencer",
     "step": {
       "done": "Terminé",
@@ -880,6 +886,7 @@
     "androidHint": "Si vous avez fermé le programme d'installation Android, touchez Installer pour le rouvrir.",
     "openingInstaller": "Ouverture du programme d'installation Android…",
     "restarting": "Installation… Nebula va se fermer puis se rouvrir à jour.",
+    "willRestart": "L’installation ferme Nebula puis le rouvre.",
     "whatsNew": "Nouveautés",
     "activeDownloads": "Les téléchargements en cours reprendront à la réouverture de Nebula.",
     "manualOnly": "Pas d'installation automatique pour ce système : la page de la version va s'ouvrir.",
@@ -914,6 +921,8 @@
     "key": "Clé API",
     "keyDesc": "Les logiciels l'envoient à chaque requête. Si vous la changez, mettez-la à jour chez eux.",
     "regenerate": "Générer une nouvelle",
+    "regenerateTitle": "Générer une nouvelle clé ?",
+    "regenerateText": "L’actuelle ne fonctionnera plus : Sonarr, Radarr et les autres n’auront plus accès tant que vous n’y aurez pas mis la nouvelle.",
     "regenerated": "Nouvelle clé API générée : mettez-la à jour dans les logiciels qui utilisent l'API.",
     "copy": "Copier",
     "copied": "Copié dans le presse-papiers",
@@ -1049,7 +1058,6 @@
     "editRule": "Modifier la règle",
     "ruleSubtitle": "Quoi récupérer, depuis quels flux et comment le télécharger",
     "androidNote": "Sur Android, les règles RSS ne fonctionnent que lorsque Nebula est ouvert. Si tu fermes l'app ou si elle reste longtemps en arrière-plan, rien n'est vérifié avant ton retour.",
-    "pausedNote": "La file est en pause : aucun flux n'est consulté tant qu'elle n'est pas reprise.",
     "noFeedsNote": "Active la recherche dans les indexeurs ou ajoute une URL RSS pour avoir des flux.",
     "rules": "Règles RSS",
     "feeds": "Flux",
@@ -1291,6 +1299,7 @@
     "notFound": "Introuvable",
     "adminKey": "Clé d'administration",
     "adminKeyDesc": "Pour la ligne de commande et vos scripts (en-tête X-Api-Key). Elle permet de tout faire et de voir vos mots de passe : dans Sonarr et Radarr, utilisez la clé API de la section API.",
+    "adminKeyRenew": "L’actuelle ne fonctionnera plus : la ligne de commande et vos scripts n’auront plus accès tant que vous n’y aurez pas mis la nouvelle.",
     "adminKeyRenewed": "Nouvelle clé d'administration : mettez-la à jour dans la CLI et vos scripts."
   },
   "sched": {

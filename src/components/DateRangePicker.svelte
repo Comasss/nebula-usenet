@@ -6,6 +6,7 @@
   import { cubicOut } from 'svelte/easing';
   import Icon from './Icon.svelte';
   import { d } from '../lib/state.svelte.js';
+  import { pushLayer } from '../lib/layers.js';
 
   // Selector de rango de fechas con calendario propio. `from` y `to` son 'AAAA-MM-DD'.
   let { from = $bindable(''), to = $bindable('') } = $props();
@@ -100,21 +101,19 @@
     open = false;
   }
 
-  function onKey(e) {
-    if (open && e.key === 'Escape') {
-      open = false;
-      anchor = null;
-    }
+  function close() {
+    open = false;
+    anchor = null;
   }
+  $effect(() => {
+    if (open) return pushLayer(close);
+  });
   function onDoc(e) {
-    if (open && root && !root.contains(e.target)) {
-      open = false;
-      anchor = null;
-    }
+    if (open && root && !root.contains(e.target)) close();
   }
 </script>
 
-<svelte:window onkeydown={onKey} onmousedown={onDoc} />
+<svelte:window onmousedown={onDoc} />
 
 <div class="drp" bind:this={root}>
   <button type="button" class="trigger" class:open onclick={toggle} aria-expanded={open}>

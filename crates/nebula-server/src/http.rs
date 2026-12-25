@@ -27,11 +27,13 @@ use axum::routing::{any, get, post};
 use axum::serve::IncomingStream;
 use axum::{Json, Router};
 use nebula_core::engine::Engine;
+use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::convert::Infallible;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::Semaphore;
@@ -478,23 +480,59 @@ struct Ui;
 
 const NO_UI: &str = "<!doctype html><meta charset=utf-8><title>Nebula</title><body style=\"font-family:sans-serif;background:#0a0b10;color:#eee;padding:2em\"><h1>Nebula</h1><p>This build has no web interface. Run <code>npm run build</code> and build nebula-server again.</p><p>The APIs work: <a style=\"color:#9ad\" href=\"/health\">/health</a>.</p>";
 
-async fn ui(uri: Uri) -> Response {
+async fn ui(uri: Uri, headers: HeaderMap) -> Response {
     let path = uri.path().trim_start_matches('/');
     let path = if path.is_empty() { "index.html" } else { path };
-    if let Some(f) = Ui::get(path) {
-        let mime = mime_guess::from_path(path).first_or_octet_stream();
-        // Los archivos de assets/ llevan un hash en el nombre: no cambian nunca.
-        let cache = if path.starts_with("assets/") { "public, max-age=31536000, immutable" } else { "no-cache" };
-        return ([(header::CONTENT_TYPE, mime.as_ref().to_string()), (header::CACHE_CONTROL, cache.to_string())], f.data.into_owned()).into_response();
+    let gzip = headers.get(header::ACCEPT_ENCODING).and_then(|v| v.to_str().ok()).is_some_and(takes_gzip);
+    if let Some(r) = ui_file(path, gzip) {
+        return r;
     }
     // Rutas de la aplicación (sin extensión): la página principal.
     if !path.rsplit('/').next().unwrap_or("").contains('.') {
-        return match Ui::get("index.html") {
-            Some(f) => ([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")], f.data.into_owned()).into_response(),
-            None => ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], NO_UI).into_response(),
-        };
+        return ui_file("index.html", gzip).unwrap_or_else(|| ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], NO_UI).into_response());
     }
     StatusCode::NOT_FOUND.into_response()
+}
+
+fn takes_gzip(accept: &str) -> bool {
+    accept.split(',').any(|x| {
+        let mut parts = x.split(';').map(str::trim);
+        parts.next().is_some_and(|name| name.eq_ignore_ascii_case("gzip")) && !parts.any(|p| matches!(p, "q=0" | "q=0.0" | "q=0.00" | "q=0.000"))
+    })
+}
+
+fn ui_file(path: &str, gzip: bool) -> Option<Response> {
+    let f = Ui::get(path)?;
+    let mime = mime_guess::from_path(path).first_or_octet_stream();
+    // Los archivos de assets/ llevan un hash en el nombre: no cambian nunca.
+    let cache = if path.starts_with("assets/") { "public, max-age=31536000, immutable" } else { "no-cache" };
+    let text = mime.type_() == "text" || mime.as_ref().contains("javascript") || mime.as_ref().contains("json") || mime.as_ref().contains("svg");
+    let mut r = if gzip && text && f.data.len() > 1024 {
+        let mut r = packed(f.metadata.sha256_hash(), &f.data).into_response();
+        r.headers_mut().insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+        r
+    } else {
+        f.data.into_owned().into_response()
+    };
+    let h = r.headers_mut();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_str(mime.as_ref()).ok()?);
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
+    h.insert(header::VARY, HeaderValue::from_static("accept-encoding"));
+    Some(r)
+}
+
+/// Cada archivo se comprime una vez, la primera que se pide.
+fn packed(hash: [u8; 32], data: &[u8]) -> Bytes {
+    static DONE: LazyLock<Mutex<HashMap<[u8; 32], Bytes>>> = LazyLock::new(Default::default);
+    if let Some(b) = DONE.lock().get(&hash) {
+        return b.clone();
+    }
+    let mut out = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+    // Escribir en memoria no falla.
+    let _ = std::io::Write::write_all(&mut out, data);
+    let b = Bytes::from(out.finish().unwrap_or_default());
+    DONE.lock().insert(hash, b.clone());
+    b
 }
 
 #[cfg(test)]
@@ -539,6 +577,17 @@ mod tests {
         let (parts, body) = resp.into_parts();
         let bytes = body.collect().await.unwrap().to_bytes();
         (parts.status, parts.headers, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    #[test]
+    fn who_takes_gzip() {
+        for (accept, yes) in [("gzip, deflate, br", true), ("br;q=1.0, GZIP;q=0.8", true), ("identity", false), ("gzip;q=0, br", false), ("", false)] {
+            assert_eq!(takes_gzip(accept), yes, "{accept}");
+        }
+        let packed = packed([1; 32], &b"hola ".repeat(1000));
+        let mut out = Vec::new();
+        std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(&packed[..]), &mut out).unwrap();
+        assert!(packed.len() < 200 && out.len() == 5000);
     }
 
     #[tokio::test]

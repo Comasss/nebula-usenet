@@ -3,12 +3,14 @@
 <script>
   // Panel de velocidad (app de escritorio): apagar, suspender o hibernar al vaciarse la cola, solo esta vez.
   import { invoke, listen } from '../lib/transport.js';
-    import { onMount } from 'svelte';
+  import { onMount } from 'svelte';
   import { scale } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
   import { t } from '../lib/i18n.svelte.js';
   import Icon from './Icon.svelte';
   import { ui, toast, d } from '../lib/state.svelte.js';
+  import { call } from '../lib/remote.svelte.js';
+  import { pushLayer } from '../lib/layers.js';
 
   let open = $state(false);
   let cd = $state(null);
@@ -20,6 +22,10 @@
     listen('power-countdown', (e) => (cd = e.payload.remaining > 0 ? e.payload : null)).then((f) => offs.push(f));
     listen('power-cancelled', () => (cd = null)).then((f) => offs.push(f));
     return () => offs.forEach((f) => f());
+  });
+
+  $effect(() => {
+    if (open) return pushLayer(() => (open = false));
   });
 
   async function pick(mode) {
@@ -37,7 +43,7 @@
 
 <div class="pq">
   {#if cd && !cd.test}
-    <button class="pq-btn on" onclick={(e) => { e.stopPropagation(); invoke('power_cancel'); }} title={t('finish.quick.cancel')}>
+    <button class="pq-btn on" onclick={(e) => { e.stopPropagation(); call('power_cancel'); }} title={t('finish.quick.cancel')}>
       <Icon name="x" size={14} /> {t('finish.quick.cancelIn', { secs: cd.remaining })}
     </button>
   {:else}

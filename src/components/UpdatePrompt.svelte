@@ -66,7 +66,7 @@
       <div class="progress" in:scale={{ start: 0.97, duration: d(200) }}>
         <div class="p-row">
           <strong>{upd.phase === 'downloading' ? t('update.downloading') : t('update.downloadedReady')}</strong>
-          <span>{Math.round(upd.phase === 'downloading' ? pct : 100)}%</span>
+          <span>{f.percent(upd.phase === 'downloading' ? pct : 100, 0)}</span>
         </div>
         <ProgressBar value={upd.phase === 'downloading' ? pct : 100} active={upd.phase === 'downloading'} kind={upd.phase === 'downloading' ? 'accent' : 'ok'} />
         {#if upd.phase === 'downloading'}
@@ -77,8 +77,8 @@
       </div>
       {#if upd.phase === 'permission'}
         <div class="alert warn"><Icon name="shield" size={16} /><div>{t('update.permission')}</div></div>
-      {:else if upd.phase === 'ready' && isAndroid}
-        <p class="hint">{t('update.androidHint')}</p>
+      {:else if upd.phase === 'ready'}
+        <p class="hint">{isAndroid ? t('update.androidHint') : t('update.willRestart')}</p>
       {/if}
     {:else if upd.phase === 'installing'}
       <p class="installing">{isAndroid ? t('update.openingInstaller') : t('update.restarting')}</p>
@@ -98,7 +98,7 @@
     {#if upd.phase === 'error'}
       <div class="alert err"><Icon name="alert-triangle" size={16} /><div>{upd.error}</div></div>
     {/if}
-    {#if !isAndroid && activeJobs && (upd.phase === 'idle' || upd.phase === 'error' || upd.phase === 'downloading')}
+    {#if !isAndroid && activeJobs && upd.phase !== 'installing' && upd.phase !== 'permission'}
       <p class="hint"><Icon name="info" size={13} /> {t('update.activeDownloads')}</p>
     {/if}
     {#if !info.kind}

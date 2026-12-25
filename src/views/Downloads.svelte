@@ -15,10 +15,15 @@
   import { ui, queueAdd, toast, d } from '../lib/state.svelte.js';
   import * as f from '../lib/format.js';
   import { usableDebrid } from '../lib/debrid.js';
+  import { pushLayer } from '../lib/layers.js';
 
   let url = $state('');
   let limitOpen = $state(false);
   let customLimit = $state('');
+
+  $effect(() => {
+    if (limitOpen) return pushLayer(() => (limitOpen = false));
+  });
 
   const jobs = $derived(ui.queue.jobs);
   const activeJobs = $derived(jobs.filter((j) => j.status === 'downloading').length);

@@ -80,6 +80,8 @@ export async function startUpdate() {
     }
     if (upd.phase !== 'downloading') return; // cancelada
     upd.phase = 'ready';
+    // Se cerró la ventana para seguir a lo suyo: instalar cierra Nebula, así que se pregunta antes.
+    if (!upd.open) return void (upd.open = true);
   }
   await install();
 }

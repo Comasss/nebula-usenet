@@ -24,6 +24,8 @@ pub enum Event {
     Queue(Snapshot),
     /// El historial cambió: la interfaz lo vuelve a pedir.
     History,
+    /// Hay búsquedas o NZB pedidos a los indexadores que no estaban en las estadísticas.
+    Stats,
     Toast(Toast),
     Log(LogEntry),
     /// .nzb o enlaces que hay que abrir en el diálogo de añadir.
@@ -56,6 +58,7 @@ impl Event {
         match self {
             Event::Queue(_) => "queue",
             Event::History => "history",
+            Event::Stats => "stats",
             Event::Toast(_) => "toast",
             Event::Log(_) => "log",
             Event::OpenItems(_) => "open-items",

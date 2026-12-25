@@ -45,7 +45,8 @@
   },
   "app": {
     "onlyNzb": "Só é possível adicionar arquivos .nzb",
-    "startError": "Erro ao iniciar: {error}"
+    "startError": "Erro ao iniciar: {error}",
+    "offline": "Sem conexão com o servidor do Nebula. Tentando de novo…"
   },
   "category": {
     "all": "Todas as categorias",
@@ -227,6 +228,8 @@
     "removeFiles": "Excluir também os arquivos temporários",
     "removeTitle": "Remover do histórico",
     "retryExtract": "Tentar extrair de novo",
+    "keepAnyway": "Ficar com o que foi baixado",
+    "keepAnywayText": "Nada mais é baixado. O que der para extrair vai para a pasta de destino, mesmo que esteja incompleto ou danificado.",
     "retrying": "Tentando de novo: {name}",
     "via": "Baixado via {provider}",
     "warning": "Aviso"
@@ -383,11 +386,13 @@
     "connections": "Conexões simultâneas",
     "connectionsHint": "Confira o máximo permitido pelo seu plano. Mais conexões nem sempre é mais rápido.",
     "enabled": "Servidor ativo",
+    "optional": "Opcional: se não responder, não esperar por ele",
     "host": "Servidor (host)",
     "hostPlaceholder": "news.provedor.com",
     "hostRequired": "Informe o endereço do servidor.",
     "namePlaceholder": "Meu servidor",
     "port": "Porta",
+    "badPort": "A porta tem que ser um número de 1 a 65535.",
     "primary": "Principal",
     "retention": "Retenção (dias)",
     "retentionPlaceholder": "0 = desconhecida",
@@ -793,6 +798,7 @@
     "serverRequired": "Informe o endereço do servidor NNTP (ou clique em “Pular”).",
     "serverTitle": "Seu servidor Usenet",
     "skip": "Pular",
+    "later": "Configurar mais tarde",
     "start": "Começar",
     "step": {
       "done": "Pronto",
@@ -880,6 +886,7 @@
     "androidHint": "Se você fechou o instalador do Android, toque em Instalar para abri-lo de novo.",
     "openingInstaller": "Abrindo o instalador do Android…",
     "restarting": "Instalando… O Nebula vai fechar e reabrir já atualizado.",
+    "willRestart": "Ao instalar, o Nebula fecha e abre de novo.",
     "whatsNew": "Novidades",
     "activeDownloads": "Os downloads em andamento serão retomados quando o Nebula reabrir.",
     "manualOnly": "Não há instalação automática para este sistema: a página da versão será aberta.",
@@ -914,6 +921,8 @@
     "key": "API key",
     "keyDesc": "Os programas enviam-na em cada pedido. Se a alterar, atualize-a neles.",
     "regenerate": "Gerar nova",
+    "regenerateTitle": "Gerar outra chave?",
+    "regenerateText": "A atual deixa de funcionar: o Sonarr, o Radarr e os outros não vão conseguir entrar até você colocar a nova neles.",
     "regenerated": "Nova API key gerada: atualize-a nos programas que usam a API.",
     "copy": "Copiar",
     "copied": "Copiado para a área de transferência",
@@ -1049,7 +1058,6 @@
     "editRule": "Editar regra",
     "ruleSubtitle": "O que obter, de que feeds e como transferir",
     "androidNote": "No Android, as regras RSS só funcionam com o Nebula aberto. Se fechares a app ou ela ficar muito tempo em segundo plano, nada é verificado até voltares.",
-    "pausedNote": "A fila está em pausa: nenhum feed é consultado até ser retomada.",
     "noFeedsNote": "Ativa a pesquisa em indexadores ou adiciona um URL RSS para teres feeds.",
     "rules": "Regras RSS",
     "feeds": "Feeds",
@@ -1291,6 +1299,7 @@
     "notFound": "Não encontrado",
     "adminKey": "Chave de administração",
     "adminKeyDesc": "Para a linha de comandos e os seus scripts (cabeçalho X-Api-Key). Permite fazer tudo e ver as suas palavras-passe: no Sonarr e no Radarr use a API key da secção API.",
+    "adminKeyRenew": "A atual deixa de funcionar: a linha de comando e os seus scripts não vão conseguir entrar até você colocar a nova neles.",
     "adminKeyRenewed": "Nova chave de administração: atualize-a na CLI e nos seus scripts."
   },
   "sched": {

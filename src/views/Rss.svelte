@@ -3,9 +3,10 @@
 <script>
   // Descarga automática por RSS: reglas, feeds y registro de capturas. En el escritorio es una
   // pestaña de Indexadores; en Android, una página de Ajustes.
+  import { newId } from '../lib/id.js';
   import { t, tn } from '../lib/i18n.svelte.js';
   import { invoke, listen } from '../lib/transport.js';
-    import { onMount } from 'svelte';
+  import { onMount } from 'svelte';
   import { fly, fade } from 'svelte/transition';
   import Icon from '../components/Icon.svelte';
   import Modal from '../components/Modal.svelte';
@@ -33,7 +34,6 @@
   const s = $derived(ui.settings);
   const rules = $derived(s?.rssRules ?? []);
   const feeds = $derived(status.feeds);
-  const paused = $derived(ui.queue.paused);
   const ruleCats = $derived([{ value: '', label: t('cats.byNewznab') }, { value: '*', label: t('cats.default') }, ...categoryList(s).map((c) => ({ value: c.name, label: c.name }))]);
   const vias = $derived([{ value: '', label: t('rss.viaDefault') }, ...viaOptions(s).map((o) => ({ value: o.value, label: o.child ? `· ${o.label}` : o.label }))]);
 
@@ -83,7 +83,7 @@
 
   function blankRule() {
     return {
-      id: crypto.randomUUID().replaceAll('-', ''),
+      id: newId(),
       name: '',
       enabled: true,
       feeds: [],
@@ -124,11 +124,12 @@
 
   async function saveRule() {
     const r = cleanRule();
+    // La comprueba el motor, que es quien la va a usar: sus expresiones no son las del navegador.
     if (r.regex) {
       try {
-        new RegExp(r.must);
-      } catch {
-        toast('error', t('rss.badRegex'));
+        await invoke('rss_check_rule', { rule: r });
+      } catch (e) {
+        toast('error', String(e));
         return;
       }
     }
@@ -230,7 +231,7 @@
   }
 
   function addFeed() {
-    feedEdit = { id: crypto.randomUUID().replaceAll('-', ''), name: '', url: '', indexer: '', intervalMin: DEFAULT_INTERVAL, enabled: true, isNew: true };
+    feedEdit = { id: newId(), name: '', url: '', indexer: '', intervalMin: DEFAULT_INTERVAL, enabled: true, isNew: true };
   }
 
   function editFeed(f) {
@@ -261,7 +262,8 @@
     if (!res.ok) return;
     await saveSettings({
       rssFeeds: $state.snapshot(s.rssFeeds).filter((x) => x.id !== f.id),
-      rssRules: $state.snapshot(rules).map((r) => ({ ...r, feeds: r.feeds.filter((id) => id !== f.id) })),
+      // A la regla que solo usaba este se le deja apuntado: sin ninguno valdría para todos los feeds.
+      rssRules: $state.snapshot(rules).map((r) => (r.feeds.some((id) => id !== f.id) ? { ...r, feeds: r.feeds.filter((id) => id !== f.id) } : r)),
     });
   }
 
@@ -293,7 +295,7 @@
       <p class="subtitle">{t('rss.subtitle')}</p>
     </div>
     <div class="head-actions">
-      <button class="btn" onclick={checkNow} disabled={checking || status.busy || paused || !rules.length}>
+      <button class="btn" onclick={checkNow} disabled={checking || status.busy || !rules.length}>
         <Icon name={checking || status.busy ? 'loader' : 'refresh'} size={16} class={checking || status.busy ? 'spin' : ''} /> {t('rss.checkNow')}
       </button>
       <button class="btn primary" onclick={addRule}><Icon name="plus" size={16} /> {t('rss.newRule')}</button>
@@ -302,9 +304,6 @@
 
   {#if isAndroid}
     <div class="alert warn note"><Icon name="smartphone" size={16} /><span>{t('rss.androidNote')}</span></div>
-  {/if}
-  {#if paused && rules.length}
-    <div class="alert info note"><Icon name="pause" size={16} /><span>{t('rss.pausedNote')}</span></div>
   {/if}
   {#if !s.featureIndexers && !(s.rssFeeds ?? []).some((f) => !f.indexer)}
     <div class="alert info note"><Icon name="info" size={16} /><span>{t('rss.noFeedsNote')}</span></div>

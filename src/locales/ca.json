@@ -45,7 +45,8 @@
   },
   "app": {
     "onlyNzb": "Només es poden afegir fitxers .nzb",
-    "startError": "Error en iniciar: {error}"
+    "startError": "Error en iniciar: {error}",
+    "offline": "Sense connexió amb el servidor de Nebula. Es torna a provar…"
   },
   "category": {
     "all": "Totes les categories",
@@ -227,6 +228,8 @@
     "removeFiles": "Esborra també els fitxers temporals",
     "removeTitle": "Elimina de l'historial",
     "retryExtract": "Torna a provar l'extracció",
+    "keepAnyway": "Quedar-se amb el que s’ha baixat",
+    "keepAnywayText": "No es baixa res més. S’extreu el que es pugui i es deixa a la carpeta de destinació, encara que sigui incomplet o malmès.",
     "retrying": "S'està tornant a provar: {name}",
     "via": "Baixat a través de {provider}",
     "warning": "Avís"
@@ -383,11 +386,13 @@
     "connections": "Connexions simultànies",
     "connectionsHint": "Consulta el màxim que permet el teu pla. Més connexions no sempre vol dir més velocitat.",
     "enabled": "Servidor actiu",
+    "optional": "Opcional: si no respon, no se l’espera",
     "host": "Servidor (host)",
     "hostPlaceholder": "news.proveidor.com",
     "hostRequired": "Indica l'adreça del servidor.",
     "namePlaceholder": "El meu servidor",
     "port": "Port",
+    "badPort": "El port ha de ser un número de l’1 al 65535.",
     "primary": "Principal",
     "retention": "Retenció (dies)",
     "retentionPlaceholder": "0 = desconeguda",
@@ -793,6 +798,7 @@
     "serverRequired": "Indica l'adreça del servidor NNTP (o prem «Omet»).",
     "serverTitle": "El teu servidor Usenet",
     "skip": "Omet",
+    "later": "Configurar-ho més tard",
     "start": "Comença",
     "step": {
       "done": "Fet",
@@ -880,6 +886,7 @@
     "androidHint": "Si has tancat l'instal·lador d'Android, toca Instal·la per tornar-lo a obrir.",
     "openingInstaller": "S'està obrint l'instal·lador d'Android…",
     "restarting": "S'està instal·lant… Nebula es tancarà i es tornarà a obrir ja actualitzada.",
+    "willRestart": "En instal·lar-la, Nebula es tanca i es torna a obrir.",
     "whatsNew": "Novetats",
     "activeDownloads": "Les baixades en curs es reprendran quan Nebula es torni a obrir.",
     "manualOnly": "Per a aquest sistema no hi ha instal·lació automàtica: s'obrirà la pàgina de la versió.",
@@ -914,6 +921,8 @@
     "key": "API key",
     "keyDesc": "Els programes l'envien a cada petició. Si la canvies, actualitza-la en ells.",
     "regenerate": "Genera'n una de nova",
+    "regenerateTitle": "Vols generar una altra clau?",
+    "regenerateText": "La d’ara deixa de valer: Sonarr, Radarr i els altres no podran entrar fins que hi posis la nova.",
     "regenerated": "Nova API key generada: actualitza-la als programes que fan servir l'API.",
     "copy": "Copia",
     "copied": "Copiat al porta-retalls",
@@ -1049,7 +1058,6 @@
     "editRule": "Edita la regla",
     "ruleSubtitle": "Què agafar, de quins feeds i com baixar-ho",
     "androidNote": "A Android, les regles RSS només funcionen amb Nebula obert. Si tanques l'app o passa molta estona en segon pla, no es comprova res fins que tornis.",
-    "pausedNote": "La cua està en pausa: no es consulta cap feed fins que la reprenguis.",
     "noFeedsNote": "Activa la cerca en indexadors o afegeix una URL RSS per tenir feeds.",
     "rules": "Regles RSS",
     "feeds": "Feeds",
@@ -1291,6 +1299,7 @@
     "notFound": "No trobat",
     "adminKey": "Clau d'administració",
     "adminKeyDesc": "Per a la línia d'ordres i els teus scripts (capçalera X-Api-Key). Permet fer-ho tot i veure les teves contrasenyes: a Sonarr i Radarr posa-hi l'API key de la secció API.",
+    "adminKeyRenew": "La d’ara deixa de valer: la línia d’ordres i els teus scripts no podran entrar fins que hi posis la nova.",
     "adminKeyRenewed": "Nova clau d'administració: actualitza-la a la CLI i als teus scripts."
   },
   "sched": {

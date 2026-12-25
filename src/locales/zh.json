@@ -43,7 +43,8 @@
   },
   "app": {
     "onlyNzb": "只能添加 .nzb 文件",
-    "startError": "启动出错：{error}"
+    "startError": "启动出错：{error}",
+    "offline": "与 Nebula 服务器的连接已断开。正在重试…"
   },
   "category": {
     "all": "所有分类",
@@ -220,6 +221,8 @@
     "removeFiles": "同时删除临时文件",
     "removeTitle": "从历史记录中删除",
     "retryExtract": "重试解压",
+    "keepAnyway": "保留已下载的内容",
+    "keepAnywayText": "不会再下载任何内容。能解压的部分会放到目标文件夹，即使不完整或已损坏。",
     "retrying": "正在重试：{name}",
     "via": "通过 {provider} 下载",
     "warning": "警告"
@@ -369,11 +372,13 @@
     "connections": "同时连接数",
     "connectionsHint": "请查看你的套餐允许的最大值。连接越多不一定越快。",
     "enabled": "启用服务器",
+    "optional": "可选：如果没有响应，不等待它",
     "host": "服务器（主机）",
     "hostPlaceholder": "news.provider.com",
     "hostRequired": "请输入服务器地址。",
     "namePlaceholder": "我的服务器",
     "port": "端口",
+    "badPort": "端口必须是 1 到 65535 之间的数字。",
     "primary": "主服务器",
     "retention": "保留期（天）",
     "retentionPlaceholder": "0 = 未知",
@@ -773,6 +778,7 @@
     "serverRequired": "请输入 NNTP 服务器地址（或点击“跳过”）。",
     "serverTitle": "你的 Usenet 服务器",
     "skip": "跳过",
+    "later": "稍后设置",
     "start": "开始",
     "step": {
       "done": "完成",
@@ -859,6 +865,7 @@
     "androidHint": "如果你关闭了 Android 安装程序，点按“安装”即可重新打开。",
     "openingInstaller": "正在打开 Android 安装程序…",
     "restarting": "正在安装… Nebula 将关闭并以新版本重新打开。",
+    "willRestart": "安装时 Nebula 会关闭并重新打开。",
     "whatsNew": "新功能",
     "activeDownloads": "进行中的下载将在 Nebula 重新打开后继续。",
     "manualOnly": "此系统不支持自动安装：将打开版本页面。",
@@ -893,6 +900,8 @@
     "key": "API 密钥",
     "keyDesc": "程序在每次请求时发送它。如果更改，请在这些程序中同步更新。",
     "regenerate": "生成新密钥",
+    "regenerateTitle": "要生成新的密钥吗？",
+    "regenerateText": "当前的密钥将失效：在 Sonarr、Radarr 等程序中填入新密钥之前，它们将无法访问。",
     "regenerated": "已生成新的 API 密钥：请在使用 API 的程序中更新。",
     "copy": "复制",
     "copied": "已复制到剪贴板",
@@ -1028,7 +1037,6 @@
     "editRule": "编辑规则",
     "ruleSubtitle": "抓取什么、来自哪些订阅源以及如何下载",
     "androidNote": "在 Android 上，RSS 规则只在 Nebula 打开时生效。关闭应用或长时间在后台时，回来之前不会检查任何内容。",
-    "pausedNote": "队列已暂停：恢复之前不会查询任何订阅源。",
     "noFeedsNote": "启用索引器搜索或添加 RSS 网址以获得订阅源。",
     "rules": "RSS 规则",
     "feeds": "订阅源",
@@ -1270,6 +1278,7 @@
     "notFound": "未找到",
     "adminKey": "管理密钥",
     "adminKeyDesc": "用于命令行和您的脚本（X-Api-Key 标头）。它可以执行所有操作并查看您的密码：在 Sonarr 和 Radarr 中请使用 API 部分的 API 密钥。",
+    "adminKeyRenew": "当前的密钥将失效：在命令行和脚本中填入新密钥之前，它们将无法访问。",
     "adminKeyRenewed": "新的管理密钥：请在 CLI 和您的脚本中更新。"
   },
   "sched": {

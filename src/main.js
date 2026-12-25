@@ -2,17 +2,19 @@
 // Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
 
 import './app.css';
-import { mount } from 'svelte';
+import { mount, unmount } from 'svelte';
 import App from './App.svelte';
 import PowerCountdown from './components/PowerCountdown.svelte';
 import ServerLogin from './components/ServerLogin.svelte';
-import { isAndroid, isMobile, isServer } from './lib/platform.js';
+import { isAndroid, isMobile, isServer, onLayoutChange } from './lib/platform.js';
+import { t, useLanguage } from './lib/i18n.svelte.js';
 import { session } from './lib/transport.js';
 
-if (isMobile) document.documentElement.classList.add('mobile');
-if (isServer) document.documentElement.classList.add('web');
+const root = document.documentElement.classList;
+root.toggle('mobile', isMobile);
+root.toggle('web', isServer);
 // Solo la app de Android: ajustes de fluidez (desenfoques más ligeros, animaciones más baratas).
-if (isAndroid) document.documentElement.classList.add('android');
+root.toggle('android', isAndroid);
 
 // Menú contextual del navegador desactivado salvo en campos de texto (en la app).
 if (!isServer) {
@@ -24,8 +26,10 @@ if (!isServer) {
 const target = document.getElementById('app');
 
 async function start() {
+  await useLanguage();
   // En el navegador hay que entrar antes (o crear el usuario la primera vez).
   if (isServer) {
+    session.unreachable = () => t('web.unreachable');
     const status = await fetch('api/v1/auth', { credentials: 'same-origin' })
       .then((r) => r.json())
       .catch(() => null);
@@ -34,8 +38,14 @@ async function start() {
     session.onAuthNeeded = () => location.reload();
   }
   // La ventana de la cuenta atrás de apagado carga la misma página con #power.
-  const Root = location.hash === '#power' ? PowerCountdown : App;
-  return mount(Root, { target });
+  if (location.hash === '#power') return mount(PowerCountdown, { target });
+  let app = mount(App, { target });
+  onLayoutChange(() => {
+    unmount(app);
+    root.toggle('mobile', isMobile);
+    app = mount(App, { target });
+  });
+  return app;
 }
 
-export default start();
+start();

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
 
+import { newId } from './id.js';
 import { t } from './i18n.svelte.js';
 
 // Servicios debrid que descargan NZB por API (TorBox Pro, Premiumize).
@@ -35,7 +36,7 @@ export function debridLabel(p) {
 }
 
 export function blankDebrid(kind = 'torbox') {
-  return { id: crypto.randomUUID().replaceAll('-', ''), kind, name: '', apiKey: '', apiKeyEnc: '', enabled: true };
+  return { id: newId(), kind, name: '', apiKey: '', apiKeyEnc: '', enabled: true };
 }
 
 /** Servicios activos y con API key, en orden de preferencia. */

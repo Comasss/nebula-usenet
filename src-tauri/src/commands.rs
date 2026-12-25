@@ -636,6 +636,18 @@ pub async fn rss_preview(e: Eng<'_>, rule: crate::config::RssRule) -> Result<cra
     crate::rss::preview(e.inner(), rule).await
 }
 
+/// par2 y 7-Zip que se usarán (Linux y macOS: en Windows y Android van dentro).
+#[tauri::command]
+pub async fn tools_status(e: Eng<'_>) -> Result<Vec<nebula_core::tools::ToolStatus>, String> {
+    let e = e.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || e.tools_status()).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn rss_check_rule(rule: crate::config::RssRule) -> Result<(), String> {
+    crate::rss::check_rule(&rule)
+}
+
 #[tauri::command]
 pub fn rss_clear_log() {
     crate::rss::clear_log();

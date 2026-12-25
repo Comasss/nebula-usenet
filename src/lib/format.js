@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
 
-import { t, locale } from './i18n.svelte.js';
+import { t, locale, num } from './i18n.svelte.js';
 
 const UNITS = ['B', 'KB', 'MB', 'GB', 'TB'];
 
@@ -14,7 +14,12 @@ export function bytes(n, dec = 1) {
     i++;
   }
   const digits = i === 0 ? 0 : v >= 100 ? 0 : dec;
-  return `${v.toFixed(digits)} ${UNITS[i]}`;
+  return `${num(v, { minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: false })} ${UNITS[i]}`;
+}
+
+/** Porcentaje (0-100) como se escribe en el idioma: «45,3 %», «45.3%»… */
+export function percent(v, dec = 1) {
+  return num(v / 100, { style: 'percent', minimumFractionDigits: dec, maximumFractionDigits: dec });
 }
 
 export function speed(n) {

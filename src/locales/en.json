@@ -45,7 +45,8 @@
   },
   "app": {
     "onlyNzb": "Only .nzb files can be added",
-    "startError": "Startup error: {error}"
+    "startError": "Startup error: {error}",
+    "offline": "No connection to the Nebula server. Retrying…"
   },
   "category": {
     "all": "All categories",
@@ -227,6 +228,8 @@
     "removeFiles": "Also delete temporary files",
     "removeTitle": "Remove from history",
     "retryExtract": "Retry extraction",
+    "keepAnyway": "Keep what was downloaded",
+    "keepAnywayText": "Nothing else is downloaded. Whatever can be extracted goes to the destination folder, even if it is incomplete or damaged.",
     "retrying": "Retrying: {name}",
     "via": "Downloaded via {provider}",
     "warning": "Warning"
@@ -383,11 +386,13 @@
     "connections": "Simultaneous connections",
     "connectionsHint": "Check the maximum your plan allows. More connections isn't always faster.",
     "enabled": "Server enabled",
+    "optional": "Optional: if it doesn’t respond, don’t wait for it",
     "host": "Server (host)",
     "hostPlaceholder": "news.provider.com",
     "hostRequired": "Enter the server address.",
     "namePlaceholder": "My server",
     "port": "Port",
+    "badPort": "The port must be a number from 1 to 65535.",
     "primary": "Primary",
     "retention": "Retention (days)",
     "retentionPlaceholder": "0 = unknown",
@@ -793,6 +798,7 @@
     "serverRequired": "Enter the NNTP server address (or click “Skip”).",
     "serverTitle": "Your Usenet server",
     "skip": "Skip",
+    "later": "Set it up later",
     "start": "Get started",
     "step": {
       "done": "Done",
@@ -880,6 +886,7 @@
     "androidHint": "If you closed the Android installer, tap Install to open it again.",
     "openingInstaller": "Opening the Android installer…",
     "restarting": "Installing… Nebula will close and reopen already updated.",
+    "willRestart": "Installing it closes Nebula and opens it again.",
     "whatsNew": "What's new",
     "activeDownloads": "Active downloads will resume when Nebula reopens.",
     "manualOnly": "There's no automatic install for this system: the release page will open.",
@@ -914,6 +921,8 @@
     "key": "API key",
     "keyDesc": "Apps send it with every request. If you change it, update it there too.",
     "regenerate": "Generate new",
+    "regenerateTitle": "Generate a new key?",
+    "regenerateText": "The current one stops working: Sonarr, Radarr and the rest won’t get in until you give them the new one.",
     "regenerated": "New API key generated: update it in the apps that use the API.",
     "copy": "Copy",
     "copied": "Copied to clipboard",
@@ -1049,7 +1058,6 @@
     "editRule": "Edit rule",
     "ruleSubtitle": "What to grab, from which feeds and how to download it",
     "androidNote": "On Android, RSS rules only work while Nebula is open. If you close the app or it stays in the background for a long time, nothing is checked until you come back.",
-    "pausedNote": "The queue is paused: no feed is checked until you resume it.",
     "noFeedsNote": "Turn on indexer search or add an RSS URL to get feeds.",
     "rules": "RSS rules",
     "feeds": "Feeds",
@@ -1291,6 +1299,7 @@
     "notFound": "Not found",
     "adminKey": "Admin key",
     "adminKeyDesc": "For the command line and your scripts (X-Api-Key header). It can do everything and see your passwords: in Sonarr and Radarr use the API key from the API section instead.",
+    "adminKeyRenew": "The current one stops working: the command line and your scripts won’t get in until you give them the new one.",
     "adminKeyRenewed": "New admin key: update it in the CLI and your scripts."
   },
   "sched": {

@@ -26,12 +26,22 @@
   const search = getContext('settings-search');
   const miss = $derived(!!search?.q && !fold(`${t('settings.section.categories')} ${t('cats.desc')} ${list.map((c) => c.name).join(' ')}`).includes(search.q));
 
-  function save(next) {
-    return saveSettings({ categories: next });
+  function save(next, more) {
+    return saveSettings({ categories: next, ...more });
+  }
+
+  /** Las reglas RSS que usan la categoría `name`, con la que la sustituye. */
+  function rulesFor(name, now) {
+    const same = (r) => r.category?.trim().toLowerCase() === name.toLowerCase();
+    if (!(s.rssRules ?? []).some(same)) return {};
+    return { rssRules: $state.snapshot(s.rssRules).map((r) => (same(r) ? { ...r, category: now } : r)) };
   }
 
   function update(i, patch) {
-    save(list.map((c, j) => (j === i ? { ...c, ...patch } : c)));
+    save(
+      list.map((c, j) => (j === i ? { ...c, ...patch } : c)),
+      patch.name && rulesFor(list[i].name, patch.name)
+    );
   }
 
   async function add() {
@@ -50,7 +60,7 @@
       const r = await ask({ title: t('cats.remove'), message: t('cats.removeConfirm', { name: c.name }), confirmLabel: t('common.remove'), danger: true });
       if (!r?.ok) return;
     }
-    save(list.filter((x) => x !== c));
+    save(list.filter((x) => x !== c), rulesFor(c.name, '*'));
   }
 
   async function browse(i, c) {

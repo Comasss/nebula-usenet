@@ -847,6 +847,11 @@ pub struct Preview {
 ///
 /// Lo publicado antes de crear la regla no se descargaría, pero aquí cuenta como coincidencia: casi todo lo
 /// que hay en los feeds es de antes, y lo que se quiere saber es si la regla está bien.
+/// Comprueba lo que se ha escrito en una regla antes de guardarla.
+pub fn check_rule(rule: &RssRule) -> Result<(), String> {
+    compile(rule).map(|_| ())
+}
+
 pub async fn preview(e: &Arc<Engine>, rule: RssRule) -> Result<Preview, String> {
     let re = compile(&rule)?;
     let s = e.settings.read().clone();

@@ -43,7 +43,8 @@
   },
   "app": {
     "onlyNzb": "追加できるのは .nzb ファイルのみです",
-    "startError": "起動エラー：{error}"
+    "startError": "起動エラー：{error}",
+    "offline": "Nebula サーバーに接続できません。再試行しています…"
   },
   "category": {
     "all": "すべてのカテゴリ",
@@ -220,6 +221,8 @@
     "removeFiles": "一時ファイルも削除",
     "removeTitle": "履歴から削除",
     "retryExtract": "展開を再試行",
+    "keepAnyway": "ダウンロードできた分を残す",
+    "keepAnywayText": "これ以上のダウンロードは行いません。不完全でも破損していても、展開できた分を保存先フォルダーに置きます。",
     "retrying": "再試行中：{name}",
     "via": "{provider} 経由でダウンロード",
     "warning": "警告"
@@ -369,11 +372,13 @@
     "connections": "同時接続数",
     "connectionsHint": "プランで許可されている最大数を確認してください。接続数が多いほど速いとは限りません。",
     "enabled": "サーバーを有効化",
+    "optional": "任意：応答がなければ待たない",
     "host": "サーバー（ホスト）",
     "hostPlaceholder": "news.provider.com",
     "hostRequired": "サーバーのアドレスを入力してください。",
     "namePlaceholder": "マイサーバー",
     "port": "ポート",
+    "badPort": "ポートは 1 から 65535 までの数字で入力してください。",
     "primary": "プライマリ",
     "retention": "保持期間（日）",
     "retentionPlaceholder": "0 = 不明",
@@ -773,6 +778,7 @@
     "serverRequired": "NNTP サーバーのアドレスを入力してください（または「スキップ」を押してください）。",
     "serverTitle": "Usenet サーバー",
     "skip": "スキップ",
+    "later": "あとで設定する",
     "start": "始める",
     "step": {
       "done": "完了",
@@ -859,6 +865,7 @@
     "androidHint": "Android のインストーラーを閉じた場合は、「インストール」をタップしてもう一度開いてください。",
     "openingInstaller": "Android のインストーラーを開いています…",
     "restarting": "インストール中… Nebula は終了し、更新された状態で再起動します。",
+    "willRestart": "インストールすると Nebula はいったん終了し、もう一度開きます。",
     "whatsNew": "新機能",
     "activeDownloads": "進行中のダウンロードは Nebula の再起動後に再開されます。",
     "manualOnly": "このシステムでは自動インストールに対応していません。リリースページを開きます。",
@@ -893,6 +900,8 @@
     "key": "API キー",
     "keyDesc": "アプリはリクエストごとにこれを送信します。変更したらアプリ側も更新してください。",
     "regenerate": "新しく生成",
+    "regenerateTitle": "新しいキーを生成しますか？",
+    "regenerateText": "今のキーは使えなくなります。Sonarr や Radarr などは、新しいキーを設定するまで接続できません。",
     "regenerated": "新しい API キーを生成しました：API を使うアプリで更新してください。",
     "copy": "コピー",
     "copied": "クリップボードにコピーしました",
@@ -1028,7 +1037,6 @@
     "editRule": "ルールを編集",
     "ruleSubtitle": "何を、どのフィードから、どうダウンロードするか",
     "androidNote": "Android では、RSS ルールは Nebula を開いている間だけ動作します。アプリを閉じたり長時間バックグラウンドにすると、戻るまで何も確認されません。",
-    "pausedNote": "キューが一時停止中です。再開するまでフィードは確認されません。",
     "noFeedsNote": "インデクサー検索を有効にするか、RSS の URL を追加してください。",
     "rules": "RSS ルール",
     "feeds": "フィード",
@@ -1270,6 +1278,7 @@
     "notFound": "見つかりません",
     "adminKey": "管理キー",
     "adminKeyDesc": "コマンドラインとスクリプト用（X-Api-Key ヘッダー）。すべての操作とパスワードの閲覧ができます。Sonarr や Radarr には API セクションの API キーを使ってください。",
+    "adminKeyRenew": "今のキーは使えなくなります。コマンドラインやスクリプトは、新しいキーを設定するまで接続できません。",
     "adminKeyRenewed": "新しい管理キーです：CLI とスクリプトで更新してください。"
   },
   "sched": {

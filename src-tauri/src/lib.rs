@@ -444,6 +444,8 @@ pub fn run() {
             commands::rss_status,
             commands::rss_check_now,
             commands::rss_preview,
+            commands::rss_check_rule,
+            commands::tools_status,
             commands::rss_clear_log,
             commands::finish_test,
             commands::power_status,
