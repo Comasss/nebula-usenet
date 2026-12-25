@@ -43,7 +43,7 @@ async fn repairs_and_extracts() {
     // Solo queda la película: ni comprimidos, ni PAR2, ni carpetas temporales.
     assert_eq!(dir.downloads(), ["Prueba/Peli.mkv"]);
     assert!(!dir.0.join("bajadas/_incompleto").exists());
-    assert_eq!((h.dest.as_str(), h.output.as_deref()), (dir.0.join("bajadas/Prueba").to_str().unwrap(), Some(h.dest.as_str())));
+    assert_eq!((h.dest.as_str(), h.output.as_deref()), (dir.0.join("bajadas").join("Prueba").to_str().unwrap(), Some(h.dest.as_str())));
 }
 
 /// Un NZB con un juego PAR2 por capítulo: se comprueban todos, no solo el primero.
@@ -382,9 +382,7 @@ async fn an_emptied_temporary_folder_is_downloaded_again() {
     add(&e, &post.nzb, |_| {});
     // El primer archivo, entero; el segundo, a medias.
     until("la mitad", 20, || srv.bodies.load(SeqCst) > 75).await;
-    e.shutdown();
-    until("el cierre", 5, || srv.active.load(SeqCst) == 0).await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    close(&e, &srv).await;
     std::fs::remove_dir_all(dir.0.join("bajadas/_incompleto")).unwrap();
     let e = engine(&dir, vec![cfg], |_| {});
     let h = finished(&e, 40).await;
@@ -444,8 +442,7 @@ async fn extracting_while_downloading() {
         // Todavía no hay nada a la vista en el destino.
         assert!(dir.downloads().iter().all(|f| f.starts_with("_incompleto/")));
         if restart {
-            e.shutdown();
-            until("el cierre", 5, || srv.active.load(SeqCst) == 0).await;
+            close(&e, &srv).await;
             e = engine(&dir, vec![cfg], |s| s.direct_unpack = true);
         }
         let h = finished(&e, 60).await;

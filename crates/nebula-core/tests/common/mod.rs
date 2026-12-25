@@ -110,6 +110,19 @@ pub async fn until(what: &str, secs: u64, mut ok: impl FnMut() -> bool) {
 }
 
 /// Espera a que acabe (bien o mal) y devuelve su entrada del historial.
+/// Cierra Nebula y deja todo como al acabar su proceso. Aquí el proceso sigue, y con él los archivos que tenía
+/// abiertos: en Windows, 7-Zip no puede leer los que otro está escribiendo.
+pub async fn close(e: &Arc<Engine>, srv: &Server) {
+    e.shutdown();
+    until("el cierre de las conexiones", 5, || srv.active.load(SeqCst) == 0).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    for f in e.st.lock().jobs.iter().flat_map(|j| &j.files) {
+        if let Some(open) = &f.handle {
+            open.close();
+        }
+    }
+}
+
 pub async fn finished(e: &Arc<Engine>, secs: u64) -> HistoryEntry {
     until("el final de la descarga", secs, || !e.history().is_empty()).await;
     e.history()[0].clone()

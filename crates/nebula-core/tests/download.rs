@@ -360,9 +360,8 @@ async fn the_queue_survives_a_restart() {
     let e = engine(&dir, vec![cfg.clone()], |_| {});
     add(&e, &post.nzb, |_| {});
     until("la mitad", 20, || srv.bodies.load(SeqCst) > 40).await;
-    e.shutdown();
     // Las conexiones se cierran al salir: si no, el servidor las contaría al volver.
-    until("el cierre de las conexiones", 5, || srv.active.load(SeqCst) == 0).await;
+    close(&e, &srv).await;
     let before = srv.bodies.load(SeqCst);
     assert!(before < 100 && e.history().is_empty());
     let e = engine(&dir, vec![cfg], |_| {});
