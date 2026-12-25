@@ -129,6 +129,18 @@
                 android:value="Usenet downloads that keep running while the screen is off" />
         </service>
 
+        <!-- AndroidX pide al arrancar una fuente de emojis a los Servicios de Google. Aquí todo se pinta en una web: no
+             hace falta, y mientras la usa, Android cierra Nebula si Google los actualiza. -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data
+                android:name="androidx.emoji2.text.EmojiCompatInitializer"
+                tools:node="remove" />
+        </provider>
+
         <provider
           android:name="androidx.core.content.FileProvider"
           android:authorities="${applicationId}.fileprovider"

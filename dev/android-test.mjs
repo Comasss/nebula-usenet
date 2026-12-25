@@ -227,8 +227,8 @@ function diagnose() {
   console.error(quiet(() => sh(`run-as ${APP} sh -c 'cat $(find . -name nebula.log)'`)));
   const log = quiet(() => adb('logcat', '-d', '-b', 'main,system,crash,events', '-v', 'threadtime'));
   if (shots) writeFileSync(join(shots, 'logcat.txt'), log);
-  const ours = /AndroidRuntime|DEBUG   |libc    |RustStdoutStderr|ANR in|am_(anr|crash|kill|proc_(start|died))[^\n]*nebula|Force finishing|nebula[^\n]*(died|killed|Killing)/i;
-  console.error(log.split('\n').filter((l) => ours.test(l)).slice(-150).join('\n'));
+  const ours = /AndroidRuntime|DEBUG   |libc    : F|RustStdoutStderr|ANR in|am_(anr|crash|kill|proc_(start|died)).*nebula|Force finishing|(died|killing).*nebula/i;
+  console.error(log.split('\n').filter((l) => ours.test(l) && !l.includes('s_glBindAttribLocation')).slice(-100).join('\n'));
   // Si se quedó parada, dónde estaba el hilo principal.
   quiet(() => { adb('root'); adb('wait-for-device'); });
   const traces = quiet(() => sh('cat /data/anr/* 2>/dev/null'));
