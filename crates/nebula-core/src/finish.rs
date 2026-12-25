@@ -501,7 +501,7 @@ async fn notify(a: &FinishAction, ev: &Event) -> Result<(), Unsent> {
     }
     let header = res.headers().get(reqwest::header::RETRY_AFTER).and_then(|v| v.to_str().ok()?.trim().parse::<f64>().ok());
     let raw = res.text().await.unwrap_or_default();
-    let again = (status.as_u16() == 429 || status.is_server_error()).then(|| Duration::from_secs_f64(header.or_else(|| asked_wait(&raw)).unwrap_or(0.0).clamp(0.0, 3600.0)));
+    let again = (status.as_u16() == 429 || status.is_server_error()).then(|| Duration::from_secs_f64(header.or_else(|| asked_wait(&raw)).filter(|s| s.is_finite()).unwrap_or(0.0).clamp(0.0, 3600.0)));
     let detail = truncate(&error_detail(&raw), 200);
     let msg = if detail.is_empty() {
         t!("finish.httpStatus", status = status.as_u16())
