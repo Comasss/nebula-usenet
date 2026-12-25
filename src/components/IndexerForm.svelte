@@ -115,8 +115,8 @@
   .span2 { grid-column: span 2; }
   .span3 { grid-column: span 3; }
   .pw { position: relative; }
-  .pw .input { padding-right: 40px; }
-  .eye { position: absolute; right: 3px; top: 3px; }
+  .pw .input { padding-inline-end: 40px; }
+  .eye { position: absolute; inset-inline-end: 3px; top: 3px; }
   .row2 { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   .opt { display: flex; align-items: center; gap: 9px; font-size: 13px; color: var(--text-2); cursor: pointer; }
   .test-row { display: flex; align-items: center; gap: 14px; min-height: 36px; }

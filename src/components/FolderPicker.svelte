@@ -137,11 +137,11 @@
     width: 100%; height: 46px;
     display: flex; align-items: center; gap: 12px;
     padding: 0 12px; border: none; border-radius: 10px;
-    background: transparent; color: var(--text); text-align: left; cursor: pointer;
+    background: transparent; color: var(--text); text-align: start; cursor: pointer;
     transition: background 0.15s;
   }
   .row:hover, .row:active { background: var(--panel-3); }
-  .row > :global(svg:last-child) { color: var(--muted); margin-left: auto; flex-shrink: 0; }
+  .row > :global(svg:last-child) { color: var(--muted); margin-inline-start: auto; flex-shrink: 0; }
   .row.up { color: var(--text-2); }
   .r-icon { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; background: rgba(var(--accent-rgb), 0.12); color: var(--accent-2); flex-shrink: 0; }
   .row.up .r-icon { background: var(--panel-3); color: var(--text-2); }

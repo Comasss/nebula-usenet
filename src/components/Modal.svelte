@@ -97,7 +97,7 @@
     display: flex;
     align-items: flex-start;
     gap: 14px;
-    padding: 20px 20px 4px 22px;
+    padding: 20px 0 4px; padding-inline: 22px 20px;
   }
   .m-icon {
     width: 40px; height: 40px;
@@ -121,7 +121,7 @@
     border-radius: 20px 20px 0 0;
     border-bottom: none;
   }
-  :global(html.mobile) header { padding: 18px 16px 4px 18px; }
+  :global(html.mobile) header { padding: 18px 0 4px; padding-inline: 18px 16px; }
   :global(html.mobile) .body { padding: 14px 16px 18px; }
   :global(html.mobile) footer { padding: 12px 16px; flex-wrap: wrap; }
   footer {

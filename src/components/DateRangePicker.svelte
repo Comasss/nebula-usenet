@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only
      Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE. -->
 <script>
-  import { t, locale, i18n } from '../lib/i18n.svelte.js';
+  import { t, locale, i18n, side } from '../lib/i18n.svelte.js';
   import { fly } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
   import Icon from './Icon.svelte';
@@ -17,6 +17,7 @@
   let view = $state(monthStart(new Date())); // mes de la derecha
   let root;
   let alignRight = $state(false);
+  let small = $state(false);
 
   const pad = (n) => String(n).padStart(2, '0');
   const ymd = (dt) => `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`;
@@ -63,7 +64,7 @@
     while (cells.length % 7) cells.push(null);
     return cells;
   }
-  const months = $derived([addMonths(view, -1), view]);
+  const months = $derived(small ? [view] : [addMonths(view, -1), view]);
   const canNext = $derived(ymd(addMonths(view, 1)) <= today);
 
   // Rango que se ve resaltado (el elegido o el que se está eligiendo).
@@ -80,7 +81,10 @@
     if (open) {
       // El calendario se abre hacia el lado donde hay sitio.
       const r = root.getBoundingClientRect();
-      alignRight = r.left + 600 > window.innerWidth && r.right - 600 > 0;
+      const toRight = r.left + 600 <= window.innerWidth;
+      const toLeft = r.right - 600 > 0;
+      small = window.innerWidth < 620;
+      alignRight = side() > 0 ? !toRight && toLeft : toLeft || !toRight;
       anchor = null;
       hover = null;
       const end = parse(to) ?? new Date();
@@ -125,7 +129,7 @@
   </button>
 
   {#if open}
-    <div class="pop card" class:right={alignRight} transition:fly={{ y: -6, duration: d(200), easing: cubicOut }} role="dialog">
+    <div class="pop card" class:right={alignRight} class:small aria-label={t('stats.range.custom')} transition:fly={{ y: -6, duration: d(200), easing: cubicOut }} role="dialog">
       <div class="pop-head">
         <button type="button" class="icon-btn" onclick={() => (view = addMonths(view, -1))} aria-label="‹"><Icon name="chevron-left" size={16} /></button>
         <span class="hint-t">{anchor ? t('stats.pickEnd') : t('stats.pickStart')}</span>
@@ -189,7 +193,7 @@
   .trigger.open { border-color: rgba(var(--accent-rgb), 0.85); box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.18); }
   .trigger :global(svg) { color: var(--accent-2); }
   .trigger :global(.sep), .trigger :global(.caret) { color: var(--muted); }
-  .trigger :global(.caret) { margin-left: 2px; transition: transform 0.25s var(--ease); }
+  .trigger :global(.caret) { margin-inline-start: 2px; transition: transform 0.25s var(--ease); }
   .trigger.open :global(.caret) { transform: rotate(180deg); }
   .v { font-variant-numeric: tabular-nums; white-space: nowrap; }
 
@@ -204,6 +208,8 @@
     border-color: var(--border-2);
   }
   .pop.right { left: auto; right: 0; }
+  /* Fija y en el centro: el botón puede estar en cualquier lado de la pantalla. */
+  .pop.small { position: fixed; top: 50%; left: 50%; right: auto; translate: -50% -50%; box-shadow: var(--shadow), 0 0 0 100vmax rgba(5, 6, 10, 0.6); }
   .pop-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
   .hint-t { font-size: 12px; color: var(--text-2); }
   .months { display: flex; gap: 22px; }
@@ -236,8 +242,8 @@
   .day:hover:not(:disabled) span { background: var(--panel-4); }
   .day.today span { box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), 0.7); }
   .day.in { background: rgba(var(--accent-rgb), 0.14); }
-  .day.in.col0, .day.start { border-top-left-radius: 9px; border-bottom-left-radius: 9px; }
-  .day.in.col6, .day.end { border-top-right-radius: 9px; border-bottom-right-radius: 9px; }
+  .day.in.col0, .day.start { border-start-start-radius: 9px; border-end-start-radius: 9px; }
+  .day.in.col6, .day.end { border-start-end-radius: 9px; border-end-end-radius: 9px; }
   .day.start span, .day.end span, .day.start:hover:not(:disabled) span, .day.end:hover:not(:disabled) span {
     background: var(--grad-diag);
     color: #fff;

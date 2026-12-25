@@ -194,12 +194,12 @@
   h4 { margin: 18px 4px 8px; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
   h4.with-btn { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
   h4 .btn { text-transform: none; letter-spacing: 0; }
-  .note { display: flex; align-items: center; gap: 8px; padding: 0 18px 12px 64px; margin-top: -4px; font-size: 12.5px; color: var(--muted); }
+  .note { display: flex; align-items: center; gap: 8px; padding: 0 0 12px; padding-inline: 64px 18px; margin-top: -4px; font-size: 12.5px; color: var(--muted); }
   .note.err { color: var(--err); }
   .note.warn { color: #fbbf24; }
   .urls { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
   .urls code { padding: 4px 8px; border-radius: 7px; background: var(--panel-3); border: 1px solid var(--border-2); user-select: all; }
-  .small { width: 90px; height: 32px; text-align: right; }
+  .small { width: 90px; height: 32px; text-align: end; }
   .icon { width: 32px; padding: 0; justify-content: center; }
   .empty-row, .intro { display: flex; align-items: center; gap: 10px; padding: 14px 18px; font-size: 13px; color: var(--muted); }
   .intro { color: var(--text-2); line-height: 1.45; }

@@ -100,8 +100,8 @@
   .fchip.warn.sel { background: rgba(251, 191, 36, 0.14); border-color: rgba(251, 191, 36, 0.4); }
   .fchip.error.sel { background: rgba(248, 113, 113, 0.14); border-color: rgba(248, 113, 113, 0.4); }
   .search { position: relative; width: 220px; }
-  .search :global(svg) { position: absolute; left: 11px; top: 10px; color: var(--muted); }
-  .search .input { height: 32px; padding-left: 32px; font-size: 13px; }
+  .search :global(svg) { position: absolute; inset-inline-start: 11px; top: 10px; color: var(--muted); }
+  .search .input { height: 32px; padding-inline-start: 32px; font-size: 13px; }
   .log { flex: 1; overflow-y: auto; padding: 8px 0; font-family: var(--mono); font-size: 12.5px; min-height: 0; }
   .line { display: grid; grid-template-columns: 74px 52px 1fr; gap: 10px; padding: 3px 16px; line-height: 1.5; }
   .line:hover { background: rgba(255, 255, 255, 0.025); }
@@ -112,7 +112,7 @@
   .error .msg { color: #fecaca; }
   .msg { word-break: break-word; color: var(--text-2); }
   .empty { padding: 30px; text-align: center; color: var(--muted); font-family: var(--font); }
-  .jump { position: absolute; right: 50px; bottom: 44px; box-shadow: var(--shadow); }
+  .jump { position: absolute; inset-inline-end: 50px; bottom: 44px; box-shadow: var(--shadow); }
 
   @media (max-width: 720px) {
     .view { padding: 16px 14px 14px; }
@@ -124,6 +124,6 @@
     .search :global(svg) { top: 12px; }
     .line { grid-template-columns: 60px 1fr; padding: 4px 10px; font-size: 11.5px; }
     .msg { grid-column: 1 / -1; }
-    .jump { right: 18px; bottom: 24px; }
+    .jump { inset-inline-end: 18px; bottom: 24px; }
   }
 </style>

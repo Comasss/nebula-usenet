@@ -184,7 +184,7 @@
     </div>
 
     <div class="main">
-      <div class="name truncate" title={job.name}>{job.name}</div>
+      <div class="name truncate raw" title={job.name}>{job.name}</div>
       <div class="meta">
         <span class="chip {checking ? 'info' : st.kind}">{waiting ? t('stage.waiting') : checking ? t('job.checking') : st.label}</span>
         {#if job.debrid}
@@ -318,7 +318,7 @@
             {@const fp = file.bytes ? ((file.done + file.failed) / file.bytes) * 100 : 0}
             <div class="file" class:held={file.held}>
               <Icon name={file.par2 ? 'shield' : 'file'} size={14} />
-              <span class="fname truncate" title={file.name}>{file.name}</span>
+              <span class="fname truncate raw" title={file.name}>{file.name}</span>
               <span>
                 {#if file.held}
                   <span class="chip muted">{t('job.held')}</span>
@@ -338,7 +338,7 @@
 
 <style>
   .job {
-    padding: 16px 16px 14px 16px;
+    padding: 16px 16px 14px;
     transition: border-color 0.25s, box-shadow 0.3s, transform 0.2s var(--ease);
   }
   .job:hover { border-color: var(--border-2); }
@@ -366,7 +366,7 @@
   .name { font-weight: 620; font-size: 14.5px; }
   .meta { display: flex; align-items: center; gap: 8px; margin-top: 5px; min-width: 0; }
   .sub { font-size: 12.5px; color: var(--text-2); font-variant-numeric: tabular-nums; }
-  .stats { text-align: right; flex-shrink: 0; min-width: 90px; }
+  .stats { text-align: end; flex-shrink: 0; min-width: 90px; }
   .rate { font-family: var(--font-display); font-weight: 650; font-size: 15px; font-variant-numeric: tabular-nums; }
   .eta { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); margin-top: 2px; font-variant-numeric: tabular-nums; }
   .actions { display: flex; gap: 2px; flex-shrink: 0; }
@@ -375,8 +375,8 @@
   .chevron :global(svg) { transition: transform 0.3s var(--ease); }
   .chevron.open :global(svg) { transform: rotate(180deg); }
   .bar-row { display: flex; align-items: center; gap: 12px; margin-top: 13px; }
-  .pct { width: 52px; text-align: right; font-size: 12.5px; font-weight: 650; color: var(--text-2); font-variant-numeric: tabular-nums; }
-  .steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 10px; padding-right: 64px; }
+  .pct { width: 52px; text-align: end; font-size: 12.5px; font-weight: 650; color: var(--text-2); font-variant-numeric: tabular-nums; }
+  .steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 10px; padding-inline-end: 64px; }
   .step-head { display: flex; justify-content: space-between; gap: 6px; margin-bottom: 4px; font-size: 11px; font-weight: 600; color: var(--muted); }
   .step.current .step-head { color: var(--text-2); }
   .step-pct { font-variant-numeric: tabular-nums; }
@@ -391,12 +391,12 @@
   .file:hover { background: var(--panel-2); }
   .file.held { opacity: 0.55; }
   .fname { color: var(--text); }
-  .fsize { text-align: right; font-variant-numeric: tabular-nums; }
+  .fsize { text-align: end; font-variant-numeric: tabular-nums; }
 
   .m-actions { order: 5; width: 100%; display: flex; align-items: center; gap: 6px; padding-top: 10px; border-top: 1px solid rgba(255, 255, 255, 0.05); }
   .m-btn {
     display: inline-flex; align-items: center; gap: 7px;
-    height: 36px; padding: 0 14px; margin-right: auto;
+    height: 36px; padding: 0 14px; margin-inline-end: auto;
     border-radius: 999px; border: 1px solid var(--border-2);
     background: var(--panel-2); color: var(--text);
     font-size: 13px; font-weight: 620; cursor: pointer;
@@ -418,7 +418,7 @@
     .actions { order: 5; width: 100%; justify-content: space-between; padding-top: 2px; border-top: 1px solid var(--border); margin-top: 2px; }
     .actions .icon-btn { opacity: 1; }
     .bar-row { margin-top: 10px; }
-    .steps { padding-right: 0; gap: 10px; }
+    .steps { padding-inline-end: 0; gap: 10px; }
     .d-grid { grid-template-columns: 1fr 1fr; }
     .d-grid > div:first-child { grid-column: span 2; }
     .file { grid-template-columns: 16px 1fr auto 64px; row-gap: 4px; }

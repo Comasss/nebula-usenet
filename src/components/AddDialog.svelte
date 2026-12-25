@@ -389,20 +389,20 @@
   .v { font-family: var(--font-display); font-weight: 650; font-size: 15px; margin-top: 2px; }
   .dest { display: flex; gap: 8px; }
   .dest-input, .pw { position: relative; flex: 1; }
-  .dest-input :global(svg:first-child), .pw > :global(svg:first-child) { position: absolute; left: 12px; top: 11px; color: var(--muted); pointer-events: none; }
-  .dest-input .input, .pw .input { padding-left: 38px; }
-  .pw .input { padding-right: 40px; }
-  .eye { position: absolute; right: 3px; top: 3px; }
+  .dest-input :global(svg:first-child), .pw > :global(svg:first-child) { position: absolute; inset-inline-start: 12px; top: 11px; color: var(--muted); pointer-events: none; }
+  .dest-input .input, .pw .input { padding-inline-start: 38px; }
+  .pw .input { padding-inline-end: 40px; }
+  .eye { position: absolute; inset-inline-end: 3px; top: 3px; }
   .dest-hint { display: flex; align-items: center; gap: 6px; min-width: 0; }
   .dest-hint.bad { color: var(--warn); }
-  .path { margin-left: auto; max-width: 60%; opacity: 0.8; }
+  .path { margin-inline-start: auto; max-width: 60%; opacity: 0.8; }
   .via { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
   .via-btn {
     position: relative;
     display: flex; align-items: center; gap: 10px;
     padding: 9px 12px; border-radius: 11px;
     border: 1px solid var(--border-2); background: var(--panel-2);
-    color: var(--text-2); cursor: pointer; text-align: left;
+    color: var(--text-2); cursor: pointer; text-align: start;
     transition: border-color 0.15s, background 0.15s, color 0.15s;
   }
   .via-btn:hover { color: var(--text); background: var(--panel-3); }
@@ -411,7 +411,7 @@
   .via-text { display: flex; flex-direction: column; min-width: 0; }
   .via-text strong { font-size: 13px; font-weight: 620; }
   .via-text small { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .bolt { position: absolute; top: 6px; right: 8px; color: #fcd34d; }
+  .bolt { position: absolute; top: 6px; inset-inline-end: 8px; color: #fcd34d; }
   .cat-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   .opts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 18px; padding: 14px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--border); }
   .opt { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--text-2); cursor: pointer; }

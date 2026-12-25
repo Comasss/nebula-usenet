@@ -36,7 +36,7 @@
     z-index: 4;
     display: flex; align-items: center; gap: 12px;
     margin: 10px 12px 0;
-    padding: 10px 10px 10px 12px;
+    padding: 10px 0; padding-inline: 12px 10px;
     border-radius: 16px;
     border: 1px solid rgba(var(--accent-rgb), 0.35);
     background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.2), rgba(var(--accent-rgb), 0.06)), var(--panel);
@@ -47,7 +47,7 @@
   .txt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .txt strong { font-size: 14px; }
   .txt small { font-size: 12px; color: var(--text-2); line-height: 1.35; }
-  .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #34d399; margin-right: 3px; vertical-align: 1px; box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.2); }
+  .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #34d399; margin-inline-end: 3px; vertical-align: 1px; box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.2); }
   .wait .ic { animation: pulse 1.2s ease-in-out infinite; }
   @keyframes pulse { 50% { opacity: 0.5; } }
   .btn { flex-shrink: 0; }

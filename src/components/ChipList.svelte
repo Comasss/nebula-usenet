@@ -32,7 +32,7 @@
 
 <style>
   .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; align-items: center; }
-  .pchip { display: inline-flex; align-items: center; gap: 4px; height: 28px; max-width: 100%; padding: 0 4px 0 10px; border-radius: 8px; background: var(--panel-3); border: 1px solid var(--border-2); }
+  .pchip { display: inline-flex; align-items: center; gap: 4px; height: 28px; max-width: 100%; padding: 0; padding-inline: 10px 4px; border-radius: 8px; background: var(--panel-3); border: 1px solid var(--border-2); }
   .pchip code { font-family: var(--mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pchip button { display: grid; place-items: center; flex: none; width: 20px; height: 20px; border: none; border-radius: 5px; background: none; color: var(--muted); cursor: pointer; }
   .pchip button:hover { background: rgba(248, 113, 113, 0.18); color: var(--err); }

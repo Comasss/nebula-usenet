@@ -149,15 +149,15 @@
     align-items: center;
     gap: 14px;
     width: min(720px, calc(100vw - 300px));
-    padding: 14px 14px 14px 16px;
+    padding: 14px 0; padding-inline: 16px 14px;
     border-color: rgba(var(--accent-rgb), 0.35);
-    background: linear-gradient(90deg, rgba(var(--accent-rgb), 0.1), transparent 60%), rgba(20, 23, 32, 0.97);
+    background: linear-gradient(calc(90deg * var(--dir)), rgba(var(--accent-rgb), 0.1), transparent 60%), rgba(20, 23, 32, 0.97);
     box-shadow: var(--shadow), 0 0 40px -12px rgba(var(--accent-rgb), 0.55);
     backdrop-filter: blur(12px);
   }
   /* Android: desenfoque más ligero (el fondo ya es casi opaco). */
   :global(html.android) .clip { backdrop-filter: blur(10px); }
-  .clip.bad { border-color: rgba(251, 191, 36, 0.35); background: linear-gradient(90deg, rgba(251, 191, 36, 0.08), transparent 60%), rgba(20, 23, 32, 0.97); box-shadow: var(--shadow); }
+  .clip.bad { border-color: rgba(251, 191, 36, 0.35); background: linear-gradient(calc(90deg * var(--dir)), rgba(251, 191, 36, 0.08), transparent 60%), rgba(20, 23, 32, 0.97); box-shadow: var(--shadow); }
   .c-icon {
     width: 42px; height: 42px;
     border-radius: 12px;

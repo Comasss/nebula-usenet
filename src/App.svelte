@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only
      Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE. -->
 <script>
-  import { t } from './lib/i18n.svelte.js';
+  import { t, side } from './lib/i18n.svelte.js';
   import { onMount, tick } from 'svelte';
   import { fly } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
@@ -72,7 +72,7 @@
   // va hacia el otro, un poco más pequeña; las dos a la vez, en la misma celda.
   function pageIn(node) {
     if (!isMobile) return fly(node, { y: 14 * direction, duration: d(320), easing: cubicOut, opacity: 0 });
-    const dx = 48 * direction;
+    const dx = 48 * direction * side();
     return {
       duration: d(380),
       easing: cubicOut,
@@ -83,7 +83,7 @@
   }
   function pageOut(node) {
     if (!isMobile) return { duration: 0 };
-    const dx = -32 * direction;
+    const dx = -32 * direction * side();
     return {
       duration: d(220),
       easing: cubicOut,
@@ -272,7 +272,7 @@
       if (!el || !duration) return;
       tabAnim = el.animate(
         [
-          { opacity: 0, transform: `translate3d(${20 * dir}px, 0, 0)` },
+          { opacity: 0, transform: `translate3d(${20 * dir * side()}px, 0, 0)` },
           { opacity: 1, transform: 'none' },
         ],
         { duration, easing: 'cubic-bezier(0.33, 1, 0.68, 1)' }
@@ -364,9 +364,9 @@
       radial-gradient(900px 500px at 85% -10%, rgba(var(--accent-rgb), 0.09), transparent 60%),
       radial-gradient(700px 400px at 0% 110%, rgba(var(--accent-rgb), 0.05), transparent 60%),
       var(--bg-2);
-    border-top-left-radius: 14px;
+    border-start-start-radius: 14px;
     border-top: 1px solid rgba(255, 255, 255, 0.04);
-    border-left: 1px solid rgba(255, 255, 255, 0.04);
+    border-inline-start: 1px solid rgba(255, 255, 255, 0.04);
     overflow: hidden;
   }
   .page { grid-area: 2 / 1; overflow-y: auto; min-height: 0; height: 100%; }

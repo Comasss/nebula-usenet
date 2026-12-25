@@ -82,8 +82,8 @@
   .pq-btn:hover { color: var(--text); background: var(--panel-3); }
   .pq-btn.on { border-color: rgba(248, 113, 113, 0.45); color: #fca5a5; background: rgba(248, 113, 113, 0.08); }
   .popover {
-    position: absolute; right: 0; top: 34px; z-index: 30; width: 220px; padding: 6px;
-    background: var(--panel-2); box-shadow: var(--shadow); transform-origin: top right;
+    position: absolute; inset-inline-end: 0; top: 34px; z-index: 30; width: 220px; padding: 6px;
+    background: var(--panel-2); box-shadow: var(--shadow); transform-origin: top var(--end);
   }
   .p-title { padding: 6px 10px 4px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 650; }
   .pop-item {

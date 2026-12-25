@@ -192,7 +192,7 @@
   .srv-name { display: flex; align-items: center; gap: 8px; font-weight: 620; font-size: 15px; flex-wrap: wrap; }
   .srv-sub { color: var(--text-2); font-size: 12.5px; margin-top: 3px; }
   .srv-actions { display: flex; align-items: center; gap: 2px; }
-  .srv-actions :global(.switch) { margin-left: 8px; }
+  .srv-actions :global(.switch) { margin-inline-start: 8px; }
   .srv-stats { display: flex; flex-wrap: wrap; gap: 8px 20px; padding-top: 12px; border-top: 1px solid var(--border); }
   .st { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--text-2); }
   .st .link { border: none; background: none; padding: 0; color: var(--accent-2, var(--accent)); font-size: 12px; cursor: pointer; text-decoration: underline; }

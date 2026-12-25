@@ -9,6 +9,7 @@ use crate::engine::{Engine, NzbPreview};
 use crate::stats::IndexerEvent;
 use crate::{debrid, fetch, indexer, nzb};
 use serde::Serialize;
+use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
@@ -21,6 +22,8 @@ pub struct AppInfo {
     pub log_dir: String,
     /// "windows", "android", "linux"…
     pub platform: String,
+    /// En un contenedor con su propia red: el móvil no llega a los puertos que se abran sobre la marcha.
+    pub private_network: bool,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -54,6 +57,12 @@ pub fn make_dir(path: &str) -> Result<(), String> {
     std::fs::create_dir_all(path).map_err(|err| err.to_string())
 }
 
+/// Docker o Podman sin la red del equipo: ninguna de las que ve es de una tarjeta de verdad.
+fn private_network() -> bool {
+    let container = ["/.dockerenv", "/run/.containerenv"].iter().any(|p| Path::new(p).exists());
+    container && !std::fs::read_dir("/sys/class/net").is_ok_and(|d| d.flatten().any(|i| i.path().join("device").exists()))
+}
+
 impl Engine {
     pub fn app_info(&self) -> AppInfo {
         AppInfo {
@@ -62,6 +71,7 @@ impl Engine {
             tools_dir: self.paths.tools.to_string_lossy().to_string(),
             log_dir: self.paths.logs.to_string_lossy().to_string(),
             platform: std::env::consts::OS.into(),
+            private_network: private_network(),
         }
     }
 

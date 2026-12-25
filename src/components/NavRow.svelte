@@ -22,7 +22,7 @@
     display: flex; align-items: center; gap: 13px;
     width: 100%; min-height: 60px; padding: 8px 14px;
     border: none; background: transparent; color: var(--text-2);
-    font: inherit; text-align: left; cursor: pointer;
+    font: inherit; text-align: start; cursor: pointer;
     transition: background 0.15s;
   }
   .row:not(:first-child) { border-top: 1px solid rgba(255, 255, 255, 0.04); }

@@ -248,7 +248,7 @@
   .name { flex: 1; min-width: 0; height: 32px; font-weight: 600; }
   .icon { width: 32px; padding: 0; justify-content: center; }
   .when { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-  .w-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 650; margin-right: 4px; }
+  .w-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 650; margin-inline-end: 4px; }
   .chip {
     display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px;
     border-radius: 999px; border: 1px solid var(--border-2); background: var(--panel-2);
@@ -268,7 +268,7 @@
   .secret { display: flex; gap: 6px; }
   .secret .input { flex: 1; font-family: var(--mono); }
   .unit-wrap { display: flex; align-items: center; gap: 6px; }
-  .unit-wrap .input { width: 80px; text-align: right; }
+  .unit-wrap .input { width: 80px; text-align: end; }
   .unit { font-size: 12.5px; color: var(--muted); }
   .hint { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.5; flex-basis: 100%; }
   .hint code { font-family: var(--mono); font-size: 11px; padding: 1px 5px; border-radius: 5px; background: var(--panel-3); }
@@ -284,10 +284,10 @@
   .lock { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
   .add-wrap { position: relative; }
   .menu {
-    position: absolute; left: 0; bottom: 38px; z-index: 30; width: 280px; padding: 6px;
-    background: var(--panel-2); box-shadow: var(--shadow); transform-origin: bottom left;
+    position: absolute; inset-inline-start: 0; bottom: 38px; z-index: 30; width: 280px; padding: 6px;
+    background: var(--panel-2); box-shadow: var(--shadow); transform-origin: bottom var(--start);
   }
-  .m-item { width: 100%; display: flex; align-items: center; gap: 10px; padding: 7px 8px; border: none; border-radius: 8px; background: transparent; cursor: pointer; text-align: left; color: var(--text); }
+  .m-item { width: 100%; display: flex; align-items: center; gap: 10px; padding: 7px 8px; border: none; border-radius: 8px; background: transparent; cursor: pointer; text-align: start; color: var(--text); }
   .m-item:hover { background: var(--panel-3); }
   .m-text { display: flex; flex-direction: column; min-width: 0; }
   .m-text b { font-size: 13px; font-weight: 600; }

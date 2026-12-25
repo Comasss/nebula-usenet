@@ -42,7 +42,7 @@
   .knob {
     position: absolute;
     top: 2px;
-    left: 2px;
+    inset-inline-start: 2px;
     width: 17px;
     height: 17px;
     border-radius: 50%;
@@ -50,8 +50,8 @@
     box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
     transition: transform 0.28s var(--ease), width 0.2s var(--ease);
   }
-  .switch.on .knob { transform: translateX(17px); }
+  .switch.on .knob { transform: translateX(calc(17px * var(--dir))); }
   .switch:active .knob { width: 21px; }
-  .switch.on:active .knob { transform: translateX(13px); }
+  .switch.on:active .knob { transform: translateX(calc(13px * var(--dir))); }
   .switch:disabled { opacity: 0.4; cursor: not-allowed; }
 </style>

@@ -19,7 +19,7 @@ export const LANGUAGES = [
   { code: 'de', name: 'Deutsch', locale: 'de-DE' },
   { code: 'ru', name: 'Русский', locale: 'ru-RU' },
   { code: 'ja', name: '日本語', locale: 'ja-JP' },
-  { code: 'ar', name: 'العربية', locale: 'ar-u-nu-latn' },
+  { code: 'ar', name: 'العربية', locale: 'ar-u-nu-latn', rtl: true },
   { code: 'it', name: 'Italiano', locale: 'it-IT' },
   { code: 'ca', name: 'Català', locale: 'ca-ES' },
 ];
@@ -62,7 +62,7 @@ export async function useLanguage(pref) {
   if (lang !== wanted) return;
   i18n.lang = lang;
   document.documentElement.lang = lang;
-  document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+  document.documentElement.dir = side() > 0 ? 'ltr' : 'rtl';
 }
 
 /** Aplica la preferencia guardada ('' = automático, según el sistema), también en el motor. */
@@ -71,10 +71,16 @@ export async function setLanguage(pref) {
   invoke('set_language', { lang: i18n.lang }).catch(() => {});
 }
 
+const current = () => LANGUAGES.find((l) => l.code === i18n.lang) ?? LANGUAGES[0];
+
 /** Configuración regional (BCP 47) del idioma actual, para Intl y toLocale*. */
 export function locale() {
-  return LANGUAGES.find((l) => l.code === i18n.lang)?.locale ?? 'en-US';
+  return current().locale;
 }
+
+/** 1, o -1 si se escribe de derecha a izquierda: para lo que se coloca o se mueve a mano. Los estilos usan
+ *  propiedades lógicas y, donde no las hay, `--dir`, `--start` y `--end` (app.css). */
+export const side = () => (current().rtl ? -1 : 1);
 
 function lookup(lang, key) {
   return DICTS[lang]?.[key] ?? DICTS[FALLBACK]?.[key];

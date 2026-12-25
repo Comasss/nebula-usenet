@@ -128,8 +128,8 @@
   .swap { display: block; margin: 6px auto 0; padding: 6px 10px; border: none; background: none; color: var(--accent-2); font-size: 13px; cursor: pointer; }
   .swap:hover { text-decoration: underline; }
   .hint { margin: 14px 0 0; text-align: center; color: var(--text-2); font-size: 13px; }
-  .hint.left { text-align: left; margin: 0 0 12px; }
-  .hint.tip { text-align: left; }
+  .hint.left { text-align: start; margin: 0 0 12px; }
+  .hint.tip { text-align: start; }
   .hint.small { font-size: 12px; color: var(--muted); margin-top: 6px; }
   .alert { margin-top: 12px; }
   .waiting { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 10px 0 0; font-size: 13px; color: var(--accent-2); }

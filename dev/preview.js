@@ -2,7 +2,8 @@
 // Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
 
 // Vista previa de la interfaz en un navegador normal, con la API de Tauri simulada.
-// Uso: npm run dev  →  http://localhost:1420/dev/preview.html  (?setup=1 muestra el asistente, ?nodebrid sin servicios debrid, ?lang=en fija el idioma)
+// Uso: npm run dev  →  http://localhost:1420/dev/preview.html  (?setup=1 muestra el asistente, ?nodebrid sin servicios debrid, ?lang=en fija el idioma,
+// ?many=2000 llena el historial)
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
 import { emit } from '@tauri-apps/api/event';
 
@@ -193,6 +194,10 @@ const history = [
   { id: 'h4', name: 'Vieja.Publicacion.2009.DVDRip', status: 'failed', size: 0.7 * GB, dest: '', destDir: '', workDir: '', nzbPath: '', error: 'Faltan demasiados artículos en el servidor y los archivos PAR2 no bastan para repararlo. Se ha cancelado para no gastar ancho de banda.', warning: null, failedStage: 'download', canRetryExtract: false, password: null, options: {}, addedAt: now() - 300000, completedAt: now() - 299000, downloadSecs: 30, avgSpeed: 20 * MB },
 ];
 
+for (let i = 0; i < Number(params.get('many') ?? 0); i++) {
+  history.push({ ...history[i % 5], id: `m${i}`, name: `${history[i % 5].name}.${i}`, completedAt: now() - 86400 * 4 - i * 3600 });
+}
+
 const logs = [
   ['info', 'Nebula 1.0.0 iniciado'],
   ['info', 'Añadido a la cola: The.Expanse.S06E01.2160p.WEB-DL.DDP5.1.HDR.HEVC'],
@@ -259,6 +264,21 @@ const indexerStats = (() => {
 })();
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Cambia una descarga (o la quita, si `change` devuelve null) y enseña la cola. */
+function onJob(id, change) {
+  const i = jobs.findIndex((j) => j.id === id);
+  if (i >= 0 && change(jobs[i], i) === null) jobs.splice(i, 1);
+  emit('queue', snapshot());
+  return null;
+}
+function onHistory(keep) {
+  history.splice(0, history.length, ...history.filter(keep));
+  emit('history', null);
+  return null;
+}
+/** Se cumple cuando en el móvil se dice que el código es el mismo. */
+let codeConfirmed = () => {};
 const remotePcs = params.has('pcs') ? [{ id: 'pc1', name: 'SOBREMESA', addr: '192.168.1.20:5078', pairedAt: now() - 86400 * 9 }] : [];
 
 mockWindows('main');
@@ -270,7 +290,24 @@ mockIPC(
       case 'rss_check_now': await sleep(900); return { feeds: rssFeedsView().filter((f) => f.used && f.enabled).length, grabbed: 1, errors: 0 };
       case 'rss_preview': await sleep(500); return { items: rssPreview(args.rule), errors: [] };
       case 'rss_clear_log': rssLog.length = 0; return null;
-      case 'save_settings': Object.assign(settings, args.settings); return null;
+      case 'patch_settings': Object.assign(settings, args.patch); return structuredClone(settings);
+      case 'rss_check_rule': new RegExp(args.rule.regex ? args.rule.must : ''); return null;
+      case 'pause_job': return onJob(args.id, (j) => void Object.assign(j, { status: 'paused', speed: 0 }));
+      case 'resume_job': return onJob(args.id, (j) => void Object.assign(j, { status: 'downloading', error: null }));
+      case 'remove_job': return onJob(args.id, () => null);
+      case 'move_job': return onJob(args.id, (j, i) => void jobs.splice(args.to, 0, ...jobs.splice(i, 1)));
+      case 'set_job_priority': return onJob(args.id, (j) => void (j.priority = args.priority));
+      case 'set_job_category': return onJob(args.id, (j) => void (j.category = args.category));
+      case 'remove_history': return onHistory((h) => h.id !== args.id);
+      case 'clear_history': return onHistory((h) => args.onlyCompleted && h.status !== 'completed');
+      case 'retry_history':
+      case 'retry_extract': {
+        const h = history.find((x) => x.id === args.id);
+        jobs.unshift({ ...jobs.find((j) => j.status === 'queued') ?? jobs[0], id: `${h.id}-r`, name: h.name, status: 'queued', done: 0, percent: 0, speed: 0 });
+        return onHistory((x) => x !== h);
+      }
+      case 'reset_quota': return null;
+      case 'tools_status': return [{ tool: 'par2', path: '/usr/bin/par2', found: true }, { tool: '7zip', path: '7zz', found: false }];
       case 'get_queue': return snapshot();
       case 'get_history': return structuredClone(history);
       case 'get_stats': return params.has('nostats') ? [] : stats;
@@ -359,6 +396,7 @@ mockIPC(
       // Android (con ?android y el user agent de un móvil)
       case 'app_resumed': return { files: [], urls: [], clipboard: [], storage: !params.has('nostorage') };
       case 'request_storage_access': return true;
+      case 'local_network': return true;
       case 'list_dirs': {
         const p = args.path.replace(/\/+$/, '');
         const tree = { '/storage/emulated/0': ['Alarms', 'DCIM', 'Documents', 'Download', 'Movies', 'Music', 'Pictures'], '/storage/emulated/0/Download': ['Nebula', 'NZB', 'Telegram'], '/storage/emulated/0/Movies': ['Series'] };
@@ -399,10 +437,12 @@ mockIPC(
           { id: 'pc1', name: 'SOBREMESA', version: '1.7.0', addr: '192.168.1.20:5078', paired: remotePcs.some((p) => p.id === 'pc1') },
           { id: 'pc2', name: 'PORTATIL-GENIS', version: '1.7.0', addr: '192.168.1.34:5078', paired: false },
         ];
+      case 'remote_pair_confirm': codeConfirmed(); return null;
       case 'remote_pair': {
         await sleep(600);
+        const same = new Promise((r) => (codeConfirmed = r));
         emit('remote-pair-code', { code: '482913', name: args.addr.includes('34') ? 'PORTATIL-GENIS' : 'SOBREMESA' });
-        await sleep(params.has('pairwait') ? 600000 : 2500);
+        await Promise.all([same, sleep(params.has('pairwait') ? 600000 : 2500)]);
         const pc = { id: args.addr.includes('34') ? 'pc2' : 'pc1', name: args.addr.includes('34') ? 'PORTATIL-GENIS' : 'SOBREMESA', addr: args.addr, pairedAt: now() };
         remotePcs.push(pc);
         return pc;

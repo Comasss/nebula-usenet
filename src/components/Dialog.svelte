@@ -73,7 +73,7 @@
   .msg { margin: 0 0 4px; color: var(--text-2); line-height: 1.5; white-space: pre-line; }
   .field { margin-top: 12px; }
   .pw { position: relative; }
-  .pw .input { padding-right: 40px; }
-  .eye { position: absolute; right: 3px; top: 3px; }
+  .pw .input { padding-inline-end: 40px; }
+  .eye { position: absolute; inset-inline-end: 3px; top: 3px; }
   .check { display: flex; align-items: center; gap: 12px; margin-top: 16px; cursor: pointer; color: var(--text-2); }
 </style>

@@ -7,7 +7,7 @@
   // están dentro de Configuración.
   // Rendimiento: el desenfoque vive en la propia barra y no cambia; la lente es una capa aparte
   // que solo se mueve con transform, y las pestañas crecen con la misma curva que la lente.
-  import { t } from '../lib/i18n.svelte.js';
+  import { t, side } from '../lib/i18n.svelte.js';
   import Icon from './Icon.svelte';
   import { ui } from '../lib/state.svelte.js';
   import { remote } from '../lib/remote.svelte.js';
@@ -71,10 +71,16 @@
     lastActive = a;
   });
 
-  const lens = $derived(drag ? { x: drag.x, w: unit * 1.35 } : { x: tabLeft(active, active), w: tabWidth(active, active) });
+  // tabLeft cuenta desde donde empieza la barra, que en árabe es la derecha; la lente, siempre desde la izquierda.
+  const lens = $derived.by(() => {
+    if (drag) return { x: drag.x, w: unit * 1.35 };
+    const [x, w] = [tabLeft(active, active), tabWidth(active, active)];
+    return { x: side() > 0 ? x : width - x - w, w };
+  });
 
   function indexAt(clientX) {
-    const x = clientX - bar.getBoundingClientRect().left;
+    const r = bar.getBoundingClientRect();
+    const x = side() > 0 ? clientX - r.left : r.right - clientX;
     for (let i = items.length - 1; i > 0; i--) if (x >= tabLeft(i, active)) return i;
     return 0;
   }
@@ -168,7 +174,7 @@
 <style>
   .fade {
     position: fixed;
-    left: 0; right: 0; bottom: 0;
+    inset-inline-start: 0; inset-inline-end: 0; bottom: 0;
     height: calc(110px + env(safe-area-inset-bottom, 0px));
     background: linear-gradient(180deg, transparent, rgba(9, 10, 15, 0.55) 55%, rgba(9, 10, 15, 0.85));
     pointer-events: none;
@@ -179,7 +185,7 @@
     --spring: cubic-bezier(0.32, 1.28, 0.52, 1);
     --spring-dur: 0.55s;
     position: fixed;
-    left: 14px; right: 14px;
+    inset-inline-start: 14px; inset-inline-end: 14px;
     bottom: calc(12px + env(safe-area-inset-bottom, 0px));
     z-index: 60;
     display: flex;
@@ -215,7 +221,8 @@
     background: linear-gradient(135deg, rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0.08) 30%, rgba(255, 255, 255, 0.02) 55%, rgba(255, 255, 255, 0.10) 80%, rgba(255, 255, 255, 0.38));
     -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
     -webkit-mask-composite: xor;
-    mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask-composite: exclude;
   }
   /* Reflejo especular en la mitad de arriba. */
   .sheen {
@@ -327,7 +334,7 @@
   }
   .tab.wide .label { max-height: 16px; opacity: 1; transform: none; transition-delay: 0.06s; }
   .badge {
-    position: absolute; top: -4px; left: 13px;
+    position: absolute; top: -4px; inset-inline-start: 13px;
     min-width: 17px; height: 17px; padding: 0 5px;
     border-radius: 999px;
     display: grid; place-items: center;
@@ -338,7 +345,7 @@
   }
   .badge.err { background: #dc5050; }
   .badge.small.upd { background: var(--accent-2); }
-  .badge.small { min-width: 9px; width: 9px; height: 9px; padding: 0; top: 0; left: 17px; background: var(--err); }
+  .badge.small { min-width: 9px; width: 9px; height: 9px; padding: 0; top: 0; inset-inline-start: 17px; background: var(--err); }
   @keyframes pop { from { transform: scale(0.3); } }
 
   /* Android: menos desenfoque y sin saturate()/brightness(), que cuestan mucho en el WebView;

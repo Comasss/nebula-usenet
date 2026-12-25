@@ -115,15 +115,15 @@
     flex-direction: column;
     padding: 14px 12px 14px;
     background: var(--bg);
-    border-right: 1px solid rgba(255, 255, 255, 0.035);
+    border-inline-end: 1px solid rgba(255, 255, 255, 0.035);
   }
   .nav { position: relative; display: flex; flex-direction: column; gap: var(--gap); }
   .pill {
     position: absolute;
-    left: 0; right: 0; top: 0;
+    inset-inline-start: 0; inset-inline-end: 0; top: 0;
     height: var(--h);
     border-radius: 11px;
-    background: linear-gradient(90deg, rgba(var(--accent-rgb), 0.2), rgba(var(--accent-rgb), 0.06));
+    background: linear-gradient(calc(90deg * var(--dir)), rgba(var(--accent-rgb), 0.2), rgba(var(--accent-rgb), 0.06));
     border: 1px solid rgba(var(--accent-rgb), 0.28);
     transition: transform 0.42s var(--ease);
     pointer-events: none;
@@ -131,7 +131,7 @@
   .pill::before {
     content: '';
     position: absolute;
-    left: -1px; top: 10px; bottom: 10px;
+    inset-inline-start: -1px; top: 10px; bottom: 10px;
     width: 3px;
     border-radius: 3px;
     background: var(--grad-diag);
@@ -150,7 +150,7 @@
     color: var(--text-2);
     font-weight: 550;
     cursor: pointer;
-    text-align: left;
+    text-align: start;
     transition: color 0.2s, background 0.2s;
   }
   .item:hover:not(.active) { background: rgba(255, 255, 255, 0.035); color: var(--text); }

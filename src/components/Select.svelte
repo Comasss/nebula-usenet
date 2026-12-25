@@ -7,6 +7,7 @@
   import { cubicOut } from 'svelte/easing';
   import Icon from './Icon.svelte';
   import { d } from '../lib/state.svelte.js';
+  import { side } from '../lib/i18n.svelte.js';
   import { isMobile } from '../lib/platform.js';
   import { portal } from '../lib/portal.js';
   import { pushLayer } from '../lib/layers.js';
@@ -28,7 +29,8 @@
     const below = window.innerHeight - r.bottom - 12;
     const above = r.top - 12;
     const up = below < 220 && above > below;
-    pos = { left: r.left, top: up ? r.top - 6 : r.bottom + 6, width: Math.max(r.width, 180), up, max: Math.min(340, up ? above : below) };
+    const width = Math.max(r.width, 180);
+    pos = { left: side() > 0 ? r.left : r.right - width, top: up ? r.top - 6 : r.bottom + 6, width, up, max: Math.min(340, up ? above : below) };
     open = true;
   }
 
@@ -132,7 +134,7 @@
 
 <style>
   .layer { display: contents; }
-  .sel-btn { display: flex; align-items: center; text-align: left; min-width: 0; }
+  .sel-btn { display: flex; align-items: center; text-align: start; min-width: 0; }
   .sel-btn.open { border-color: rgba(var(--accent-rgb), 0.85); box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.18); }
   .catcher { position: fixed; inset: 0; z-index: 250; }
   .pop {
@@ -140,20 +142,20 @@
     padding: 6px; overflow-y: auto;
     background: var(--panel-2);
     box-shadow: var(--shadow);
-    transform-origin: top left;
+    transform-origin: top var(--start);
   }
-  .pop.up { transform-origin: bottom left; }
+  .pop.up { transform-origin: bottom var(--start); }
   .opt {
     width: 100%; min-height: 32px;
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
     padding: 0 10px; border: none; border-radius: 7px;
-    background: transparent; color: var(--text); cursor: pointer; font-size: 13px; text-align: left;
+    background: transparent; color: var(--text); cursor: pointer; font-size: 13px; text-align: start;
   }
   .opt:hover, .opt:focus-visible { background: var(--panel-3); outline: none; }
   .opt.sel { color: var(--accent-2); font-weight: 600; }
   .backdrop { position: fixed; inset: 0; z-index: 250; background: rgba(5, 6, 10, 0.62); backdrop-filter: blur(4px); }
   .sheet {
-    position: fixed; left: 0; right: 0; bottom: 0; z-index: 251;
+    position: fixed; inset-inline-start: 0; inset-inline-end: 0; bottom: 0; z-index: 251;
     max-height: 70vh; display: flex; flex-direction: column;
     padding: 8px 10px calc(14px + env(safe-area-inset-bottom, 0px));
     background: linear-gradient(180deg, rgba(255, 255, 255, 0.025), transparent 120px), var(--panel);

@@ -34,32 +34,32 @@
     content: '';
     position: absolute;
     inset: 0;
-    background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.32) 50%, transparent 100%);
-    transform: translateX(-100%);
+    background: linear-gradient(calc(90deg * var(--dir)), transparent 0%, rgba(255, 255, 255, 0.32) 50%, transparent 100%);
+    transform: translateX(calc(-100% * var(--dir)));
     animation: shimmer 1.8s ease-in-out infinite;
   }
   .paused .fill, .muted .fill { background: #454b5e; box-shadow: none; }
-  .info .fill { background: linear-gradient(90deg, #3b82f6, #60a5fa); box-shadow: 0 0 14px -3px rgba(96, 165, 250, 0.7); }
-  .warn .fill { background: linear-gradient(90deg, #f59e0b, #fbbf24); box-shadow: 0 0 14px -3px rgba(251, 191, 36, 0.7); }
-  .teal .fill { background: linear-gradient(90deg, #14b8a6, #34d399); box-shadow: 0 0 14px -3px rgba(45, 212, 191, 0.7); }
-  .ok .fill { background: linear-gradient(90deg, #10b981, #34d399); }
-  .err .fill { background: linear-gradient(90deg, #ef4444, #f87171); }
+  .info .fill { background: linear-gradient(calc(90deg * var(--dir)), #3b82f6, #60a5fa); box-shadow: 0 0 14px -3px rgba(96, 165, 250, 0.7); }
+  .warn .fill { background: linear-gradient(calc(90deg * var(--dir)), #f59e0b, #fbbf24); box-shadow: 0 0 14px -3px rgba(251, 191, 36, 0.7); }
+  .teal .fill { background: linear-gradient(calc(90deg * var(--dir)), #14b8a6, #34d399); box-shadow: 0 0 14px -3px rgba(45, 212, 191, 0.7); }
+  .ok .fill { background: linear-gradient(calc(90deg * var(--dir)), #10b981, #34d399); }
+  .err .fill { background: linear-gradient(calc(90deg * var(--dir)), #ef4444, #f87171); }
   /* Android: la barra ocupa todo el ancho y se escala desde la izquierda. Se ve casi igual,
      pero con porcentajes bajos el resplandor (box-shadow) y la esquina redondeada de la
      derecha se aplanan, porque el escalado también los estrecha. */
   :global(html.android) .pbar:not(.indeterminate) .fill {
     width: 100%;
     transform: scaleX(var(--p, 0));
-    transform-origin: left;
+    transform-origin: var(--start);
     transition: transform 0.7s var(--ease), background 0.4s;
   }
   .indeterminate .fill { width: 35% !important; animation: slide 1.6s ease-in-out infinite; transition: none; }
   .indeterminate .fill::after { display: none; }
   @keyframes slide {
-    from { transform: translateX(-100%); }
-    to { transform: translateX(290%); }
+    from { transform: translateX(calc(-100% * var(--dir))); }
+    to { transform: translateX(calc(290% * var(--dir))); }
   }
   @keyframes shimmer {
-    to { transform: translateX(100%); }
+    to { transform: translateX(calc(100% * var(--dir))); }
   }
 </style>

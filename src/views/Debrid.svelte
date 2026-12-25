@@ -177,12 +177,12 @@
   .db-name { display: flex; align-items: center; gap: 8px; font-weight: 620; font-size: 15px; flex-wrap: wrap; }
   .db-sub { color: var(--text-2); font-size: 12.5px; margin-top: 3px; }
   .db-actions { display: flex; align-items: center; gap: 2px; }
-  .db-actions :global(.switch) { margin-left: 8px; }
+  .db-actions :global(.switch) { margin-inline-start: 8px; }
   .empty { padding: 48px 20px; text-align: center; color: var(--text-2); display: flex; flex-direction: column; align-items: center; gap: 8px; }
   .empty h3 { margin: 8px 0 0; color: var(--text); font-family: var(--font-display); }
   .empty p { margin: 0 0 12px; max-width: 520px; }
   .tip { margin-top: 16px; }
-  .link { border: none; background: none; color: var(--accent-2); cursor: pointer; font-weight: 600; padding: 0; margin-left: 4px; }
+  .link { border: none; background: none; color: var(--accent-2); cursor: pointer; font-weight: 600; padding: 0; margin-inline-start: 4px; }
 
   @media (max-width: 720px) {
     .view { padding: 16px 14px 28px; }

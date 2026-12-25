@@ -95,8 +95,8 @@
   .field { display: flex; flex-direction: column; gap: 6px; }
   .field label { font-size: 12.5px; color: var(--muted); }
   .pw { position: relative; }
-  .pw .input { width: 100%; padding-right: 38px; }
-  .eye { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); }
+  .pw .input { width: 100%; padding-inline-end: 38px; }
+  .eye { position: absolute; inset-inline-end: 6px; top: 50%; transform: translateY(-50%); }
   .list { display: flex; flex-direction: column; gap: 6px; }
   .row { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 10px; background: var(--panel-2); }
   .main { flex: 1; min-width: 0; }

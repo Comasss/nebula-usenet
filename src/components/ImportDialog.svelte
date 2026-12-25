@@ -19,12 +19,15 @@
   const sameServer = (a, b) => a.host.trim().toLowerCase() === b.host.trim().toLowerCase() && a.port === b.port && a.username.trim() === b.username.trim();
   const serverExists = (s) => (ui.settings.servers ?? []).some((x) => sameServer(x, s));
   const catExists = (c) => (ui.settings.categories ?? []).some((x) => x.name.toLowerCase() === c.name.toLowerCase());
-  const settingKeys = Object.keys(imported.settings ?? {}).sort((a, b) => KEYS.indexOf(a) - KEYS.indexOf(b));
+  // La ventana se abre con un archivo ya leído, que no cambia mientras está abierta.
+  // svelte-ignore state_referenced_locally
+  const file = imported;
+  const settingKeys = Object.keys(file.settings ?? {}).sort((a, b) => KEYS.indexOf(a) - KEYS.indexOf(b));
 
-  let servers = $state(Object.fromEntries(imported.servers.map((s) => [s.id, !serverExists(s)])));
-  let cats = $state(Object.fromEntries(imported.categories.map((c) => [c.name, !catExists(c)])));
-  let settings = $state(Object.fromEntries(settingKeys.map((k) => [k, !imported.kept?.[k]])));
-  let schedule = $state(imported.schedule.length > 0);
+  let servers = $state(Object.fromEntries(file.servers.map((s) => [s.id, !serverExists(s)])));
+  let cats = $state(Object.fromEntries(file.categories.map((c) => [c.name, !catExists(c)])));
+  let settings = $state(Object.fromEntries(settingKeys.map((k) => [k, !file.kept?.[k]])));
+  let schedule = $state(file.schedule.length > 0);
   let busy = $state(false);
 
   const count = $derived(Object.values(servers).filter(Boolean).length + Object.values(cats).filter(Boolean).length + Object.values(settings).filter(Boolean).length + (schedule ? imported.schedule.length : 0));
@@ -147,6 +150,6 @@
   .sub { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
   .sub.warn { color: var(--warn); }
   .mono { font-family: var(--mono, ui-monospace, monospace); }
-  .alert ul { margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 3px; }
+  .alert ul { margin: 0; padding-inline-start: 16px; display: flex; flex-direction: column; gap: 3px; }
   .alert { align-items: flex-start; }
 </style>

@@ -44,7 +44,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 0 14px 0 16px;
+    padding: 0; padding-inline: 16px 14px;
     background: var(--bg);
     border-bottom: 1px solid rgba(255, 255, 255, 0.035);
     position: relative;

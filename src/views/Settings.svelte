@@ -707,9 +707,11 @@
           <SettingRow icon="qr" label={t('transfer.sendLabel')} description={t('transfer.sendDesc')}>
             <button class="btn sm" onclick={showSend}>{t('transfer.showQr')}</button>
           </SettingRow>
-          <SettingRow icon="wifi" label={t('transfer.receiveLabel')} description={t('transfer.receiveDesc')}>
-            <button class="btn sm{isAndroid ? '' : ' primary'}" onclick={showReceive}>{t('transfer.showQr')}</button>
-          </SettingRow>
+          {#if !ui.info?.privateNetwork}
+            <SettingRow icon="wifi" label={t('transfer.receiveLabel')} description={t('transfer.receiveDesc')}>
+              <button class="btn sm{isAndroid ? '' : ' primary'}" onclick={showReceive}>{t('transfer.showQr')}</button>
+            </SettingRow>
+          {/if}
           <SettingRow icon="clipboard" label={t('transfer.pasteLabel')} description={t('transfer.pasteDescShort')}>
             <button class="btn sm" onclick={showPaste}>{t('transfer.paste')}</button>
           </SettingRow>
@@ -837,7 +839,7 @@
 <style>
   :global(.select.lang) { min-width: 220px; }
   .wrap { display: flex; height: 100%; max-width: 1140px; margin: 0 auto; }
-  .toc { width: 240px; flex-shrink: 0; overflow-y: auto; padding: 26px 10px 20px 30px; scrollbar-width: none; }
+  .toc { width: 240px; flex-shrink: 0; overflow-y: auto; padding: 26px 0 20px; padding-inline: 30px 10px; scrollbar-width: none; }
   h1 { margin: 0; font-family: var(--font-display); font-size: 26px; font-weight: 700; }
   .saved { display: flex; align-items: center; gap: 6px; margin: 6px 0 18px; font-size: 12px; color: var(--muted); }
   .toc nav { display: flex; flex-direction: column; gap: 2px; }
@@ -846,7 +848,7 @@
     min-height: 36px; padding: 5px 12px;
     border: none; border-radius: 9px;
     background: transparent; color: var(--text-2);
-    cursor: pointer; text-align: left; font-weight: 550;
+    cursor: pointer; text-align: start; font-weight: 550;
     transition: background 0.2s, color 0.2s;
   }
   .toc nav button:hover { background: var(--panel-2); color: var(--text); }
@@ -854,21 +856,21 @@
   .toc nav button.sel :global(svg) { color: var(--accent-2); }
   .toc nav button.here { color: var(--text); font-weight: 650; }
   .toc nav button.here :global(svg) { color: var(--accent-2); }
-  .subs { display: flex; flex-direction: column; gap: 1px; margin: 2px 0 8px 19px; padding-left: 8px; border-left: 1px solid var(--border-2); }
+  .subs { display: flex; flex-direction: column; gap: 1px; margin: 2px 0 8px; margin-inline: 19px 0; padding-inline-start: 8px; border-inline-start: 1px solid var(--border-2); }
   .toc nav .subs button { min-height: 32px; padding: 5px 9px; font-size: 13px; }
-  .toc nav .new { width: 7px; height: 7px; margin-left: auto; border-radius: 50%; background: var(--accent-2); }
-  .content { flex: 1; min-width: 0; overflow-y: auto; padding: 26px 30px 60px 20px; }
+  .toc nav .new { width: 7px; height: 7px; margin-inline-start: auto; border-radius: 50%; background: var(--accent-2); }
+  .content { flex: 1; min-width: 0; overflow-y: auto; padding: 26px 0 60px; padding-inline: 20px 30px; }
   section { margin-bottom: 26px; }
   h2 { display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 650; margin: 0 0 12px; color: var(--text); }
   h2 :global(svg) { color: var(--accent-2); }
   h2.title { margin: 2px 0 16px; font-family: var(--font-display); font-size: 20px; font-weight: 700; }
-  .jump { display: flex; align-items: center; gap: 10px; padding: 0; border: none; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  .jump { display: flex; align-items: center; gap: 10px; padding: 0; border: none; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
   .jump small { font-size: 12px; font-weight: 500; color: var(--muted); }
   .jump :global(svg:last-child) { color: var(--muted); }
   .jump:hover small, .jump:hover :global(svg:last-child) { color: var(--text-2); }
   .group { overflow: hidden; }
   .path { width: 280px; height: 32px; font-size: 12.5px; }
-  .small { width: 90px; height: 32px; text-align: right; }
+  .small { width: 90px; height: 32px; text-align: end; }
   .unit { font-size: 12.5px; color: var(--muted); width: 32px; }
   .patterns { padding: 14px 18px 16px; border-top: 1px solid var(--border); transition: opacity 0.2s; }
   .patterns.disabled { opacity: 0.5; pointer-events: none; }
@@ -877,7 +879,7 @@
   .p-desc { font-size: 12.5px; color: var(--muted); margin-top: 2px; }
   code { font-family: var(--mono); font-size: 12px; }
   .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; align-items: center; }
-  .pchip { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 4px 0 10px; border-radius: 8px; background: var(--panel-3); border: 1px solid var(--border-2); }
+  .pchip { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0; padding-inline: 10px 4px; border-radius: 8px; background: var(--panel-3); border: 1px solid var(--border-2); }
   .pchip button { display: grid; place-items: center; width: 20px; height: 20px; border: none; border-radius: 5px; background: none; color: var(--muted); cursor: pointer; }
   .pchip button:hover { background: rgba(248, 113, 113, 0.18); color: var(--err); }
   .p-add .input { height: 28px; width: 160px; font-size: 12.5px; }
@@ -891,12 +893,12 @@
   .seg button:hover:not(:disabled) { color: var(--text); }
   .seg button.sel { background: rgba(var(--accent-rgb), 0.2); color: var(--text); box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), 0.45); }
   .seg button:disabled { opacity: 0.4; cursor: not-allowed; }
-  .note { display: flex; align-items: center; gap: 8px; padding: 0 18px 12px 64px; margin-top: -4px; font-size: 12.5px; color: var(--muted); }
+  .note { display: flex; align-items: center; gap: 8px; padding: 0 0 12px; padding-inline: 64px 18px; margin-top: -4px; font-size: 12.5px; color: var(--muted); }
   .note.err { color: var(--err); }
-  .sab { padding: 14px 18px 16px 46px; font-size: 12.5px; color: var(--text-2); display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+  .sab { padding: 14px 0 16px; padding-inline: 46px 18px; font-size: 12.5px; color: var(--text-2); display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
   .sab p { margin: 0; color: var(--muted); line-height: 1.5; }
-  .sab > .btn { max-width: 100%; height: auto; min-height: 30px; padding-block: 5px; white-space: normal; text-align: left; }
-  .sab ol { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; line-height: 1.5; }
+  .sab > .btn { max-width: 100%; height: auto; min-height: 30px; padding-block: 5px; white-space: normal; text-align: start; }
+  .sab ol { margin: 0; padding-inline-start: 18px; display: flex; flex-direction: column; gap: 6px; line-height: 1.5; }
   .sab-grid { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; align-items: center; margin-top: 6px; }
   .sab-grid > span:nth-child(odd) { color: var(--muted); font-size: 12px; }
   .sab-grid code { font-family: var(--mono); font-size: 12px; padding: 2px 7px; border-radius: 6px; background: var(--panel-3); justify-self: start; overflow-wrap: anywhere; }
@@ -926,7 +928,7 @@
   .pw { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 18px; border-top: 1px solid var(--border); }
   .pw-title { width: 100%; font-size: 13.5px; font-weight: 600; }
   .pw .input { flex: 1 1 180px; min-width: 0; }
-  .upd-progress { display: flex; align-items: center; gap: 12px; padding: 0 18px 14px 64px; margin-top: -4px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .upd-progress { display: flex; align-items: center; gap: 12px; padding: 0 0 14px; padding-inline: 64px 18px; margin-top: -4px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
   .upd-progress span { flex-shrink: 0; }
   .spin-wrap { display: inline-flex; }
   .legal { font-size: 12px; color: var(--muted); line-height: 1.6; margin: 16px 0 0; }

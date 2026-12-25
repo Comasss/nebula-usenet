@@ -191,7 +191,7 @@
         <div class="h-top" onclick={() => (open = open === h.id ? null : h.id)} role="presentation">
           <div class="h-icon {ok ? 'ok' : 'err'}"><Icon name={ok ? 'check' : 'x'} size={17} stroke={2.6} /></div>
           <div class="h-main">
-            <div class="h-name truncate" title={h.name}>{h.name}</div>
+            <div class="h-name truncate raw" title={h.name}>{h.name}</div>
             <div class="h-meta">
               <span>{f.bytes(h.size)}</span>
               <span>·</span>
@@ -256,13 +256,13 @@
   .tab:hover { color: var(--text); }
   .tab.sel { color: var(--text); }
   .count { font-size: 11px; background: var(--panel-3); padding: 1px 7px; border-radius: 99px; color: var(--text-2); }
-  .underline { position: absolute; left: 10px; right: 10px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--grad); animation: grow 0.3s var(--ease); }
+  .underline { position: absolute; inset-inline-start: 10px; inset-inline-end: 10px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--grad); animation: grow 0.3s var(--ease); }
   @keyframes grow { from { transform: scaleX(0.3); opacity: 0; } }
   .right { display: flex; align-items: center; gap: 8px; }
   .cat-filter { width: 200px; margin-bottom: 8px; }
   .search { position: relative; width: 240px; margin-bottom: 8px; }
-  .search :global(svg) { position: absolute; left: 11px; top: 11px; color: var(--muted); }
-  .search .input { height: 36px; padding-left: 34px; }
+  .search :global(svg) { position: absolute; inset-inline-start: 11px; top: 11px; color: var(--muted); }
+  .search .input { height: 36px; padding-inline-start: 34px; }
   .list { display: flex; flex-direction: column; gap: 10px; margin-top: 16px; }
   .hist { padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
   .hist.failed { border-color: rgba(248, 113, 113, 0.22); }
@@ -299,7 +299,7 @@
     .hist { padding: 12px 14px; }
     .h-top { flex-wrap: wrap; gap: 10px 12px; }
     .h-name { white-space: normal; word-break: break-all; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; }
-    .h-actions { width: 100%; justify-content: flex-end; padding-left: 48px; }
+    .h-actions { width: 100%; justify-content: flex-end; padding-inline-start: 48px; }
     .h-details { grid-template-columns: 1fr 1fr; }
     .h-details > div:first-child { grid-column: 1 / -1; }
   }

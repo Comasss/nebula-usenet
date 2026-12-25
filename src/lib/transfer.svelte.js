@@ -46,8 +46,8 @@ async function whenClosed() {
 }
 
 export async function showSend() {
-  // En el navegador se enseña el QR completo: nebula-server suele estar en Docker, donde el móvil
-  // no llega a un puerto abierto sobre la marcha. En Android, el pequeño necesita permiso de red.
+  // En el navegador se enseña el QR completo, que no necesita que el móvil llegue al servidor. En Android,
+  // el pequeño necesita permiso de red.
   const lan = !isServer && (await ensureLan({ auto: true }));
   reset('send');
   try {
@@ -79,6 +79,8 @@ export async function showSend() {
 }
 
 export async function showReceive() {
+  // En Docker el móvil no llega: queda pegar el código.
+  if (ui.info?.privateNetwork) return showPaste();
   if (!(await ensureLan())) return;
   reset('receive');
   try {

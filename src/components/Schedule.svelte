@@ -89,7 +89,7 @@
   .speed { display: inline-flex; align-items: center; gap: 6px; }
   .speed .input { width: 74px; }
   .unit { font-size: 12px; color: var(--muted); }
-  .del { margin-left: auto; }
+  .del { margin-inline-start: auto; }
   .empty { padding: 14px 18px; color: var(--muted); font-size: 13px; border-bottom: 1px solid var(--border); }
   .foot { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 12px 18px 8px; }
   .hint { font-size: 12px; color: var(--muted); }

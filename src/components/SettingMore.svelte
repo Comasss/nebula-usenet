@@ -38,7 +38,7 @@
     width: 100%; min-height: 50px; padding: 9px 18px;
     border: none; border-top: 1px solid var(--border);
     background: transparent; color: var(--text-2);
-    font: inherit; text-align: left; cursor: pointer;
+    font: inherit; text-align: start; cursor: pointer;
     transition: background 0.15s;
   }
   .more:hover { background: rgba(255, 255, 255, 0.02); }
