@@ -45,7 +45,7 @@
   const groups = $derived(sortGroups(groupResults(allItems, ui.settings?.searchDedup ?? true, order), sort));
   const merged = $derived(allItems.length - groups.length);
   const loading = $derived(Object.values(S.perIndexer).some((r) => r.state === 'loading'));
-  const hasMore = $derived(Object.values(S.perIndexer).some((r) => r.state === 'ok' && r.more));
+  const hasMore = $derived(Object.values(S.perIndexer).some((r) => r.state !== 'loading' && r.more));
   const pickerLabel = $derived(
     active.length === indexers.length
       ? t('search.allCount', { n: indexers.length })
@@ -110,20 +110,25 @@
       const r = await invoke('search_indexer', { id: ix.id, query: S.lastQuery, category: category || null, offset, searchId: run.searchId });
       if (gen !== run.generation) return;
       const prev = offset > 0 ? S.perIndexer[ix.id]?.items ?? [] : [];
-      const items = [...prev, ...r.items];
-      const limit = ui.settings.searchLimit ?? 100;
+      // Si entretanto se ha publicado algo, lo último de antes vuelve a salir.
+      const seen = new Set(prev.map((x) => x.link));
+      // Muchos indexadores dan como mucho 100 por página aunque se pidan más: se sigue por donde se ha quedado, no
+      // por donde se le pidió.
+      const next = offset + r.items.length;
+      const page = Math.min(ui.settings.searchLimit ?? 100, 100);
       S.perIndexer[ix.id] = {
         state: 'ok',
         name: ix.name,
-        items,
+        items: [...prev, ...r.items.filter((x) => !seen.has(x.link))],
         total: r.total,
-        offset,
+        next,
         ms: r.ms,
-        more: r.total != null ? items.length < r.total : r.items.length >= limit,
+        more: r.items.length > 0 && (r.total != null ? next < r.total : r.items.length >= page),
       };
     } catch (e) {
       if (gen !== run.generation) return;
-      S.perIndexer[ix.id] = { state: 'error', name: ix.name, items: S.perIndexer[ix.id]?.items ?? [], error: String(e) };
+      // Lo que ya había se queda, y «Cargar más» lo vuelve a intentar.
+      S.perIndexer[ix.id] = { ...S.perIndexer[ix.id], state: 'error', error: String(e) };
     }
   }
 
@@ -144,10 +149,9 @@
   }
 
   function loadMore() {
-    const limit = ui.settings.searchLimit ?? 100;
     for (const ix of active) {
       const r = S.perIndexer[ix.id];
-      if (r?.state === 'ok' && r.more) runIndexer(ix, run.generation, r.offset + limit);
+      if (r?.more && r.state !== 'loading') runIndexer(ix, run.generation, r.next);
     }
   }
 
