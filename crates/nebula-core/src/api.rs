@@ -265,11 +265,13 @@ fn dechunk(raw: &[u8]) -> Option<Vec<u8>> {
         if size == 0 {
             return Some(out);
         }
-        if raw.len() < pos + size + 2 {
+        // El tamaño lo dice quien envía: puede ser cualquier número.
+        let end = pos.checked_add(size)?;
+        out.extend_from_slice(raw.get(pos..end)?);
+        pos = end + 2;
+        if raw.len() < pos {
             return None;
         }
-        out.extend_from_slice(&raw[pos..pos + size]);
-        pos += size + 2;
     }
 }
 
@@ -1096,5 +1098,9 @@ mod tests {
         assert_eq!(parts[1].2, b"\r\nline\r\n");
         assert_eq!(dechunk(b"3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n").unwrap(), b"abcde");
         assert!(dechunk(b"3\r\nab").is_none());
+        assert!(dechunk(b"3\r\nabc").is_none());
+        for size in ["ffffffffffffffff", "fffffffffffffffd", "7fffffffffffffff", "-1", ""] {
+            assert!(dechunk(format!("{size}\r\nabc\r\n").as_bytes()).is_none());
+        }
     }
 }

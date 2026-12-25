@@ -352,7 +352,7 @@ async fn speed(c: &Client, json: bool, limit: Option<&str>) -> Res {
     } else if kbps == 0 {
         println!("{}", t!("cli.noLimit"));
     } else {
-        println!("{}", t!("cli.limit", speed = fmt::speed(kbps * 1024)));
+        println!("{}", t!("cli.limit", speed = fmt::speed(kbps.saturating_mul(1024))));
     }
     Ok(())
 }

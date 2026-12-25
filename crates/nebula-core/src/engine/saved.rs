@@ -4,7 +4,7 @@
 //! La cola en el disco, para seguir donde estaba al volver a abrir Nebula.
 use super::Engine;
 use super::history::HistoryEntry;
-use super::job::{Job, JobOptions, JobStatus, SegState};
+use super::job::{Job, JobFile, JobOptions, JobStatus, SegState};
 use crate::config::write_atomic;
 use crate::debrid_job::{DebridJob, SavedDebrid};
 use crate::lerror;
@@ -14,10 +14,11 @@ use crate::stats::ServerUse;
 use crate::util;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
-pub(super) struct SavedQueue {
+struct SavedQueue {
     paused: bool,
     jobs: Vec<SavedJob>,
 }
@@ -169,28 +170,30 @@ impl Engine {
     /// corte de luz se darían por buenos artículos que se quedaron en la memoria del sistema.
     pub(super) fn save_progress(&self) {
         // Con el cerrojo solo se mira qué hay que forzar: hacerlo puede tardar.
-        let written: Vec<(String, usize, String, PathBuf)> = {
-            let mut st = self.st.lock();
+        let mut written: Vec<(String, usize, String, PathBuf)> = {
+            let st = self.st.lock();
             let mut v = Vec::new();
-            for j in st.jobs.iter_mut() {
-                for fi in std::mem::take(&mut j.x.unsynced) {
+            for j in &st.jobs {
+                for &fi in &j.x.unsynced {
                     let f = &j.files[fi];
                     v.push((j.id.clone(), fi, f.done_bits(), crate::debrid_job::local_path(&j.work_dir, &f.name)));
                 }
             }
             v
         };
-        let synced: Vec<_> = written.into_iter().map(|(id, fi, bits, path)| (id, fi, crate::disk::sync(&path).is_ok().then_some(bits))).collect();
+        // Uno que no se puede forzar estaría cambiando de nombre: a la siguiente.
+        written.retain(|(_, _, _, path)| crate::disk::sync(path).is_ok());
         {
             let mut st = self.st.lock();
-            for (id, fi, bits) in synced {
+            for (id, fi, bits, path) in written {
                 let Some(j) = st.jobs.iter_mut().find(|j| j.id == id) else { continue };
-                match (bits, j.files.get_mut(fi)) {
-                    (Some(bits), Some(f)) => f.synced = bits,
-                    // Estaría cambiando de nombre: a la siguiente.
-                    (None, Some(_)) => drop(j.x.unsynced.insert(fi)),
-                    _ => {}
+                let same = |f: &&mut JobFile| crate::debrid_job::local_path(&j.work_dir, &f.name) == path;
+                let Some(f) = j.files.get_mut(fi).filter(same) else { continue };
+                // Lo que haya llegado mientras tanto sigue sin estar seguro.
+                if f.done_bits() == bits {
+                    j.x.unsynced.remove(&fi);
                 }
+                f.synced = bits;
             }
         }
         self.save_queue();
@@ -199,11 +202,12 @@ impl Engine {
     pub fn save_queue(&self) {
         // Con el cerrojo puesto antes de copiar la cola: lo último que se escribe es lo más nuevo.
         let _io = self.queue_io.lock();
-        self.write_queue(self.queue_to_save(false));
+        // Al cerrar consta también lo que aún no se ha forzado al disco: de pasarlo ya se encarga el sistema.
+        self.write_queue(self.queue_to_save(self.closing.load(Ordering::SeqCst)));
     }
 
     /// `trust`: dar por guardado también lo que aún no se ha forzado al disco.
-    pub(super) fn queue_to_save(&self, trust: bool) -> SavedQueue {
+    fn queue_to_save(&self, trust: bool) -> SavedQueue {
         let st = self.st.lock();
         SavedQueue {
             paused: st.paused,
@@ -245,7 +249,7 @@ impl Engine {
         }
     }
 
-    pub(super) fn write_queue(&self, queue: SavedQueue) {
+    fn write_queue(&self, queue: SavedQueue) {
         match serde_json::to_vec(&queue) {
             Ok(data) => {
                 if let Err(e) = write_atomic(&self.paths.queue_file(), &data) {

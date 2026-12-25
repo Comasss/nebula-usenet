@@ -56,7 +56,7 @@ impl Engine {
                     self.set_paused(false);
                 }
                 _ => {
-                    linfo!("{}", t!("log.schedSpeed", speed = if r.value == 0 { "∞".to_string() } else { format!("{}/s", util::fmt_bytes(r.value * 1024)) }));
+                    linfo!("{}", t!("log.schedSpeed", speed = if r.value == 0 { "∞".to_string() } else { format!("{}/s", util::fmt_bytes(r.value.saturating_mul(1024))) }));
                     let _ = self.set_speed_limit(r.value);
                 }
             }
@@ -242,6 +242,9 @@ impl Engine {
         let mut sweeping: Option<tokio::task::JoinHandle<()>> = None;
         loop {
             iv.tick().await;
+            if self.closing.load(Ordering::Relaxed) {
+                return;
+            }
             tick += 1;
             let snap = self.snapshot_tick();
             let changed = {

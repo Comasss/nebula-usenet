@@ -3,7 +3,7 @@
 
 use regex::Regex;
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::sync::LazyLock;
 
@@ -142,6 +142,10 @@ fn message_id(text: &str) -> String {
 /// Lo que admite el protocolo (RFC 3977, 3.6), con los `<>`.
 const MAX_ID: usize = 248;
 
+/// Lo que puede decir que ocupa un artículo. Los de verdad no llegan a 1 MB; con un número absurdo, la suma
+/// de todos daría la vuelta y el tamaño de la descarga no tendría sentido.
+const MAX_SEGMENT: u64 = u32::MAX as u64;
+
 /// Un XML puede definir entidades y repetirlas: pocos KB que al leerlos son gigas. Ni los NZB ni los feeds las necesitan,
 /// así que se quita la declaración que las trae. Nada si no se puede.
 pub fn plain_xml(text: &str) -> Option<Cow<'_, str>> {
@@ -221,7 +225,7 @@ pub fn parse(raw: &[u8]) -> Result<Nzb, String> {
                                 }
                                 segments.push(NzbSegment {
                                     number: s.attribute("number").and_then(|n| n.parse().ok()).unwrap_or(0),
-                                    bytes: s.attribute("bytes").and_then(|n| n.parse().ok()).unwrap_or(0),
+                                    bytes: s.attribute("bytes").and_then(|n| n.parse::<u64>().ok()).unwrap_or(0).min(MAX_SEGMENT),
                                     message_id: id,
                                 });
                             }
@@ -249,14 +253,15 @@ pub fn parse(raw: &[u8]) -> Result<Nzb, String> {
     if nzb.files.is_empty() {
         return Err(t!("nzb.empty"));
     }
-    // Nombres únicos
+    // Nombres únicos. Se apunta por qué número va cada uno: los hay con miles de archivos que se llaman igual.
     let mut seen = HashSet::new();
+    let mut next: HashMap<String, u32> = HashMap::new();
     for f in &mut nzb.files {
         let mut name = f.filename.clone();
-        let mut n = 2;
         while !seen.insert(name.to_ascii_lowercase()) {
+            let n = next.entry(f.filename.to_ascii_lowercase()).or_insert(2);
             name = format!("{} ({})", f.filename, n);
-            n += 1;
+            *n += 1;
         }
         f.filename = name;
     }
@@ -368,6 +373,22 @@ mod tests {
         let normal = nzb(r#"<!DOCTYPE nzb PUBLIC "a" "b">"#, "x").replace("a.rar", "<![CDATA[<!ENTITY]]>");
         assert!(matches!(plain_xml(&nzb("", "<!ENTITY")), Some(Cow::Borrowed(_))));
         assert!(plain_xml(&normal).is_some_and(|t| t.contains("<nzb>")));
+    }
+
+    /// Con un tamaño absurdo la suma no da la vuelta, y miles de archivos que se llaman igual se leen en un momento.
+    #[test]
+    fn absurd_files() {
+        let file = |bytes: u64, n: u32| {
+            format!(r#"<file subject="&quot;a.rar&quot;"><segments><segment bytes="{bytes}" number="1">{n}a@x</segment><segment bytes="{bytes}" number="2">{n}b@x</segment></segments></file>"#)
+        };
+        let n = parse(format!("<nzb>{}</nzb>", file(u64::MAX, 1)).as_bytes()).unwrap();
+        assert_eq!(n.files[0].bytes, 2 * MAX_SEGMENT);
+        let many: String = (0..20_000).map(|i| file(1, i)).collect();
+        let start = std::time::Instant::now();
+        let n = parse(format!("<nzb>{many}</nzb>").as_bytes()).unwrap();
+        assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
+        let names: HashSet<&str> = n.files.iter().map(|f| f.filename.as_str()).collect();
+        assert!(names.len() == 20_000 && names.contains("a.rar") && names.contains("a.rar (2)") && names.contains("a.rar (20000)"));
     }
 
     /// Miles de etiquetas una dentro de otra agotaban la pila y cerraban el proceso.

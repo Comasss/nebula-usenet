@@ -38,7 +38,7 @@ pub use servers::{ConnCounters, ServerRt, TestResult, pinned_server, test_server
 pub use views::{FileView, JobView, NzbPreview, PreviewFile, ServerView, Snapshot, Toast};
 
 use crate::bus::{self, Event};
-use crate::config::{AppPaths, Settings};
+use crate::config::{AppPaths, MAX_SPEED_KBPS, Settings};
 use crate::platform::Platform;
 use crate::stats::{self, IndexerEvent, StatRecord};
 use crate::util::Speedo;
@@ -102,6 +102,8 @@ pub struct Engine {
     pub finish: crate::finish::Runtime,
     /// Hilo que escribe los artículos en disco.
     pub disk: crate::disk::DiskWriter,
+    /// Nebula se está cerrando.
+    closing: AtomicBool,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -114,7 +116,7 @@ pub struct OpenItem {
 impl Engine {
     pub fn new(platform: Arc<dyn Platform>, paths: AppPaths, settings: Settings) -> Arc<Self> {
         let limiter = RateLimiter::default();
-        limiter.set(settings.speed_limit_kbps * 1024);
+        limiter.set(settings.speed_limit_kbps.min(MAX_SPEED_KBPS) * 1024);
         Arc::new_cyclic(|this| Engine {
             this: this.clone(),
             platform,
@@ -153,6 +155,7 @@ impl Engine {
             indexer_dirty: AtomicBool::new(false),
             finish: Default::default(),
             disk: Default::default(),
+            closing: AtomicBool::new(false),
         })
     }
 
@@ -196,7 +199,6 @@ impl Engine {
     }
 
     pub fn shutdown(&self) {
-        self.gen.fetch_add(1, Ordering::SeqCst);
         {
             let st = self.st.lock();
             for j in &st.jobs {
@@ -208,10 +210,12 @@ impl Engine {
                 r.gate.stop();
             }
         }
-        {
-            let _io = self.queue_io.lock();
-            self.write_queue(self.queue_to_save(true));
-        }
+        // Lo que ya ha llegado y espera a un disco lento: si no, habría que volver a bajarlo. Sin eternizarse, que
+        // Windows y Docker solo dan unos segundos.
+        self.disk.flush(Duration::from_secs(3));
+        self.gen.fetch_add(1, Ordering::SeqCst);
+        self.closing.store(true, Ordering::SeqCst);
+        self.save_queue();
         self.save_history();
         self.save_indexer_stats();
         self.save_quotas();
@@ -254,6 +258,7 @@ impl Engine {
 
     fn apply(self: &Arc<Self>, mut new: Settings) -> Result<(), String> {
         crate::categories::validate(&mut new.categories)?;
+        new.speed_limit_kbps = new.speed_limit_kbps.min(MAX_SPEED_KBPS);
         for s in &new.servers {
             if s.enabled && s.host.trim().is_empty() {
                 return Err(t!("err.serverNoHost"));

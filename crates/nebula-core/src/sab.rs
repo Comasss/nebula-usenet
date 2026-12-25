@@ -654,7 +654,7 @@ pub fn parse_speed(v: &str) -> Option<u64> {
         _ => (v, 0.0),
     };
     let n: f64 = num.trim().replace(',', ".").parse().ok()?;
-    if n < 0.0 {
+    if n < 0.0 || !n.is_finite() {
         return None;
     }
     if mult == 0.0 {
@@ -1078,6 +1078,8 @@ pub(crate) mod tests {
         assert_eq!(parse_speed("50%"), None);
         assert_eq!(parse_speed("100%"), Some(0));
         assert_eq!(parse_speed("x"), None);
+        assert_eq!(parse_speed("nan"), None);
+        assert_eq!(parse_speed("1e999"), None);
     }
 
     #[test]

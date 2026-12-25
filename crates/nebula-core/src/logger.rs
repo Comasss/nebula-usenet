@@ -85,16 +85,22 @@ pub fn close() {
     }
 }
 
+/// Las líneas de más, con sangría: un título con saltos de línea no se puede hacer pasar por otra anotación.
+fn indented(msg: &str) -> String {
+    msg.replace("\r\n", "\n").replace(['\n', '\r'], "\n    ")
+}
+
 pub fn log(level: &'static str, msg: String) {
     let entry = LogEntry { ts: crate::util::now_ms(), level, msg };
+    let text = indented(&entry.msg);
     if ECHO.load(std::sync::atomic::Ordering::Relaxed) {
-        println!("[{}] {}", level.to_uppercase(), entry.msg);
+        println!("[{}] {}", level.to_uppercase(), text);
     } else if cfg!(debug_assertions) {
-        eprintln!("[{}] {}", level, entry.msg);
+        eprintln!("[{}] {}", level, text);
     }
     let Some(l) = LOGGER.get() else { return };
     let time = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
-    l.file.lock().write(&format!("{} [{}] {}\n", time, level.to_uppercase(), entry.msg));
+    l.file.lock().write(&format!("{} [{}] {}\n", time, level.to_uppercase(), text));
     {
         let mut b = l.buf.lock();
         if b.len() >= MAX_ENTRIES {
@@ -131,6 +137,11 @@ macro_rules! lerror {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_message_is_one_entry() {
+        assert_eq!(indented("a\r\n2026-12-25 [ERROR] b\rc"), "a\n    2026-12-25 [ERROR] b\n    c");
+    }
 
     #[test]
     fn the_file_does_not_grow_forever() {

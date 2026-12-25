@@ -612,6 +612,9 @@ fn hide(plain: &mut String, enc: &mut String) -> Result<(), String> {
     Ok(())
 }
 
+/// El límite de velocidad más alto que se guarda, 1 TB/s: más es como no tenerlo.
+pub const MAX_SPEED_KBPS: u64 = 1 << 30;
+
 impl Settings {
     /// Lee config.json (y lo recupera de su copia si está dañado). Si no se puede leer no se toca:
     /// quien llama decide si se para o lo aparta y empieza de cero.
