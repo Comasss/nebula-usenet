@@ -29,8 +29,6 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  # Clave pública de las actualizaciones (docs/RELEASING.md). Vacía = las versiones no van firmadas.
-  NEBULA_UPDATE_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
 
 jobs:
   # Qué versión es y si hay que publicarla.
@@ -71,6 +69,15 @@ jobs:
           fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "publish=$publish" >> "$GITHUB_OUTPUT"
+
+      # Si las dos mitades no casan, las apps que salgan de aquí no podrían actualizarse nunca más. Mejor
+      # saberlo ahora que después de compilarlo todo. Dependabot y un PR de fuera no ven los secretos.
+      - name: La clave de las actualizaciones
+        if: github.event_name != 'pull_request' && github.actor != 'dependabot[bot]'
+        env:
+          SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          PUBLISHES: ${{ steps.plan.outputs.publish }}
+        run: dev/update-key.sh
 
   # El estilo del código, los avisos de la interfaz y la interfaz en un navegador de verdad.
   check:
@@ -921,32 +928,12 @@ jobs:
         with:
           name: release
 
-      # Las apps compiladas con la clave pública no aceptan una versión sin esta firma, así que se
-      # comprueba aquí con esa misma clave antes de publicar nada.
+      # Las apps no aceptan una versión sin esta firma: SHA256SUMS.txt.sig.
       - name: Firmar las sumas
         env:
           SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
-        run: |
-          set -euo pipefail
-          if [ -z "$SIGNING_KEY" ] && [ -z "$NEBULA_UPDATE_KEY" ]; then
-            echo "::warning::Sin firma: faltan el secreto UPDATE_SIGNING_KEY y la variable UPDATE_PUBLIC_KEY (docs/RELEASING.md)"
-            exit 0
-          fi
-          if [ -z "$SIGNING_KEY" ] || [ -z "$NEBULA_UPDATE_KEY" ]; then
-            echo "::error::Hay que poner los dos, el secreto UPDATE_SIGNING_KEY y la variable UPDATE_PUBLIC_KEY (docs/RELEASING.md)"
-            exit 1
-          fi
-          key="$RUNNER_TEMP/update.pem"
-          trap 'rm -f "$key"' EXIT
-          (umask 077; printf '%s\n' "$SIGNING_KEY" > "$key")
-          pub=$(openssl pkey -in "$key" -pubout -outform DER | tail -c 32 | base64 -w0)
-          if [ "$pub" != "$(printf '%s' "$NEBULA_UPDATE_KEY" | tr -d '[:space:]')" ]; then
-            echo "::error::UPDATE_PUBLIC_KEY no es la clave pública de UPDATE_SIGNING_KEY"
-            exit 1
-          fi
-          openssl pkeyutl -sign -rawin -inkey "$key" -in release/SHA256SUMS.txt -out "$RUNNER_TEMP/sums.sig"
-          openssl pkeyutl -verify -rawin -inkey "$key" -in release/SHA256SUMS.txt -sigfile "$RUNNER_TEMP/sums.sig"
-          base64 -w0 "$RUNNER_TEMP/sums.sig" > release/SHA256SUMS.txt.sig
+          PUBLISHES: true
+        run: dev/update-key.sh release/SHA256SUMS.txt
 
       # Cualquiera puede comprobar que un archivo salió de este workflow y de qué commit:
       # gh attestation verify <archivo> --repo <este repositorio>
