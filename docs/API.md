@@ -24,6 +24,8 @@ Options in **Settings → Apps and devices → API**:
 
 If the port is taken by another program, Settings shows the error and the API stays off until you pick another port.
 
+In **nebula-server** the API goes through the same port as the interface (5080), is on from the start and doesn't have the port and network options: see [SERVER.md](SERVER.md#sonarr-radarr-and-prowlarr).
+
 On **Android** the API works the same way, but Android may stop Nebula when it is in the background and not downloading, so the API only answers reliably while the app is open or busy.
 
 ## Connecting programs
@@ -64,7 +66,7 @@ GET /api?t=caps
 | `t=` | Aliases | Parameters passed to the indexers |
 |---|---|---|
 | `search` | | `q` |
-| `tvsearch` | `tv-search` | `q`, `season`, `ep`, `imdbid`, `tvdbid`, `rid`, `tvmazeid` |
+| `tvsearch` | `tv-search` | `q`, `season`, `ep`, `imdbid`, `tvdbid`, `tmdbid`, `rid`, `tvmazeid` |
 | `movie` | `movie-search` | `q`, `imdbid`, `tmdbid` |
 | `music` | `audio`, `audio-search` | `q`, `artist`, `album` |
 | `book` | `book-search` | `q`, `author`, `title` |
@@ -94,7 +96,7 @@ If some indexers fail, the results of the others are returned and the failure is
 
 ### `t=get`
 
-Downloads the `.nzb` of a search result. You don't build this URL yourself: it is the `link` of each result.
+Downloads the `.nzb` of a search result. You don't build this URL yourself: it is the `link` of each result. If the indexer can't deliver it, Nebula asks the others that have the same release.
 
 ```
 GET /api?t=get&id=<id>&apikey=YOUR_KEY

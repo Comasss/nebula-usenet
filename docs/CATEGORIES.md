@@ -26,7 +26,7 @@ Open **Settings → Downloads → Categories**. Type a name and press **Add**, o
 | Post-processing | As in the global settings | None, Repair, Repair and extract, or Repair, extract and delete (the same levels as SABnzbd's `pp` 0–3). |
 | Newznab categories | empty | Newznab category numbers or ranges, separated by commas, whose search results go to this category on their own (see below). |
 
-Removing or renaming a category doesn't touch what is already in the queue or History: those downloads keep the name they had.
+Removing or renaming a category doesn't touch what is already in the queue or History: those downloads keep the name they had. RSS rules follow a category when you rename it.
 
 Categories travel with **Settings → Apps and devices → Move to another device**. A category that already exists on the other device keeps that device's folder; a new one keeps a relative folder and drops an absolute one (that folder probably doesn't exist there).
 
@@ -55,7 +55,7 @@ If several categories match, the one with the **narrowest** range wins, so `anim
 
 ## Priority
 
-The queue is ordered by priority. A new download goes after the ones with the same or higher priority and before the ones with lower priority. **Move to top** puts it first among those with its own priority, but never ahead of a higher one.
+The queue is ordered by priority. A new download goes after the ones with the same or higher priority and before the ones with lower priority. **Move to top** puts it first in the whole queue, even ahead of a higher priority: it's something you've asked for by hand.
 
 | Priority | Value | Behaviour |
 |---|---|---|

@@ -1,6 +1,6 @@
 # Download options
 
-Options that decide how Nebula downloads and post-processes, beyond servers and categories. They are the same in the Windows app, on Android, in nebula-server and in Docker. Everything is on by default except the pre-check and extracting while downloading, and settings from earlier versions load unchanged.
+Options that decide how Nebula downloads and post-processes, beyond servers and categories. They are the same in the desktop and Android apps, in nebula-server and in Docker.
 
 | Option | Where | Default |
 |---|---|---|
@@ -13,6 +13,28 @@ Options that decide how Nebula downloads and post-processes, beyond servers and 
 | [Scheduler](#scheduler) | Settings → Downloads → Queue and speed | No tasks |
 | [Download quota](#download-quota-per-server) | Servers → edit a server | No quota |
 | [Articles per request](#articles-per-request) | Servers → edit a server | 2 |
+| [Optional server](#when-a-server-doesnt-answer) | Servers → edit a server | Off |
+| [Keep the computer awake](#keeping-the-computer-awake) | Settings → General | On |
+
+## What “completed” means
+
+A download only goes to History as completed when Nebula knows it's right:
+
+- With PAR2, every set in the NZB is verified and repaired, whatever its files are called.
+- Without PAR2, no article is missing and each one matches its checksum, or the archive extracted without errors.
+- A missing `.nfo`, a sample or something as small only leaves a warning.
+
+If something can't be repaired it goes to History as **failed**, and what was downloaded is kept:
+
+| | |
+|---|---|
+| **Retry** | Asks only for what's missing. |
+| **Retry extraction** | If it failed there, with another password if you want. Nothing is downloaded. |
+| **Keep what was downloaded** | Extracts whatever can be extracted and moves it to the destination, even if it's incomplete. |
+
+Removing the entry from History deletes its temporary files.
+
+Archives are extracted in a temporary folder and everything goes to the destination at once, so a half-extracted video never shows up there. Nothing of yours is replaced: if the name is taken, the new one gets a number. If Nebula closes or the disk fills up while moving, it goes on from there.
 
 ## Check before downloading
 
@@ -57,7 +79,7 @@ Each archive (RAR, 7z, ZIP or split volumes) is extracted as soon as all of its 
 
 ## Fallback passwords
 
-If an archive is protected and the download's password (from the NZB, the `{{password}}` in the name or the one you typed) doesn't open it, Nebula tries these passwords in order. The log says when a fallback password worked. If none works, the download fails with "Wrong password" and you can retry the extraction from History with another one.
+If an archive is protected and the download's password (from the NZB, the `{{password}}` in the name or the one you typed) doesn't open it, Nebula tries these passwords in order. The log says when a fallback password worked. If none works, the download fails with "Wrong password" and you can retry the extraction from History with another one. They're stored encrypted.
 
 ## Unwanted files
 
@@ -104,4 +126,14 @@ Nebula opens one connection and, once the server lets it in, the rest. A wrong p
 
 - **Too many connections**: Nebula keeps the ones the server accepts and tries one more after 30 seconds, then less and less often, until it's back at the number you set. If none gets in (another device is using them all), it tries again after a few seconds and, if that goes on, uses the backup servers.
 - **Rejected login**: it's tried again after 1, 5, 15 and 30 minutes, in case it was a passing problem of the provider. Saving the server tries at once.
-- **Changing a server**: the old connections are closed before opening new ones, so together they never go over your account's limit.
+- **Changing a server**: the old connections are closed before opening new ones, so together they never go over your account's limit. What was on its way is asked for again, and a new server is also asked for the articles that were already given up.
+
+## When a server doesn't answer
+
+Not answering isn't the same as not having the article. If a server goes down in the middle of a download, the others take over, and the articles that only that server could have wait up to 10 minutes for it. Before giving them up, Nebula asks it again.
+
+For a block account or a server you use now and then, turn on **Optional: if it doesn't respond, don't wait for it** when editing it.
+
+## Keeping the computer awake
+
+While something is downloading, repairing or extracting, the computer doesn't go to sleep by itself (the screen can still turn off). It doesn't count what is paused, or waiting for a server or a quota. It's in **Settings → General** and only exists in the desktop app. Closing a laptop's lid still puts it to sleep.

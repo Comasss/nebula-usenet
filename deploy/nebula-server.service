@@ -5,8 +5,10 @@
 #   sudo cp nebula-server.service /etc/systemd/system/
 #   sudo systemctl daemon-reload && sudo systemctl enable --now nebula-server
 #
-# Abre http://<servidor>:5080 y crea el usuario. Para descargar en otra carpeta, cambia
-# NEBULA_DOWNLOAD_DIR (o elígela luego en Ajustes → Carpetas) y dale permisos al usuario nebula.
+# Abre http://<servidor>:5080 y crea el usuario con el código que sale en `journalctl -u nebula-server`.
+#
+# Para descargar en otra carpeta: añádela a ReadWritePaths (`sudo systemctl edit nebula-server`), dásela al usuario
+# nebula y elígela en Configuración → Descargas → Carpetas. NEBULA_DOWNLOAD_DIR solo cuenta en el primer arranque.
 # Más en docs/SERVER.md.
 
 [Unit]
