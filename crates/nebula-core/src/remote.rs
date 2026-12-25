@@ -2046,7 +2046,7 @@ mod tests {
             }
         }
         assert!(phone.await.unwrap().is_err());
-        while !devices().is_empty() {
+        while !devices().is_empty() || recent_tries() == 0 {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
 
