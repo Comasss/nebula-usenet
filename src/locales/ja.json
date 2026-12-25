@@ -471,6 +471,8 @@
     "clipboardShowDesc": "Nebula がトレイにある場合は自動的に開きます。それ以外の場合は通知を表示します。",
     "closeToTray": "閉じるとシステムトレイに格納",
     "closeToTrayDesc": "ウィンドウを閉じてもダウンロードは停止しません。終了するにはトレイアイコンのメニューを使用してください。",
+    "keepAwake": "ダウンロード中はスリープしない",
+    "keepAwakeDesc": "画面は消灯できます。終わると、いつもどおりスリープします。",
     "confirmDelete": "削除前に確認",
     "dataDir": "データと設定",
     "debridConns": "debrid からのダウンロード接続数",

@@ -9,6 +9,8 @@ extern crate nebula_core;
 
 #[cfg(target_os = "android")]
 mod android;
+#[cfg(desktop)]
+mod awake;
 mod commands;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod keychain;
@@ -28,6 +30,7 @@ pub(crate) use nebula_core::{config, engine, finish, i18n, logger, remote, rss, 
 pub(crate) use nebula_core::{lerror, linfo, lwarn};
 
 use engine::{Engine, OpenItem};
+use parking_lot::Mutex;
 use std::sync::Arc;
 #[cfg(desktop)]
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
@@ -110,6 +113,13 @@ pub fn refresh_tray_texts(app: &AppHandle, paused: bool) {
     refresh_tray_power(app);
 }
 
+/// Lo que hay que abrir en cuanto arranque el motor. En macOS, Finder lo manda antes de que esté listo.
+static OPEN_FIRST: Mutex<Vec<OpenItem>> = Mutex::new(Vec::new());
+
+/// Si la ventana se queda escondida al arrancar. No, si Nebula se ha abierto para añadir algo: hay que verlo.
+#[cfg(desktop)]
+struct StartHidden(bool);
+
 /// Convierte argumentos de línea de comandos en elementos a abrir (.nzb o enlaces).
 fn parse_args(args: &[String], cwd: Option<&str>) -> Vec<OpenItem> {
     let mut out = Vec::new();
@@ -144,12 +154,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     let power = CheckMenuItem::with_id(app, "power", t!("tray.power.shutdown"), true, false, None::<&str>)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, "quit", t!("tray.quit"), true, None::<&str>)?;
-    // Apagar, suspender e hibernar solo existen en Windows.
-    let menu = if cfg!(windows) {
-        Menu::with_items(app, &[&show, &pause, &sep, &power, &sep2, &quit])?
-    } else {
-        Menu::with_items(app, &[&show, &pause, &sep, &quit])?
-    };
+    let menu = Menu::with_items(app, &[&show, &pause, &sep, &power, &sep2, &quit])?;
     app.manage(TrayItems { show, pause, power, quit });
     let mut builder = TrayIconBuilder::with_id("main")
         .tooltip("Nebula")
@@ -324,10 +329,14 @@ pub fn run() {
             rss::start(engine.clone());
             os::start_clipboard_monitor(app.handle().clone(), engine.clone());
             let args: Vec<String> = std::env::args().skip(1).collect();
-            engine.open_items(parse_args(&args, None));
+            let mut items = parse_args(&args, None);
+            items.append(&mut OPEN_FIRST.lock());
+            let minimized = items.is_empty() && (args.iter().any(|a| a == "--minimized") || settings.start_minimized);
+            #[cfg(desktop)]
+            app.manage(StartHidden(minimized));
+            engine.open_items(items);
             // Si la interfaz no llega a avisar de que está lista, se muestra la ventana igualmente.
             let e2 = engine.clone();
-            let minimized = args.iter().any(|a| a == "--minimized") || settings.start_minimized;
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_secs(6)).await;
                 if !minimized && !e2.ui_ready.load(std::sync::atomic::Ordering::SeqCst) {
@@ -457,6 +466,8 @@ pub fn run() {
 
     app.run(|app, event| match event {
         RunEvent::Exit => {
+            #[cfg(desktop)]
+            awake::release();
             if let Some(e) = app.try_state::<Arc<Engine>>() {
                 e.shutdown();
             }
@@ -471,9 +482,13 @@ pub fn run() {
                     Err(_) => u.to_string(),
                 })
                 .collect();
-            if let Some(e) = app.try_state::<Arc<Engine>>() {
-                e.show_main();
-                e.open_items(parse_args(&args, None));
+            let items = parse_args(&args, None);
+            match app.try_state::<Arc<Engine>>() {
+                Some(e) => {
+                    e.show_main();
+                    e.open_items(items);
+                }
+                None => OPEN_FIRST.lock().extend(items),
             }
         }
         // Clic en el icono del Dock con la ventana escondida en la bandeja.

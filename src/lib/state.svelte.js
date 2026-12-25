@@ -178,6 +178,8 @@ async function resumed() {
   try {
     const r = await invoke('app_resumed');
     ui.storage = r.storage;
+    // Un archivo de la nube tarda en llegar.
+    if (r.more) setTimeout(resumed, 800);
     // Si hay PCs emparejados, se pregunta si descargarlo aquí o en uno de ellos.
     routeShared([...r.files.map((value) => ({ kind: 'file', value })), ...r.urls.map((value) => ({ kind: 'url', value }))]);
     // Cada enlace se ofrece una sola vez, aunque siga en el portapapeles.

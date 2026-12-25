@@ -1,6 +1,7 @@
 {
   "api.bindFailed": "API konnte auf Port {port} nicht gestartet werden: {error}",
   "api.portInUse": "Port {port} ist bereits belegt: Wähle einen anderen für die API",
+  "awake.why": "Es laufen Downloads",
   "cli.added": "Hinzugefügt: {name}",
   "cli.ambiguous": "„{id}“ passt zu mehreren Downloads: gib mehr Zeichen der ID ein.",
   "cli.badConfig": "{path} kann nicht gelesen werden: {error}",

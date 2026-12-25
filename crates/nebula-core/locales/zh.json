@@ -1,6 +1,7 @@
 {
   "api.bindFailed": "无法在端口 {port} 上启动 API：{error}",
   "api.portInUse": "端口 {port} 已被占用：请为 API 选择其他端口",
+  "awake.why": "正在下载",
   "cli.added": "已添加:{name}",
   "cli.ambiguous": "“{id}”匹配多个下载:请输入更多 id 字符。",
   "cli.badConfig": "无法读取 {path}:{error}",

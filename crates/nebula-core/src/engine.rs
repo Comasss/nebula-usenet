@@ -1554,6 +1554,8 @@ impl Engine {
         }
         let e = self.clone();
         crate::rt::spawn(async move { e.sampler().await });
+        let e = self.clone();
+        crate::rt::handle().spawn_blocking(move || e.sweep_received());
         crate::api::restart(self);
         crate::remote::restart(self);
         linfo!("{}", t!("log.started", version = env!("CARGO_PKG_VERSION")));
@@ -3510,7 +3512,9 @@ impl Engine {
                 } else {
                     format!("Nebula — {}", t!("tray.queued", n = active))
                 };
-                self.platform.queue_status(self.busy(), tip);
+                let busy = self.busy();
+                self.platform.queue_status(busy, tip);
+                self.platform.keep_awake(busy > 0 && self.settings.read().keep_awake);
                 // Puede cerrar archivos en una carpeta de red que no contesta.
                 if sweeping.as_ref().is_none_or(|t| t.is_finished()) {
                     let e = self.clone();

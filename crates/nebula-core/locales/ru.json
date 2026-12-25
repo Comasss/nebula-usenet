@@ -1,6 +1,7 @@
 {
   "api.bindFailed": "Не удалось запустить API на порту {port}: {error}",
   "api.portInUse": "Порт {port} уже занят: выберите другой для API",
+  "awake.why": "Идёт загрузка",
   "cli.added": "Добавлено: {name}",
   "cli.ambiguous": "«{id}» подходит к нескольким загрузкам: введите больше символов id.",
   "cli.badConfig": "Не удаётся прочитать {path}: {error}",

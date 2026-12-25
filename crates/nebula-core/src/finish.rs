@@ -559,6 +559,12 @@ async fn run_script(a: &FinishAction, ev: &Event) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         cmd.current_dir(dir);
     }
+    for (k, v) in crate::sys::outside_env() {
+        match v {
+            Some(v) => cmd.env(k, v),
+            None => cmd.env_remove(k),
+        };
+    }
     cmd.envs(script_env(ev))
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())

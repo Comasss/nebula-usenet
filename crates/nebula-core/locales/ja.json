@@ -1,6 +1,7 @@
 {
   "api.bindFailed": "ポート {port} で API を開始できませんでした: {error}",
   "api.portInUse": "ポート {port} は使用中です。API には別のポートを選んでください",
+  "awake.why": "ダウンロード中です",
   "cli.added": "追加しました: {name}",
   "cli.ambiguous": "「{id}」は複数のダウンロードに一致します。id をもっと入力してください。",
   "cli.badConfig": "{path} を読み込めません: {error}",

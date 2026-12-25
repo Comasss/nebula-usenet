@@ -57,6 +57,7 @@ const settings = {
   notifyFailed: true,
   minimizeToTray: false,
   closeToTray: true,
+  keepAwake: true,
   startMinimized: false,
   startWithWindows: false,
   associateNzb: true,
@@ -307,7 +308,7 @@ mockIPC(
         return onHistory((x) => x !== h);
       }
       case 'reset_quota': return null;
-      case 'tools_status': return [{ tool: 'par2', path: '/usr/bin/par2', found: true }, { tool: '7zip', path: '7zz', found: false }];
+      case 'tools_status': return [{ tool: 'par2', path: '/usr/bin/par2', found: true }, { tool: '7z', path: '7zz', found: false }];
       case 'get_queue': return snapshot();
       case 'get_history': return structuredClone(history);
       case 'get_stats': return params.has('nostats') ? [] : stats;

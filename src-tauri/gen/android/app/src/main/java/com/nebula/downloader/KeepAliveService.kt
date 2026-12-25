@@ -34,6 +34,7 @@ class KeepAliveService : Service() {
     val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
     try {
       ServiceCompat.startForeground(this, NOTIFICATION_ID, build(this, text), type)
+      running = true
     } catch (e: Exception) {
       stopSelf()
       return START_NOT_STICKY
@@ -52,8 +53,9 @@ class KeepAliveService : Service() {
     }
     if (wifiLock == null) {
       val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+      // El de baja latencia solo cuenta con la app a la vista. Desde Android 14 no hay otro.
       @Suppress("DEPRECATION")
-      val mode = if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF
+      val mode = if (Build.VERSION.SDK_INT >= 34) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF
       wifiLock = wm.createWifiLock(mode, "nebula:downloads").apply {
         setReferenceCounted(false)
         acquire()
@@ -62,6 +64,7 @@ class KeepAliveService : Service() {
   }
 
   override fun onDestroy() {
+    running = false
     wakeLock?.let { if (it.isHeld) it.release() }
     wifiLock?.let { if (it.isHeld) it.release() }
     wakeLock = null
@@ -74,6 +77,11 @@ class KeepAliveService : Service() {
   }
 
   companion object {
+    /** Hay descargas en marcha y Android lo sabe. */
+    @Volatile
+    var running = false
+      private set
+
     const val CHANNEL_ID = "downloads"
     const val NOTIFICATION_ID = 1
     const val EXTRA_TEXT = "text"

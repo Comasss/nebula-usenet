@@ -13,7 +13,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
-import android.provider.OpenableColumns
 import android.provider.Settings
 import android.webkit.MimeTypeMap
 import android.view.HapticFeedbackConstants
@@ -84,88 +83,30 @@ private const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
     Permission(strings = [Manifest.permission.CAMERA], alias = "camera"),
   ]
 )
-class NebulaPlugin(private val activity: Activity) : Plugin(activity) {
-  private lateinit var scanner: QrScanner
-  private val pendingFiles = mutableListOf<String>()
-  private val pendingUrls = mutableListOf<String>()
+class NebulaPlugin(private val first: Activity) : Plugin(first) {
+  private var scanner: QrScanner? = null
   private var notificationId = 100
-  // La actividad puede recrearse; para lo que no necesita una ventana se usa la aplicación.
-  private val ctx: Context get() = activity.applicationContext
+  // La ventana puede cerrarse y volver a abrirse con Nebula en marcha (MainActivity). Para lo que no
+  // necesita una se usa la aplicación.
+  private val activity: Activity get() = MainActivity.current ?: first
+  private val ctx: Context get() = first.applicationContext
 
   override fun load(webView: WebView) {
-    scanner = QrScanner(activity, webView)
     KeepAliveService.channels(ctx)
-    takeIntent(activity.intent)
-  }
-
-  override fun onNewIntent(intent: Intent) {
-    takeIntent(intent)
-  }
-
-  /** .nzb abiertos con Nebula o compartidos con ella (archivos o enlaces). */
-  private fun takeIntent(intent: Intent?) {
-    if (intent == null) return
-    val uris = mutableListOf<Uri>()
-    when (intent.action) {
-      Intent.ACTION_VIEW -> intent.data?.let { uris.add(it) }
-      Intent.ACTION_SEND -> {
-        @Suppress("DEPRECATION")
-        (intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))?.let { uris.add(it) }
-        intent.getStringExtra(Intent.EXTRA_TEXT)?.let { text ->
-          Regex("https?://\\S+").findAll(text).forEach { pendingUrls.add(it.value) }
-        }
-      }
-      Intent.ACTION_SEND_MULTIPLE -> {
-        @Suppress("DEPRECATION")
-        intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.let { uris.addAll(it) }
-      }
-      else -> return
-    }
-    for (uri in uris) {
-      if (uri.scheme == "http" || uri.scheme == "https") {
-        pendingUrls.add(uri.toString())
-        continue
-      }
-      copyIn(uri)?.let { pendingFiles.add(it) }
-    }
-    // Que no se vuelva a procesar al recrear la actividad.
-    intent.action = Intent.ACTION_MAIN
-  }
-
-  private fun copyIn(uri: Uri): String? {
-    return try {
-      var name = "nebula.nzb"
-      if (uri.scheme == "content") {
-        ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-          if (c.moveToFirst() && !c.isNull(0)) name = c.getString(0)
-        }
-      } else {
-        uri.lastPathSegment?.let { name = it.substringAfterLast('/') }
-      }
-      name = name.replace(Regex("[\\\\/:*?\"<>|]"), "_")
-      val dir = File(ctx.filesDir, "incoming").apply { mkdirs() }
-      val out = File(dir, name)
-      ctx.contentResolver.openInputStream(uri)?.use { input ->
-        out.outputStream().use { input.copyTo(it) }
-      } ?: return null
-      out.absolutePath
-    } catch (e: Exception) {
-      null
-    }
   }
 
   @Command
   fun resume(invoke: Invoke) {
     val args = invoke.parseArgs(ResumeArgs::class.java)
     val res = JSObject()
+    val inbox = Inbox.collect()
     val files = JSArray()
-    pendingFiles.forEach { files.put(it) }
-    pendingFiles.clear()
+    inbox.files.forEach { files.put(it) }
     val urls = JSArray()
-    pendingUrls.forEach { urls.put(it) }
-    pendingUrls.clear()
+    inbox.urls.forEach { urls.put(it) }
     res.put("files", files)
     res.put("urls", urls)
+    res.put("more", inbox.more)
     var clip = ""
     if (args.clipboard) {
       try {
@@ -430,14 +371,18 @@ class NebulaPlugin(private val activity: Activity) : Plugin(activity) {
   /** Lee un QR con la cámara. Contesta con su texto (`content`), o sin nada si se cancela con `cancelScan`. */
   @Command
   fun scanQr(invoke: Invoke) {
-    scanner.start { text, error ->
-      if (error != null) invoke.reject(error.message ?: "scanQr") else invoke.resolve(JSObject().put("content", text))
+    scanner?.cancel()
+    val web = MainActivity.webView ?: return invoke.reject("No window")
+    scanner = QrScanner(activity, web).also {
+      it.start { text, error ->
+        if (error != null) invoke.reject(error.message ?: "scanQr") else invoke.resolve(JSObject().put("content", text))
+      }
     }
   }
 
   @Command
   fun cancelScan(invoke: Invoke) {
-    scanner.cancel()
+    scanner?.cancel()
     invoke.resolve()
   }
 

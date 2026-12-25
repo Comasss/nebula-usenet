@@ -64,6 +64,7 @@ const LOCAL_KEYS: &[&str] = &[
     "closeToTray",
     "startMinimized",
     "startWithWindows",
+    "keepAwake",
     "associateNzb",
     "clipboardShowWindow",
     "haptics",

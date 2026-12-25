@@ -10,7 +10,7 @@ use std::sync::Arc;
 use tauri::{AppHandle, Manager};
 
 #[cfg(windows)]
-pub use crate::winint::{open_path, refresh_registrations, register_app_identity, reveal_path};
+pub use crate::winint::{open_path, open_url, refresh_registrations, register_app_identity, reveal_path};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use crate::unixint::{open_path, open_url, refresh_registrations, reveal_path};
 
@@ -63,6 +63,11 @@ impl Platform for TauriPlatform {
         let _ = (active, text);
     }
 
+    #[cfg(desktop)]
+    fn keep_awake(&self, on: bool) {
+        crate::awake::set(on);
+    }
+
     fn tray_paused(&self, paused: bool) {
         crate::update_tray_pause(&self.app, paused);
     }
@@ -93,6 +98,8 @@ impl Platform for TauriPlatform {
     }
 
     fn power_action(&self, mode: &str) -> Result<(), String> {
+        #[cfg(desktop)]
+        crate::awake::release();
         #[cfg(windows)]
         return crate::winint::power_action(mode);
         #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -187,13 +194,11 @@ pub fn reveal_path(path: &str) -> Result<(), String> {
     }
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn open_url(url: &str) -> Result<(), String> {
-    #[cfg(windows)]
-    return std::process::Command::new("explorer").arg(url).spawn().map(|_| ()).map_err(|e| e.to_string());
     #[cfg(target_os = "android")]
     return crate::android::open_url(url);
-    #[cfg(not(any(windows, target_os = "android")))]
+    #[cfg(not(target_os = "android"))]
     std::process::Command::new("xdg-open").arg(url).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 

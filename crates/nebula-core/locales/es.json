@@ -1,6 +1,7 @@
 {
   "api.bindFailed": "No se pudo abrir la API en el puerto {port}: {error}",
   "api.portInUse": "El puerto {port} ya está en uso: elige otro para la API",
+  "awake.why": "Hay descargas en marcha",
   "cli.added": "Añadido: {name}",
   "cli.ambiguous": "«{id}» coincide con varias descargas: escribe más caracteres del id.",
   "cli.badConfig": "No se puede leer {path}: {error}",

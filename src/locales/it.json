@@ -489,6 +489,8 @@
     "clipboardShowDesc": "Se Nebula è nell'area di notifica, si apre automaticamente. Altrimenti mostra una notifica.",
     "closeToTray": "Chiudi nell'area di notifica",
     "closeToTrayDesc": "Chiudere la finestra non interrompe i download. Per uscire usa il menu dell'icona nell'area di notifica.",
+    "keepAwake": "Non far sospendere il computer durante i download",
+    "keepAwakeDesc": "Lo schermo può comunque spegnersi. Alla fine torna a sospendersi come sempre.",
     "confirmDelete": "Chiedi conferma prima di rimuovere",
     "dataDir": "Dati e configurazione",
     "debridConns": "Connessioni per il download dal debrid",

@@ -242,7 +242,8 @@ pub fn cleanup(data: &Path) {
     }
     #[cfg(windows)]
     if let Ok(exe) = std::env::current_exe() {
-        let _ = std::fs::remove_file(old_exe(&exe));
+        let _ = std::fs::remove_file(beside(&exe, ".old"));
+        let _ = std::fs::remove_file(beside(&exe, ".new"));
     }
 }
 
@@ -447,11 +448,36 @@ pub async fn install(app: &AppHandle) -> Result<InstallResult, String> {
     }
 }
 
-#[cfg(windows)]
-fn old_exe(exe: &Path) -> PathBuf {
+/// `<ejecutable>.old` o `.new`.
+#[cfg(any(windows, test))]
+fn beside(exe: &Path, suffix: &str) -> PathBuf {
     let mut s = exe.as_os_str().to_owned();
-    s.push(".old");
+    s.push(suffix);
     PathBuf::from(s)
+}
+
+/// Pone `file` en el sitio de `exe`, y este en `.old`. La copia, que es lo que tarda y puede quedarse a medias
+/// (sin espacio, un corte de luz), se hace al lado y antes de tocar el que hay.
+#[cfg(any(windows, test))]
+fn replace_exe(file: &Path, exe: &Path) -> std::io::Result<()> {
+    let (old, new) = (beside(exe, ".old"), beside(exe, ".new"));
+    let _ = std::fs::remove_file(&old);
+    let copied = std::fs::copy(file, &new).and_then(|n| {
+        std::fs::File::options().write(true).open(&new)?.sync_all()?;
+        match n == file.metadata()?.len() {
+            true => Ok(()),
+            false => Err(std::io::ErrorKind::UnexpectedEof.into()),
+        }
+    });
+    let swapped = copied.and_then(|_| std::fs::rename(exe, &old)).and_then(|_| {
+        std::fs::rename(&new, exe).inspect_err(|_| {
+            let _ = std::fs::rename(&old, exe);
+        })
+    });
+    if swapped.is_err() {
+        let _ = std::fs::remove_file(&new);
+    }
+    swapped
 }
 
 /// Instalador NSIS de Tauri: /S sin ventanas, /R vuelve a abrir Nebula al terminar y /UPDATE
@@ -471,13 +497,7 @@ fn run_installer(file: &Path) -> Result<(), String> {
 #[cfg(windows)]
 fn swap_portable(file: &Path) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| t!("update.launchFailed", error = e))?;
-    let old = old_exe(&exe);
-    let _ = std::fs::remove_file(&old);
-    std::fs::rename(&exe, &old).map_err(|e| t!("update.replaceFailed", error = e))?;
-    if let Err(e) = std::fs::copy(file, &exe) {
-        let _ = std::fs::rename(&old, &exe);
-        return Err(t!("update.replaceFailed", error = e));
-    }
+    replace_exe(file, &exe).map_err(|e| t!("update.replaceFailed", error = e))?;
     let _ = std::fs::remove_file(file);
     std::process::Command::new(&exe)
         .arg(format!("--after-update={}", std::process::id()))
@@ -591,6 +611,23 @@ mod tests {
         assert_eq!(sum_for(&text, "Nebula_1.6.0_android_arm64.apk"), Some("b".repeat(64)));
         assert_eq!(sum_for(&text, "otro.exe"), None);
         assert_eq!(to_hex(&[0, 15, 255]), "000fff");
+    }
+
+    #[test]
+    fn portable_exe_is_replaced_whole_or_not_at_all() {
+        let dir = std::env::temp_dir().join(format!("nebula-portable-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (exe, new) = (dir.join("Nebula.exe"), dir.join("bajado.exe"));
+        std::fs::write(&exe, "vieja").unwrap();
+        // Sin lo descargado, la de siempre sigue en su sitio.
+        assert!(replace_exe(&new, &exe).is_err());
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "vieja");
+        std::fs::write(&new, "nueva").unwrap();
+        replace_exe(&new, &exe).unwrap();
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "nueva");
+        assert_eq!(std::fs::read_to_string(beside(&exe, ".old")).unwrap(), "vieja");
+        assert!(!beside(&exe, ".new").exists());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     fn pending(version: &str, asset: &str) -> Pending {

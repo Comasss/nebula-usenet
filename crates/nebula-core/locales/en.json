@@ -1,6 +1,7 @@
 {
   "api.bindFailed": "Couldn't start the API on port {port}: {error}",
   "api.portInUse": "Port {port} is already in use: choose another one for the API",
+  "awake.why": "Downloads in progress",
   "cli.added": "Added: {name}",
   "cli.ambiguous": "\"{id}\" matches several downloads: type more of the id.",
   "cli.badConfig": "Can't read {path}: {error}",

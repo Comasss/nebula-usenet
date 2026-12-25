@@ -1,6 +1,7 @@
 {
   "api.bindFailed": "Impossibile avviare l'API sulla porta {port}: {error}",
   "api.portInUse": "La porta {port} è già in uso: scegline un'altra per l'API",
+  "awake.why": "Ci sono download in corso",
   "cli.added": "Aggiunto: {name}",
   "cli.ambiguous": "«{id}» corrisponde a più download: scrivi più caratteri dell'id.",
   "cli.badConfig": "Impossibile leggere {path}: {error}",

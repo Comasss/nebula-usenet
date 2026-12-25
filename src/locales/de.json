@@ -489,6 +489,8 @@
     "clipboardShowDesc": "Befindet sich Nebula im Infobereich, öffnet sich das Fenster automatisch. Andernfalls wird eine Benachrichtigung angezeigt.",
     "closeToTray": "In den Infobereich schließen",
     "closeToTrayDesc": "Das Schließen des Fensters stoppt die Downloads nicht. Zum Beenden das Menü des Symbols im Infobereich verwenden.",
+    "keepAwake": "Computer beim Herunterladen wach halten",
+    "keepAwakeDesc": "Der Bildschirm darf trotzdem ausgehen. Danach geht er wie gewohnt in den Energiesparmodus.",
     "confirmDelete": "Vor dem Entfernen bestätigen",
     "dataDir": "Daten und Konfiguration",
     "debridConns": "Verbindungen für Debrid-Downloads",

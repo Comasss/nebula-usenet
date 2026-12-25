@@ -489,6 +489,8 @@
     "clipboardShowDesc": "Si Nebula está en la bandeja, se abre automáticamente. Si no, muestra una notificación.",
     "closeToTray": "Cerrar a la bandeja del sistema",
     "closeToTrayDesc": "Cerrar la ventana no detiene las descargas. Para salir usa el menú del icono de la bandeja.",
+    "keepAwake": "No dejar que el equipo se suspenda mientras descarga",
+    "keepAwakeDesc": "La pantalla sí se puede apagar. Al acabar, vuelve a dormirse como siempre.",
     "confirmDelete": "Confirmar antes de eliminar",
     "dataDir": "Datos y configuración",
     "debridConns": "Conexiones al bajar de debrid",

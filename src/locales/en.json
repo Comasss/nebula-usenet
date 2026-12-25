@@ -489,6 +489,8 @@
     "clipboardShowDesc": "If Nebula is in the tray, it opens automatically. Otherwise, a notification is shown.",
     "closeToTray": "Close to system tray",
     "closeToTrayDesc": "Closing the window doesn't stop downloads. To quit, use the tray icon menu.",
+    "keepAwake": "Keep the computer awake while downloading",
+    "keepAwakeDesc": "The screen can still turn off. When the downloads finish, it goes to sleep as usual.",
     "confirmDelete": "Confirm before removing",
     "dataDir": "Data and settings",
     "debridConns": "Connections for debrid downloads",

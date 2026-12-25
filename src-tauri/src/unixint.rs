@@ -6,6 +6,7 @@
 //! `winint.rs`.
 use crate::engine::{Engine, OpenItem};
 use std::path::PathBuf;
+use std::process::Command;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
@@ -23,6 +24,24 @@ fn launcher() -> Result<PathBuf, String> {
         return Ok(PathBuf::from(p));
     }
     std::env::current_exe().map_err(|e| e.to_string())
+}
+
+/// Para lanzar programas del sistema desde la AppImage (ver `outside_env`).
+pub fn outside(cmd: &mut Command) -> &mut Command {
+    for (k, v) in nebula_core::sys::outside_env() {
+        match v {
+            Some(v) => cmd.env(k, v),
+            None => cmd.env_remove(k),
+        };
+    }
+    cmd
+}
+
+/// Lanza algo que sigue por su cuenta. Se espera a que acabe en otro hilo: si no, queda como proceso zombi.
+fn launch(cmd: &mut Command) -> Result<(), String> {
+    let mut child = outside(cmd).spawn().map_err(|e| e.to_string())?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
 }
 
 fn home() -> Result<PathBuf, String> {
@@ -105,19 +124,13 @@ pub fn set_autostart(enable: bool) -> Result<(), String> {
 #[cfg(target_os = "linux")]
 pub fn set_association(enable: bool) -> Result<(), String> {
     let data = data_dir()?;
-    let desktop = data.join("applications").join("nebula-nzb.desktop");
+    let desktop = desktop_file()?;
     if !enable {
         let _ = std::fs::remove_file(&desktop);
-        let _ = std::process::Command::new("update-desktop-database").arg(data.join("applications")).status();
+        let _ = Command::new("update-desktop-database").arg(data.join("applications")).status();
         return Ok(());
     }
-    let exe = launcher()?;
-    let entry = format!(
-        "[Desktop Entry]\nType=Application\nName=Nebula\nComment=Usenet downloader\nExec={} %F\nIcon=nebula\nTerminal=false\nNoDisplay=true\nMimeType=application/x-nzb;\nCategories=Network;FileTransfer;\n",
-        desktop_quote(&exe)
-    );
-    std::fs::create_dir_all(desktop.parent().unwrap()).map_err(|e| e.to_string())?;
-    std::fs::write(&desktop, entry).map_err(|e| e.to_string())?;
+    write_desktop_file()?;
     let mime = data.join("mime").join("packages").join("nebula-nzb.xml");
     std::fs::create_dir_all(mime.parent().unwrap()).map_err(|e| e.to_string())?;
     std::fs::write(
@@ -133,9 +146,45 @@ pub fn set_association(enable: bool) -> Result<(), String> {
     )
     .map_err(|e| e.to_string())?;
     // Lo que falle aquí (herramientas que no están) no impide el resto.
-    let _ = std::process::Command::new("update-mime-database").arg(data.join("mime")).status();
-    let _ = std::process::Command::new("update-desktop-database").arg(data.join("applications")).status();
-    let _ = std::process::Command::new("xdg-mime").args(["default", "nebula-nzb.desktop", "application/x-nzb"]).status();
+    let _ = Command::new("update-mime-database").arg(data.join("mime")).status();
+    let _ = Command::new("update-desktop-database").arg(data.join("applications")).status();
+    let _ = Command::new("xdg-mime").args(["default", "nebula-nzb.desktop", "application/x-nzb"]).status();
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn desktop_file() -> Result<PathBuf, String> {
+    Ok(data_dir()?.join("applications").join("nebula-nzb.desktop"))
+}
+
+/// El .desktop con la ruta de este ejecutable.
+#[cfg(target_os = "linux")]
+fn write_desktop_file() -> Result<(), String> {
+    let desktop = desktop_file()?;
+    let exe = launcher()?;
+    let entry = format!(
+        "[Desktop Entry]\nType=Application\nName=Nebula\nComment=Usenet downloader\nExec={} %F\nIcon=nebula\nTerminal=false\nNoDisplay=true\nMimeType=application/x-nzb;\nCategories=Network;FileTransfer;\n",
+        desktop_quote(&exe)
+    );
+    if std::fs::read_to_string(&desktop).is_ok_and(|now| now == entry) {
+        return Ok(());
+    }
+    std::fs::create_dir_all(desktop.parent().unwrap()).map_err(|e| e.to_string())?;
+    std::fs::write(&desktop, entry).map_err(|e| e.to_string())
+}
+
+/// Al arrancar solo se corrige la ruta: si los .nzb se abren ahora con otro programa, se respeta.
+#[cfg(target_os = "linux")]
+fn refresh_association() -> Result<(), String> {
+    if desktop_file()?.exists() {
+        write_desktop_file()
+    } else {
+        set_association(true)
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn refresh_association() -> Result<(), String> {
     Ok(())
 }
 
@@ -148,7 +197,7 @@ pub fn set_association(_enable: bool) -> Result<(), String> {
 /// Al arrancar se vuelven a escribir, por si la AppImage o la app se han movido de sitio.
 pub fn refresh_registrations(associate: bool, autostart: bool) {
     if associate {
-        let _ = set_association(true);
+        let _ = refresh_association();
     }
     if autostart {
         let _ = set_autostart(true);
@@ -158,7 +207,7 @@ pub fn refresh_registrations(associate: bool, autostart: bool) {
 // ---- Apagar, suspender, hibernar ----
 
 fn run(cmd: &str, args: &[&str]) -> Result<(), String> {
-    let status = std::process::Command::new(cmd).args(args).status().map_err(|e| format!("{}: {}", cmd, e))?;
+    let status = outside(Command::new(cmd).args(args)).status().map_err(|e| format!("{}: {}", cmd, e))?;
     if status.success() {
         Ok(())
     } else {
@@ -192,13 +241,17 @@ const OPENER: &str = "open";
 const OPENER: &str = "xdg-open";
 
 pub fn open_path(path: &str) -> Result<(), String> {
-    std::process::Command::new(OPENER).arg(path).spawn().map(|_| ()).map_err(|e| e.to_string())
+    // Un archivo se enseña en su carpeta: abrirlo podría ser ejecutar lo que se ha descargado.
+    if std::path::Path::new(path).is_file() {
+        return reveal_path(path);
+    }
+    launch(Command::new(OPENER).arg(path))
 }
 
 pub fn reveal_path(path: &str) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     if std::path::Path::new(path).exists() {
-        return std::process::Command::new("open").args(["-R", path]).spawn().map(|_| ()).map_err(|e| e.to_string());
+        return launch(Command::new("open").args(["-R", path]));
     }
     let p = std::path::Path::new(path);
     match p.parent() {
@@ -208,7 +261,7 @@ pub fn reveal_path(path: &str) -> Result<(), String> {
 }
 
 pub fn open_url(url: &str) -> Result<(), String> {
-    open_path(url)
+    launch(Command::new(OPENER).arg(url))
 }
 
 // ---- Portapapeles ----
@@ -230,20 +283,24 @@ pub fn start_clipboard_monitor(app: tauri::AppHandle, engine: Arc<Engine>) {
                 };
                 if !enabled {
                     clip = None;
+                    first = true;
                     continue;
                 }
                 if clip.is_none() {
                     clip = arboard::Clipboard::new().ok();
                 }
-                let Some(text) = clip.as_mut().and_then(|c| c.get_text().ok()) else { continue };
+                let Some(c) = clip.as_mut() else { continue };
+                let text = c.get_text().ok();
+                // Lo que ya estaba al arrancar no cuenta, también si no había nada.
+                if std::mem::take(&mut first) {
+                    last = text.unwrap_or_default();
+                    continue;
+                }
+                let Some(text) = text else { continue };
                 if text == last {
                     continue;
                 }
                 last = text;
-                // Lo que ya estaba al arrancar no cuenta.
-                if std::mem::take(&mut first) {
-                    continue;
-                }
                 let urls: Vec<String> = crate::util::detect_nzb_urls(&last, &patterns).into_iter().filter(|u| !seen.contains(u)).collect();
                 if urls.is_empty() {
                     continue;

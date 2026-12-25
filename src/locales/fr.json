@@ -489,6 +489,8 @@
     "clipboardShowDesc": "Si Nebula est dans la zone de notification, la fenêtre s'ouvre automatiquement. Sinon, une notification s'affiche.",
     "closeToTray": "Fermer dans la zone de notification",
     "closeToTrayDesc": "Fermer la fenêtre n'arrête pas les téléchargements. Pour quitter, utilisez le menu de l'icône dans la zone de notification.",
+    "keepAwake": "Empêcher la mise en veille pendant les téléchargements",
+    "keepAwakeDesc": "L’écran peut quand même s’éteindre. Une fois terminés, il se met en veille comme d’habitude.",
     "confirmDelete": "Confirmer avant de supprimer",
     "dataDir": "Données et configuration",
     "debridConns": "Connexions pour le téléchargement debrid",

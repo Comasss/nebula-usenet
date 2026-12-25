@@ -68,6 +68,17 @@ export async function pickNzbFiles({ title, filterName } = {}) {
 export async function importNzbFiles(files) {
   const paths = [];
   for (const file of files) {
+    if (isAndroid) {
+      // En Android Tauri no pasa datos binarios: van en base64.
+      const url = await new Promise((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(r.result);
+        r.onerror = () => reject(r.error);
+        r.readAsDataURL(file);
+      });
+      paths.push(await invoke('import_nzb', { name: file.name, data: url.slice(url.indexOf(',') + 1) }));
+      continue;
+    }
     const data = new Uint8Array(await file.arrayBuffer());
     paths.push(await invoke('import_nzb', data, { headers: { 'x-name': encodeURIComponent(file.name) } }));
   }

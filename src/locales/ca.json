@@ -489,6 +489,8 @@
     "clipboardShowDesc": "Si Nebula és a la safata, s'obre automàticament. Si no, mostra una notificació.",
     "closeToTray": "Tanca a la safata del sistema",
     "closeToTrayDesc": "Tancar la finestra no atura les baixades. Per sortir, fes servir el menú de la icona de la safata.",
+    "keepAwake": "No deixar que l’ordinador se suspengui mentre baixa",
+    "keepAwakeDesc": "La pantalla sí que es pot apagar. En acabar, torna a adormir-se com sempre.",
     "confirmDelete": "Confirma abans d'eliminar",
     "dataDir": "Dades i configuració",
     "debridConns": "Connexions en baixar de debrid",

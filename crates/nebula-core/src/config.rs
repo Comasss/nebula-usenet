@@ -429,6 +429,8 @@ pub struct Settings {
     pub close_to_tray: bool,
     pub start_minimized: bool,
     pub start_with_windows: bool,
+    /// En el escritorio, no dejar que el equipo se suspenda solo mientras descarga.
+    pub keep_awake: bool,
     pub associate_nzb: bool,
     /// Ruta de par2 y de 7-Zip. Vacía = automática (la que trae Nebula o la del sistema).
     pub par2_path: String,
@@ -532,6 +534,7 @@ impl Default for Settings {
             notify_complete: true,
             notify_failed: true,
             minimize_to_tray: false,
+            keep_awake: true,
             close_to_tray: true,
             start_minimized: false,
             start_with_windows: false,

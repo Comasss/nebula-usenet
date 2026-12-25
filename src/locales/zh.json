@@ -471,6 +471,8 @@
     "clipboardShowDesc": "如果 Nebula 在托盘中，将自动打开；否则显示通知。",
     "closeToTray": "关闭时最小化到系统托盘",
     "closeToTrayDesc": "关闭窗口不会停止下载。要退出，请使用托盘图标的菜单。",
+    "keepAwake": "下载时不让电脑进入睡眠",
+    "keepAwakeDesc": "屏幕仍可关闭。下载完成后，电脑照常进入睡眠。",
     "confirmDelete": "删除前确认",
     "dataDir": "数据与配置",
     "debridConns": "从 debrid 下载的连接数",

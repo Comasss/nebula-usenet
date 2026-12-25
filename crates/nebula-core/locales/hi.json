@@ -1,6 +1,7 @@
 {
   "api.bindFailed": "पोर्ट {port} पर API शुरू नहीं हो सका: {error}",
   "api.portInUse": "पोर्ट {port} पहले से उपयोग में है: API के लिए दूसरा चुनें",
+  "awake.why": "डाउनलोड चल रहे हैं",
   "cli.added": "जोड़ा गया: {name}",
   "cli.ambiguous": "\"{id}\" कई डाउनलोड से मेल खाता है: id के और अक्षर लिखें।",
   "cli.badConfig": "{path} नहीं पढ़ा जा सका: {error}",

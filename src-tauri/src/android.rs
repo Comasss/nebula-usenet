@@ -98,6 +98,7 @@ struct Resume {
     files: Vec<String>,
     urls: Vec<String>,
     clipboard: String,
+    more: bool,
 }
 
 #[derive(Serialize, Default)]
@@ -111,12 +112,14 @@ pub struct ResumeInfo {
     pub clipboard: String,
     /// Si Nebula puede escribir en el almacenamiento compartido (Descargas…).
     pub storage: bool,
+    /// Aún se está copiando algún archivo: hay que volver a preguntar.
+    pub more: bool,
 }
 
 /// La app vuelve a primer plano: archivos pendientes, portapapeles y permiso de almacenamiento.
 pub async fn resume(read_clipboard: bool) -> ResumeInfo {
     let r: Resume = call("resume", json!({ "clipboard": read_clipboard })).await.unwrap_or_default();
-    ResumeInfo { files: r.files, urls: r.urls, clipboard: r.clipboard, storage: storage_access().await }
+    ResumeInfo { files: r.files, urls: r.urls, clipboard: r.clipboard, storage: storage_access().await, more: r.more }
 }
 
 #[derive(Default, Deserialize)]
