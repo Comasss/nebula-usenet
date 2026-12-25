@@ -9,11 +9,14 @@
 //!   clave compartida, las dos claves públicas y un número al azar de cada uno; el PC lo muestra y
 //!   pide aprobar, el móvil enseña el mismo código para comprobarlo. El móvil manda primero solo un
 //!   resumen de lo suyo y lo enseña cuando ya tiene lo del PC: así alguien en medio se la juega a
-//!   una entre un millón, en vez de poder probar claves hasta que los dos códigos coincidan. Al
-//!   aceptar, el PC genera un token y lo manda cifrado.
+//!   una entre un millón, en vez de poder probar claves hasta que los dos códigos coincidan. Por lo
+//!   mismo, tras unos cuantos intentos sin terminar el PC deja de admitirlos un rato. Al aceptar, el PC
+//!   genera un token y lo manda cifrado; el móvil no lo guarda hasta que se le dice que el código coincide.
 //! - Sesión: TCP con mensajes de longitud fija. Tras un saludo con nonces de los dos lados, todo va
 //!   cifrado con ChaCha20-Poly1305 y claves derivadas del token (una por sentido, nonce = contador).
 //!   El móvil pide cosas (`{"id", "op", "args"}`) y el PC empuja la cola y el historial en directo.
+//!   Lo que llega sin cifrar no se cree: un «no te conozco» puede venir de cualquiera de la red, así que
+//!   el móvil lo enseña, pero no borra nada.
 //! - El móvil solo puede ver la cola, el historial y las estadísticas, añadir NZB, pausar,
 //!   reanudar, mover y borrar trabajos y cambiar el límite de velocidad. Nada de ajustes.
 use crate::engine::{AddRequest, Engine};
@@ -24,15 +27,16 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
-use tokio::sync::{broadcast, mpsc, oneshot, watch, Notify};
+use tokio::sync::{broadcast, mpsc, oneshot, watch, Notify, Semaphore};
 use x25519_dalek::{PublicKey, StaticSecret};
 
 /// Puerto TCP por defecto y puerto UDP (fijo) de la sonda de descubrimiento.
@@ -52,6 +56,13 @@ const FIRST_WAIT: Duration = Duration::from_secs(180);
 /// Y para terminar cualquier otro.
 const MAX_UPLOAD: Duration = Duration::from_secs(15 * 60);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(6);
+/// Emparejamientos que pueden quedar sin terminar en ese tiempo antes de dejar de admitir más.
+const MAX_TRIES: usize = 5;
+const TRIES_WINDOW: Duration = Duration::from_secs(10 * 60);
+/// Conexiones que se atienden a la vez.
+const MAX_CONNS: usize = 64;
+/// Un PC que no contesta en este tiempo se ha dormido o no está.
+const SILENCE: Duration = Duration::from_secs(25);
 
 /// Lo que el móvil puede pedir. Todo lo demás se rechaza.
 const OPS: &[&str] = &[
@@ -143,11 +154,25 @@ struct Device {
 struct Pc {
     id: String,
     name: String,
+    /// La dirección con la que se emparejó. Puede ser una escrita a mano (la de Tailscale, por ejemplo),
+    /// y no se cambia.
     addr: String,
+    /// Otra en la que se le ha encontrado después en la red local.
+    seen: String,
     token: String,
     #[serde(skip)]
     locked: String,
     paired_at: u64,
+}
+
+impl Pc {
+    /// Dónde buscarlo: primero en la red local.
+    fn addresses(&self) -> Vec<String> {
+        let mut v = vec![self.seen.clone(), self.addr.clone()];
+        v.retain(|a| !a.is_empty());
+        v.dedup();
+        v
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -390,6 +415,17 @@ static ONLINE: LazyLock<Mutex<HashMap<String, usize>>> = LazyLock::new(|| Mutex:
 /// Emparejamientos esperando la respuesta del usuario en el PC.
 static PAIRING: LazyLock<Mutex<HashMap<String, oneshot::Sender<bool>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
+/// El historial para el móvil: sin las contraseñas de los archivos ni las rutas internas, que no usa.
+fn history_view(e: &Engine) -> Value {
+    let mut v = to_val(&e.history());
+    for h in v.as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) {
+        for k in ["password", "nzbPath", "workDir", "moving"] {
+            h.remove(k);
+        }
+    }
+    v
+}
+
 /// El motor avisa de cada cambio de la cola; solo se serializa si hay móviles conectados.
 pub fn publish_queue<T: Serialize>(snap: &T) {
     if EVENTS.receiver_count() == 0 {
@@ -467,6 +503,7 @@ pub fn restart(e: &Arc<Engine>) {
     crate::rt::spawn(async move {
         let mut ctl = SERVER.lock().await;
         let was_running = ctl.is_some();
+        TRIES.lock().clear();
         if let Some(stop) = ctl.take() {
             let _ = stop.send(true);
             // Deja que el puerto se libere antes de volver a abrirlo.
@@ -553,15 +590,20 @@ async fn answer_probes(sock: UdpSocket, port: u16, mut stop: watch::Receiver<boo
 }
 
 async fn accept_loop(e: Arc<Engine>, listener: TcpListener, mut stop: watch::Receiver<bool>) {
+    let free = Arc::new(Semaphore::new(MAX_CONNS));
     loop {
         tokio::select! {
             _ = stop.changed() => break,
             r = listener.accept() => match r {
                 Ok((sock, peer)) => {
+                    let Ok(place) = free.clone().try_acquire_owned() else { continue };
                     let _ = sock.set_nodelay(true);
                     let e = e.clone();
                     let stop = stop.clone();
-                    tokio::spawn(async move { serve_client(e, sock, peer, stop).await });
+                    tokio::spawn(async move {
+                        serve_client(e, sock, peer, stop).await;
+                        drop(place);
+                    });
                 }
                 Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
             }
@@ -607,6 +649,39 @@ impl Drop for PairSlot {
     }
 }
 
+/// Cuándo han quedado sin terminar los últimos emparejamientos.
+static TRIES: Mutex<VecDeque<Instant>> = Mutex::new(VecDeque::new());
+
+fn recent_tries() -> usize {
+    let mut t = TRIES.lock();
+    while t.front().is_some_and(|x| x.elapsed() > TRIES_WINDOW) {
+        t.pop_front();
+    }
+    t.len()
+}
+
+/// Un intento de emparejamiento. Cuenta como fallido si no se da por bueno.
+struct Try<'a> {
+    e: &'a Engine,
+    from: IpAddr,
+    good: bool,
+}
+
+impl Drop for Try<'_> {
+    fn drop(&mut self) {
+        if self.good {
+            return TRIES.lock().clear();
+        }
+        crate::lwarn!("{}", t!("log.remote.pairUnfinished", from = self.from));
+        TRIES.lock().push_back(Instant::now());
+        if recent_tries() == MAX_TRIES {
+            let msg = t!("remote.pairBlocked", from = self.from, minutes = TRIES_WINDOW.as_secs() / 60);
+            crate::lerror!("{}", msg);
+            self.e.toast("error", msg);
+        }
+    }
+}
+
 async fn serve_pair(e: &Arc<Engine>, mut sock: TcpStream, hello: &Value, peer: SocketAddr) {
     let device = hello["device"].as_str().unwrap_or("").trim().to_string();
     let name: String = hello["name"].as_str().unwrap_or("").trim().chars().take(60).collect();
@@ -620,10 +695,16 @@ async fn serve_pair(e: &Arc<Engine>, mut sock: TcpStream, hello: &Value, peer: S
         crate::lwarn!("{}", t!("log.remote.oldPhone", name = name));
         return;
     };
+    if recent_tries() >= MAX_TRIES {
+        let _ = write_json(&mut sock, &json!({ "t": "error", "code": "busy", "why": "blocked" })).await;
+        return;
+    }
     let Some((slot, answer)) = PairSlot::take() else {
         let _ = write_json(&mut sock, &json!({ "t": "error", "code": "busy" })).await;
         return;
     };
+    // Desde aquí el otro ya puede saber qué código saldría: irse ahora cuenta como un intento.
+    let mut attempt = Try { e, from: peer.ip(), good: false };
     let secret = StaticSecret::from(random32());
     let mine = Offer::new(&secret);
     let reply = json!({
@@ -667,7 +748,7 @@ async fn serve_pair(e: &Arc<Engine>, mut sock: TcpStream, hello: &Value, peer: S
         let mut g = STORE.lock();
         g.1.devices.retain(|d| d.id != device);
         g.1.devices.push(Device {
-            id: device,
+            id: device.clone(),
             name: name.clone(),
             token: b64().encode(token),
             locked: String::new(),
@@ -678,9 +759,39 @@ async fn serve_pair(e: &Arc<Engine>, mut sock: TcpStream, hello: &Value, peer: S
     save();
     let mut c = Cipher::new(&pair_box_key(&shared));
     let sealed = c.seal(&token);
-    let _ = write_json(&mut sock, &json!({ "t": "paired", "box": b64().encode(sealed) })).await;
+    let sent = write_json(&mut sock, &json!({ "t": "paired", "box": b64().encode(sealed) })).await.is_ok();
+    // El móvil dice si allí también han visto el mismo código (los de antes de la 1.13.3 no lo preguntan).
+    if hello["confirm"] == true {
+        let done = match tokio::time::timeout(PAIR_WAIT, read_json(&mut sock)).await {
+            Ok(Ok(v)) => v["t"] == "done",
+            _ => false,
+        };
+        if !sent || !done {
+            revoke(&device);
+            return;
+        }
+    }
+    attempt.good = true;
     crate::linfo!("{}", t!("log.remote.paired", name = name));
     emit_devices();
+}
+
+/// Si el móvil sigue emparejado, y con este token.
+fn still_paired(device: &str, token: &[u8; 32]) -> bool {
+    STORE.lock().1.devices.iter().any(|d| d.id == device && token_of(&d.token).as_ref() == Some(token))
+}
+
+/// El primer mensaje de una sesión, cuando aún no se sabe si quien habla tiene el token. Suele ser un ping;
+/// los móviles de antes de la 1.13.3 mandan a veces un NZB entero, y de esos se recibe uno cada vez.
+async fn read_first<R: AsyncRead + Unpin>(rd: &mut R) -> std::io::Result<Vec<u8>> {
+    static BIG: Semaphore = Semaphore::const_new(1);
+    let mut len = [0u8; 4];
+    rd.read_exact(&mut len).await?;
+    let _alone = match u32::from_be_bytes(len) as usize > MAX_HELLO {
+        true => BIG.acquire().await.ok(),
+        false => None,
+    };
+    read_frame(&mut std::io::Cursor::new(len).chain(rd), MAX_FRAME).await
 }
 
 struct OnlineGuard(String);
@@ -700,6 +811,8 @@ impl Drop for OnlineGuard {
 }
 
 async fn serve_session(e: Arc<Engine>, mut sock: TcpStream, hello: &Value, mut stop: watch::Receiver<bool>) {
+    // Antes de mirar si está emparejado: si se le quita entretanto, que el aviso no se pierda.
+    let mut events = EVENTS.subscribe();
     let device = hello["device"].as_str().unwrap_or("").to_string();
     let client_nonce = hello["nonce"].as_str().and_then(|n| b64().decode(n).ok()).unwrap_or_default();
     let found = {
@@ -732,11 +845,11 @@ async fn serve_session(e: Arc<Engine>, mut sock: TcpStream, hello: &Value, mut s
     let mut tx_cipher = Cipher::new(&s2c);
     let (mut rd, mut wr) = sock.into_split();
     // El primer mensaje del móvil demuestra que tiene el token: hasta entonces no se le manda nada.
-    let first = match tokio::time::timeout(FIRST_WAIT, read_frame(&mut rd, MAX_FRAME)).await {
+    let first = match tokio::time::timeout(FIRST_WAIT, read_first(&mut rd)).await {
         Ok(Ok(f)) => f,
         _ => return,
     };
-    let Some(first) = rx_cipher.open(&first) else { return };
+    let Some(first) = rx_cipher.open(&first).filter(|_| still_paired(&device, &token)) else { return };
 
     {
         let mut g = STORE.lock();
@@ -773,14 +886,16 @@ async fn serve_session(e: Arc<Engine>, mut sock: TcpStream, hello: &Value, mut s
             }
         }
     });
-    let mut events = EVENTS.subscribe();
     let mut check = tokio::time::interval(Duration::from_secs(5));
+    let phone = Phone { id: device.clone(), name: dev_name, token };
     // Estado inicial: la cola y el historial.
     let _ = out_tx.send(format!("{{\"ev\":\"queue\",\"data\":{}}}", serde_json::to_string(&e.snapshot()).unwrap_or_default())).await;
-    let _ = out_tx.send(json!({ "ev": "history", "data": e.history() }).to_string()).await;
-    spawn_request(&e, &dev_name, first, &out_tx);
+    let _ = out_tx.send(json!({ "ev": "history", "data": history_view(&e) }).to_string()).await;
+    spawn_request(&e, &phone, first, &out_tx);
 
     loop {
+        // Se le ha quitado: a mitad de un aviso perdido, o emparejado otra vez con otro token.
+        let mut gone = false;
         tokio::select! {
             _ = stop.changed() => break,
             ev = events.recv() => match ev {
@@ -789,20 +904,19 @@ async fn serve_session(e: Arc<Engine>, mut sock: TcpStream, hello: &Value, mut s
                     let _ = out_tx.try_send(format!("{{\"ev\":\"queue\",\"data\":{}}}", s));
                 }
                 Ok(Event::History) => {
-                    let _ = out_tx.send(json!({ "ev": "history", "data": e.history() }).to_string()).await;
+                    let _ = out_tx.send(json!({ "ev": "history", "data": history_view(&e) }).to_string()).await;
                 }
-                Ok(Event::Revoked(id)) if id == device => {
-                    let _ = out_tx.send(json!({ "ev": "revoked" }).to_string()).await;
-                    break;
+                Ok(Event::Revoked(id)) => gone = id == device,
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    gone = !still_paired(&device, &token);
+                    let _ = out_tx.send(json!({ "ev": "history", "data": history_view(&e) }).to_string()).await;
                 }
-                Ok(_) => {}
-                Err(broadcast::error::RecvError::Lagged(_)) => {}
                 Err(broadcast::error::RecvError::Closed) => break,
             },
             f = frames.recv() => {
                 let Some(f) = f else { break };
                 let Some(plain) = rx_cipher.open(&f) else { break };
-                spawn_request(&e, &dev_name, plain, &out_tx);
+                spawn_request(&e, &phone, plain, &out_tx);
             }
             _ = check.tick() => {
                 // Si no se le manda nada, el móvil hace un ping cada pocos segundos: tanto silencio
@@ -810,7 +924,12 @@ async fn serve_session(e: Arc<Engine>, mut sock: TcpStream, hello: &Value, mut s
                 if alive.lock().elapsed() > QUIET {
                     break;
                 }
+                gone = !still_paired(&device, &token);
             }
+        }
+        if gone {
+            let _ = out_tx.send(json!({ "ev": "revoked" }).to_string()).await;
+            break;
         }
     }
     reader.abort();
@@ -818,15 +937,27 @@ async fn serve_session(e: Arc<Engine>, mut sock: TcpStream, hello: &Value, mut s
     let _ = tokio::time::timeout(Duration::from_secs(2), writer).await;
 }
 
-fn spawn_request(e: &Arc<Engine>, dev_name: &str, plain: Vec<u8>, out: &mpsc::Sender<String>) {
+/// El móvil de una sesión.
+#[derive(Clone)]
+struct Phone {
+    id: String,
+    name: String,
+    token: [u8; 32],
+}
+
+fn spawn_request(e: &Arc<Engine>, phone: &Phone, plain: Vec<u8>, out: &mpsc::Sender<String>) {
     let e = e.clone();
     let out = out.clone();
-    let dev_name = dev_name.to_string();
+    let phone = phone.clone();
     tokio::spawn(async move {
+        // Puede que se le haya quitado justo antes de llegar esto.
+        if !still_paired(&phone.id, &phone.token) {
+            return;
+        }
         let Ok(req) = serde_json::from_slice::<Value>(&plain) else { return };
         let id = req["id"].clone();
         let op = req["op"].as_str().unwrap_or("").to_string();
-        let res = handle_op(&e, &dev_name, &op, &req["args"]).await;
+        let res = handle_op(&e, &phone.name, &op, &req["args"]).await;
         let msg = match res {
             Ok(v) => json!({ "id": id, "ok": v }),
             Err(err) => json!({ "id": id, "err": err }),
@@ -847,7 +978,7 @@ async fn handle_op(e: &Arc<Engine>, dev_name: &str, op: &str, a: &Value) -> Resu
     match op {
         "ping" => Ok(json!("pong")),
         "get_queue" => Ok(to_val(&e.snapshot())),
-        "get_history" => Ok(to_val(&e.history())),
+        "get_history" => Ok(history_view(e)),
         "get_stats" => Ok(to_val(&e.stats())),
         "get_indexer_stats" => Ok(to_val(&e.indexer_stats())),
         "get_job_files" => Ok(to_val(&e.job_files(arg_str(a, "id")))),
@@ -1118,21 +1249,32 @@ fn server_error(v: &Value, pc: &str) -> String {
     match v["code"].as_str() {
         Some("unauthorized") => t!("remote.unauthorized", name = pc),
         Some("rejected") => t!("remote.rejected"),
+        Some("busy") if v["why"] == "blocked" => t!("remote.blocked"),
         Some("busy") => t!("remote.busy"),
         _ => t!("remote.protocol"),
     }
 }
 
-static PAIR_CANCEL: LazyLock<Notify> = LazyLock::new(Notify::new);
+/// Lo que contesta el usuario del móvil sobre el código: `None` mientras no diga nada.
+static PAIR_ANSWER: LazyLock<watch::Sender<Option<bool>>> = LazyLock::new(|| watch::Sender::new(None));
 
 pub fn cancel_pairing() {
-    PAIR_CANCEL.notify_waiters();
+    PAIR_ANSWER.send_replace(Some(false));
 }
 
-/// Empareja este móvil con el PC de `addr`. Mientras se espera la aprobación, emite
-/// `remote-pair-code` con el código que debe salir también en el PC.
+/// El usuario del móvil dice que el código es el mismo que sale en el PC.
+pub fn confirm_pairing() {
+    PAIR_ANSWER.send_replace(Some(true));
+}
+
+/// Empareja este móvil con el PC de `addr`. Mientras se espera la aprobación, emite `remote-pair-code`
+/// con el código que debe salir también en el PC, y otra vez con `accepted` cuando allí lo aprueban. No se
+/// da por bueno hasta que aquí se diga que coincide (`confirm_pairing`): si no, cualquier equipo que
+/// contestara en esa dirección se haría pasar por el PC.
 pub async fn pair(addr: &str, name: &str) -> Result<PcView, String> {
     let addr = normalize_addr(addr)?;
+    PAIR_ANSWER.send_replace(None);
+    let mut answer = PAIR_ANSWER.subscribe();
     let mut sock = dial(&addr).await?;
     let secret = StaticSecret::from(random32());
     let mine = Offer::new(&secret);
@@ -1143,6 +1285,7 @@ pub async fn pair(addr: &str, name: &str) -> Result<PcView, String> {
         "device": my_id(),
         "name": name,
         "commit": b64().encode(mine.commit()),
+        "confirm": true,
     });
     write_json(&mut sock, &hello).await.map_err(|_| t!("remote.unreachable", address = addr))?;
     let reply = tokio::time::timeout(Duration::from_secs(10), read_json(&mut sock))
@@ -1164,10 +1307,11 @@ pub async fn pair(addr: &str, name: &str) -> Result<PcView, String> {
     }
     let shared = *secret.diffie_hellman(&PublicKey::from(theirs.key)).as_bytes();
     let code = pair_code(&shared, &mine, &theirs);
-    crate::bus::emit(crate::bus::Event::RemotePairCode(json!({ "code": code, "name": pc_name })));
+    let tell = |accepted: bool| crate::bus::emit(crate::bus::Event::RemotePairCode(json!({ "code": code, "name": pc_name, "accepted": accepted })));
+    tell(false);
     let done = tokio::select! {
         r = tokio::time::timeout(PAIR_WAIT + Duration::from_secs(10), read_json(&mut sock)) => r,
-        _ = PAIR_CANCEL.notified() => return Err(t!("remote.cancelled")),
+        _ = answer.wait_for(|a| *a == Some(false)) => return Err(t!("remote.cancelled")),
     };
     let done = match done {
         Ok(Ok(v)) => v,
@@ -1179,7 +1323,17 @@ pub async fn pair(addr: &str, name: &str) -> Result<PcView, String> {
     }
     let sealed = done["box"].as_str().and_then(|s| b64().decode(s).ok()).ok_or_else(|| t!("remote.protocol"))?;
     let token = Cipher::new(&pair_box_key(&shared)).open(&sealed).ok_or_else(|| t!("remote.protocol"))?;
-    let pc = Pc { id: pc_id, name: pc_name, addr, token: b64().encode(token), locked: String::new(), paired_at: crate::util::now_secs() };
+    // En el PC ya lo han aceptado: falta que aquí digan que el código es el mismo.
+    if answer.borrow().is_none() {
+        tell(true);
+    }
+    let same = tokio::time::timeout(PAIR_WAIT, answer.wait_for(Option::is_some)).await.ok().and_then(Result::ok).and_then(|a| *a);
+    if same != Some(true) {
+        let _ = write_json(&mut sock, &json!({ "t": "no" })).await;
+        return Err(t!("remote.cancelled"));
+    }
+    let _ = write_json(&mut sock, &json!({ "t": "done" })).await;
+    let pc = Pc { id: pc_id, name: pc_name, addr, seen: String::new(), token: b64().encode(token), locked: String::new(), paired_at: crate::util::now_secs() };
     {
         let mut g = STORE.lock();
         g.1.pcs.retain(|p| p.id != pc.id);
@@ -1198,13 +1352,37 @@ struct Conn {
 }
 
 enum DialError {
+    /// Dice que no nos conoce. No va cifrado, así que puede no ser él.
     Unauthorized(String),
     Other(String),
 }
 
+/// Conecta con el PC en cualquiera de sus direcciones: la segunda se prueba enseguida si la primera no
+/// contesta, y gana la que demuestre antes que es él.
 async fn connect_auth(pc: &Pc) -> Result<Conn, DialError> {
+    let mut tries = tokio::task::JoinSet::new();
+    for (i, addr) in pc.addresses().into_iter().enumerate() {
+        let pc = pc.clone();
+        tries.spawn(async move {
+            tokio::time::sleep(Duration::from_millis(700) * i as u32).await;
+            connect_at(&pc, &addr).await
+        });
+    }
+    let mut worst = DialError::Other(t!("remote.offline", name = pc.name));
+    while let Some(r) = tries.join_next().await {
+        match r {
+            Ok(Ok(conn)) => return Ok(conn),
+            Ok(Err(e @ DialError::Unauthorized(_))) => worst = e,
+            Ok(Err(e)) if !matches!(worst, DialError::Unauthorized(_)) => worst = e,
+            _ => {}
+        }
+    }
+    Err(worst)
+}
+
+async fn connect_at(pc: &Pc, addr: &str) -> Result<Conn, DialError> {
     let token = token_of(&pc.token).ok_or_else(|| DialError::Other(t!("remote.unauthorized", name = pc.name)))?;
-    let mut sock = dial(&pc.addr).await.map_err(DialError::Other)?;
+    let mut sock = dial(addr).await.map_err(DialError::Other)?;
     let client_nonce: [u8; 16] = random32()[..16].try_into().unwrap_or_default();
     let hello = json!({ "t": "hello", "v": PROTOCOL, "mode": "auth", "device": my_id(), "nonce": b64().encode(client_nonce) });
     let offline = || DialError::Other(t!("remote.offline", name = pc.name));
@@ -1233,7 +1411,8 @@ async fn connect_auth(pc: &Pc) -> Result<Conn, DialError> {
 struct Out {
     queue: mpsc::Sender<String>,
     task: tokio::task::JoinHandle<()>,
-    /// Última vez que salió algo.
+    /// Última vez que salió un trozo de algo grande. Los pings no cuentan: el sistema se los queda aunque al
+    /// otro lado ya no haya nadie.
     last: Arc<Mutex<Instant>>,
 }
 
@@ -1245,7 +1424,13 @@ impl Out {
         let task = tokio::spawn(async move {
             while let Some(m) = msgs.recv().await {
                 let sealed = tx.seal(m.as_bytes());
-                if write_frame_with(&mut wr, &sealed, || *sent.lock() = Instant::now()).await.is_err() {
+                let big = sealed.len() > CHUNK;
+                let moved = || {
+                    if big {
+                        *sent.lock() = Instant::now();
+                    }
+                };
+                if write_frame_with(&mut wr, &sealed, moved).await.is_err() {
                     break;
                 }
             }
@@ -1290,6 +1475,8 @@ struct Session {
     stop: watch::Sender<bool>,
     wake: Arc<Notify>,
     state: Mutex<SessionState>,
+    /// Ya no lo atiende nadie (el PC no reconoce a este móvil).
+    over: AtomicBool,
 }
 
 static SESSION: LazyLock<Mutex<Option<Arc<Session>>>> = LazyLock::new(|| Mutex::new(None));
@@ -1316,7 +1503,7 @@ fn find_pc(id: &str) -> Option<Pc> {
 pub fn connect(id: &str) -> Result<SessionState, String> {
     let pc = find_pc(id).ok_or_else(|| t!("remote.notPaired"))?;
     if let Some(s) = SESSION.lock().as_ref() {
-        if s.pc_id == id && !*s.stop.borrow() {
+        if s.pc_id == id && !*s.stop.borrow() && !s.over.load(Ordering::SeqCst) {
             s.wake.notify_one();
             return Ok(s.state.lock().clone());
         }
@@ -1330,10 +1517,14 @@ pub fn connect(id: &str) -> Result<SessionState, String> {
         stop: stop_tx,
         wake: Arc::new(Notify::new()),
         state: Mutex::new(SessionState { id: pc.id.clone(), name: pc.name.clone(), status: "connecting".into(), ..Default::default() }),
+        over: AtomicBool::new(false),
     });
     *SESSION.lock() = Some(s.clone());
     let st = s.state.lock().clone();
-    crate::rt::spawn(run_session(s, calls_rx, stop_rx));
+    crate::rt::spawn(async move {
+        run_session(s.clone(), calls_rx, stop_rx).await;
+        s.over.store(true, Ordering::SeqCst);
+    });
     Ok(st)
 }
 
@@ -1385,7 +1576,6 @@ async fn run_session(s: Arc<Session>, mut calls: mpsc::Receiver<(String, Value, 
                 }
             }
             Err(DialError::Unauthorized(msg)) => {
-                forget_quietly(&s.pc_id);
                 set_state(&s, "unauthorized", Some(msg));
                 break;
             }
@@ -1395,10 +1585,10 @@ async fn run_session(s: Arc<Session>, mut calls: mpsc::Receiver<(String, Value, 
                 // La IP del PC puede haber cambiado: se busca otra vez en la red por su id.
                 if fails % 2 == 0 {
                     if let Some(f) = discover(Duration::from_millis(1500)).await.into_iter().find(|f| f.id == pc.id) {
-                        if f.addr != pc.addr {
+                        if !pc.addresses().contains(&f.addr) {
                             let mut g = STORE.lock();
                             if let Some(p) = g.1.pcs.iter_mut().find(|p| p.id == pc.id) {
-                                p.addr = f.addr.clone();
+                                p.seen = f.addr.clone();
                             }
                             drop(g);
                             save();
@@ -1509,7 +1699,7 @@ async fn run_conn(
                 // Mientras se sube algo grande el PC no contesta a nada: cuenta lo que va saliendo.
                 let idle = last_rx.elapsed().min(out.idle());
                 // Un PC que se duerme no cierra la conexión: se nota porque deja de contestar.
-                if idle > Duration::from_secs(25) || probe.is_some_and(|p| p.elapsed().min(out.idle()) > Duration::from_secs(5)) {
+                if idle > SILENCE || probe.is_some_and(|p| p.elapsed().min(out.idle()) > Duration::from_secs(5)) {
                     break Ended::Lost;
                 }
                 if last_rx.elapsed() > Duration::from_secs(8) && last_ping.elapsed() > Duration::from_secs(8) {
@@ -1553,6 +1743,8 @@ async fn call_once(pc: &Pc, op: &str, args: Value) -> Result<Value, String> {
     })?;
     let offline = || t!("remote.offline", name = pc.name);
     let out = Out::new(wr, tx);
+    // Primero algo pequeño: hasta que demuestra quién es, el PC no quiere recibir nada grande.
+    out.send(&json!({ "id": 0, "op": "ping" })).await.map_err(|_| offline())?;
     out.send(&json!({ "id": 1, "op": op, "args": args })).await.map_err(|_| offline())?;
     let start = Instant::now();
     // En una tarea aparte, para poder mirar entretanto si sigue saliendo lo que se manda.
@@ -1741,6 +1933,17 @@ mod tests {
             // Mientras se decide, otro móvil tiene que esperar.
             assert_eq!(pair(&addr, "Otro").await.err(), Some(t!("remote.busy")));
             answer_pairing(asked["req"].as_str().unwrap(), accept);
+            if accept {
+                // Aceptado en el PC, el móvil espera a que le digan que el código coincide.
+                loop {
+                    let ev = tokio::time::timeout(Duration::from_secs(10), events.recv()).await.unwrap().unwrap();
+                    if ev.name() == "remote-pair-code" && ev.payload()["accepted"] == true {
+                        break;
+                    }
+                }
+                assert!(!phone.is_finished() && pcs().is_empty());
+                confirm_pairing();
+            }
             assert_eq!(phone.await.unwrap().is_ok(), accept);
         }
         assert_eq!((devices().len(), pcs().len()), (1, 1));
@@ -1791,10 +1994,106 @@ mod tests {
         assert_eq!(e.st.lock().jobs.len(), 3);
         assert!(e.st.lock().jobs.iter().all(|j| j.files[0].segments.len() == 40_000));
 
-        // Al revocarlo desde el PC, el móvil lo sabe.
+        // El historial llega sin las contraseñas de los archivos.
+        e.st.lock().history.push(crate::engine::HistoryEntry { id: "h".into(), name: "Con clave".into(), password: Some("secreta".into()), ..Default::default() });
+        let h = call_once(&pc, "get_history", Value::Null).await.unwrap();
+        assert!(h[0]["name"] == "Con clave" && !h.to_string().contains("secreta"));
+
+        // Al revocarlo desde el PC, el móvil lo sabe por la sesión (que va cifrada) y se corta.
+        connect(&pc.id).unwrap();
+        while session_state().unwrap().status != "online" {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
         revoke(&my_id());
+        while session_state().unwrap().status != "unauthorized" {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(pcs().is_empty());
         assert!(matches!(connect_auth(&pc).await, Err(DialError::Unauthorized(_))));
+        // Pero si solo lo dice alguien sin demostrar quién es, el emparejamiento no se borra.
+        STORE.lock().1.pcs.push(pc.clone());
+        for _ in 0..2 {
+            connect(&pc.id).unwrap();
+            while session_state().unwrap().status != "unauthorized" {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            assert_eq!(pcs().len(), 1);
+        }
+        // Y al volver a emparejarlo, conecta sin reiniciar nada.
+        let again = Device { id: my_id(), name: "Pixel".into(), token: pc.token.clone(), ..Default::default() };
+        STORE.lock().1.devices.push(again);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        connect(&pc.id).unwrap();
+        while session_state().unwrap().status != "online" {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        disconnect();
+
+        // Si el móvil dice que el código no coincide, no queda emparejado en ninguno.
+        TRIES.lock().clear();
+        let to = addr.clone();
+        let phone = tokio::spawn(async move { pair(&to, "Pixel").await });
+        let mut done = false;
+        while !done {
+            let ev = tokio::time::timeout(Duration::from_secs(10), events.recv()).await.unwrap();
+            let Ok(ev) = ev else { continue };
+            match ev.name() {
+                "remote-pair-request" => answer_pairing(ev.payload()["req"].as_str().unwrap(), true),
+                "remote-pair-code" if ev.payload()["accepted"] == true => {
+                    cancel_pairing();
+                    done = true;
+                }
+                _ => {}
+            }
+        }
+        assert!(phone.await.unwrap().is_err());
+        while !devices().is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+
+        // Quien prueba y se va sin terminar, para ver qué código saldría, no puede repetirlo sin parar.
+        for n in recent_tries()..MAX_TRIES + 1 {
+            let mut sock = TcpStream::connect(&addr).await.unwrap();
+            write_json(&mut sock, &json!({ "t": "hello", "v": 1, "mode": "pair", "device": "y", "name": "Curioso", "commit": b64().encode(first.commit()) })).await.unwrap();
+            let v = read_json(&mut sock).await.unwrap();
+            if n < MAX_TRIES {
+                assert_eq!(v["t"], "pairing");
+                drop(sock);
+                while recent_tries() <= n {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            } else {
+                assert_eq!((v["code"].as_str(), v["why"].as_str()), (Some("busy"), Some("blocked")));
+            }
+        }
+        TRIES.lock().clear();
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Un PC que se duerme no cierra la conexión: deja de contestar, aunque lo que se le manda salga.
+    #[tokio::test]
+    async fn pings_are_not_a_sign_of_life() {
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let sock = TcpStream::connect(l.local_addr().unwrap()).await.unwrap();
+        let (_mute, _) = l.accept().await.unwrap();
+        let (_rd, wr) = sock.into_split();
+        let out = Out::new(wr, Cipher::new(&random32()));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        out.send(&json!({ "id": 0, "op": "ping" })).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(out.idle() >= Duration::from_millis(300));
+        out.send(&json!({ "data": "x".repeat(CHUNK * 2) })).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(out.idle() < Duration::from_millis(300));
+    }
+
+    #[test]
+    fn a_typed_address_is_kept() {
+        let mut pc = Pc { addr: "100.101.1.2:5078".into(), ..Default::default() };
+        assert_eq!(pc.addresses(), ["100.101.1.2:5078"]);
+        // Encontrado en casa: se prueba ahí primero, y la de Tailscale sigue para cuando se esté fuera.
+        pc.seen = "192.168.1.20:5078".into();
+        assert_eq!(pc.addresses(), ["192.168.1.20:5078", "100.101.1.2:5078"]);
     }
 
     /// Prueba contra un Nebula de verdad con el control remoto activado y un móvil emparejado:

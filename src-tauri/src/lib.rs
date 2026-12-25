@@ -433,6 +433,7 @@ pub fn run() {
             commands::remote_pcs,
             commands::remote_pair,
             commands::remote_pair_cancel,
+            commands::remote_pair_confirm,
             commands::remote_forget,
             commands::remote_connect,
             commands::remote_disconnect,

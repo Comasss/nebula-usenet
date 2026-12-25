@@ -561,6 +561,12 @@ pub async fn remote_pair(addr: String, name: String) -> Result<crate::remote::Pc
     crate::remote::pair(&addr, &name).await
 }
 
+/// El código que sale en el PC es el mismo que en este móvil.
+#[tauri::command]
+pub fn remote_pair_confirm() {
+    crate::remote::confirm_pairing();
+}
+
 #[tauri::command]
 pub fn remote_pair_cancel() {
     crate::remote::cancel_pairing();

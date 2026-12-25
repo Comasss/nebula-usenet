@@ -39,8 +39,11 @@ export const remote = $state({
   pcs: [],
   found: [],
   searching: false,
-  // Emparejamiento en curso en el móvil: { name, code } mientras espera al PC.
+  // Emparejamiento en curso en el móvil: { name, code, accepted, confirmed }. Hacen falta las dos cosas:
+  // que lo acepten en el PC y que aquí se diga que el código es el mismo.
   pairing: null,
+  // PCs que dicen no conocer a este móvil. Siguen en la lista: puede no ser cierto.
+  refused: {},
 });
 
 /** Igual que invoke, pero manda al PC lo que corresponde mientras se le controla. */
@@ -105,6 +108,7 @@ export async function pairPc(addr) {
     toast('success', t('remote.paired', { name: pc.name }));
     await refreshPcs();
     remote.found = remote.found.map((f) => (f.id === pc.id ? { ...f, paired: true } : f));
+    delete remote.refused[pc.id];
     return pc;
   } catch (e) {
     if (remote.pairing) toast('error', String(e), 8000);
@@ -112,6 +116,11 @@ export async function pairPc(addr) {
   } finally {
     remote.pairing = null;
   }
+}
+
+export function confirmPairing() {
+  if (remote.pairing) remote.pairing.confirmed = true;
+  invoke('remote_pair_confirm').catch(() => {});
 }
 
 export function cancelPairing() {
@@ -275,9 +284,11 @@ export async function initRemote() {
       if (st.status === 'stopped') return;
       const was = remote.active.status;
       remote.active = { ...remote.active, name: st.name || remote.active.name, status: st.status, error: st.error ?? null };
+      if (st.status === 'online') delete remote.refused[st.id];
       if (st.status === 'online' && was === 'offline') toast('success', t('remote.reconnected', { name: remote.active.name }), 2500);
       if (st.status === 'unauthorized') {
         toast('error', st.error, 9000);
+        remote.refused[st.id] = true;
         refreshPcs();
         backToLocal();
       }

@@ -12,7 +12,7 @@
   import Modal from './Modal.svelte';
   import { ui, saveSettings, ask } from '../lib/state.svelte.js';
   import { isAndroid } from '../lib/platform.js';
-  import { remote, refreshPcs, searchPcs, pairPc, cancelPairing, forgetPc, controlPc, stopControl } from '../lib/remote.svelte.js';
+  import { remote, refreshPcs, searchPcs, pairPc, confirmPairing, cancelPairing, forgetPc, controlPc, stopControl } from '../lib/remote.svelte.js';
   import * as f from '../lib/format.js';
 
   const s = $derived(ui.settings);
@@ -127,6 +127,8 @@
           <button class="btn sm ghost icon" onclick={() => forgetPc(pc)} aria-label={t('remote.forget')} title={t('remote.forget')}><Icon name="trash" size={14} /></button>
           {#if on}
             <button class="btn sm" onclick={stopControl}>{t('remote.backToPhone')}</button>
+          {:else if remote.refused[pc.id]}
+            <button class="btn sm primary" onclick={() => pairAndControl(pc.addr)} disabled={!!remote.pairing}>{t('remote.pairAgain')}</button>
           {:else}
             <button class="btn sm primary" onclick={() => controlPc(pc)}>{t('remote.control')}</button>
           {/if}
@@ -168,13 +170,19 @@
     {#if remote.pairing}
       <Modal title={t('remote.pairingTitle')} icon="smartphone" width={420} onclose={cancelPairing}>
         {#if code}
-          <p class="msg">{t('remote.pairingCheck', { name: remote.pairing.name })}</p>
+          <p class="msg">{t(remote.pairing.accepted && !remote.pairing.confirmed ? 'remote.pairingAccepted' : 'remote.pairingCheck', { name: remote.pairing.name })}</p>
           <div class="code">{code}</div>
         {:else}
           <p class="msg"><span class="spin-wrap spin"><Icon name="refresh" size={14} /></span> {t('remote.pairingConnecting', { address: remote.pairing.addr })}</p>
         {/if}
         {#snippet footer()}
-          <button class="btn ghost" onclick={cancelPairing}>{t('common.cancel')}</button>
+          <button class="btn ghost" onclick={cancelPairing}>{t(code && !remote.pairing.confirmed ? 'remote.codeDiffers' : 'common.cancel')}</button>
+          {#if code}
+            <button class="btn primary" onclick={confirmPairing} disabled={remote.pairing.confirmed}>
+              {#if remote.pairing.confirmed}<span class="spin-wrap spin"><Icon name="refresh" size={14} /></span>{/if}
+              {t('remote.codeMatches')}
+            </button>
+          {/if}
         {/snippet}
       </Modal>
     {/if}
