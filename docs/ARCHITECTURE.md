@@ -108,7 +108,7 @@ Settings are changed with `saveSettings({name: value})` (`patch_settings`), whic
 
 `src/lib/platform.js` says where the interface runs (`isDesktopApp`, `isAndroid`, `isServer`, `isMobile`), and components use it to hide what doesn't apply: window controls, tray, clipboard, updater and opening files exist only in the app; the phone layout is used on Android and in a narrow browser.
 
-`src/lib/settingsNav.js` is the index of the Settings screen: a few categories, each with subcategories made of one or more sections of `src/views/Settings.svelte`. Desktop and phone share it: the desktop menu unfolds the subcategories, and on the phone each one is a page. To add an option, put a `SettingRow` in its section, or inside `SettingMore` if hardly anyone needs it; the search box finds it by its label, description and `keywords`. `openSettings('section')` opens Settings at a section from anywhere.
+`src/lib/settingsNav.js` is the index of the Settings screen: a few categories, each with subcategories made of one or more sections. Desktop and phone share it: the desktop menu unfolds the subcategories, and on the phone each one is a page. Each section is a component in `src/views/settings/` (`index.js` lists them), and `src/views/Settings.svelte` has the menu, the search box and the page. To add an option, put a `SettingRow` in its section, or inside `SettingMore` if hardly anyone needs it; the search box finds it by its label, description and `keywords`. `SettingNumber`, `SettingPath` and `SettingSecret` are the controls for numbers, folders and keys. `openSettings('section')` opens Settings at a section from anywhere.
 
 ## Tests
 

@@ -2,7 +2,7 @@
 // Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
 
 // Índice de Configuración, el mismo en el ordenador y en el móvil: pocas categorías y, dentro de cada una,
-// sus subcategorías, con una o varias secciones de Settings.svelte. En el ordenador se despliegan en el
+// sus subcategorías, con una o varias secciones (views/settings). En el ordenador se despliegan en el
 // menú; en el móvil, se entra en ellas. Se ve una cada vez, y el buscador mira en todas.
 import { t } from './i18n.svelte.js';
 import { ui } from './state.svelte.js';

@@ -2,8 +2,8 @@
 // Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
 
 // Prueba la interfaz en un navegador de verdad (Chrome):
-// - la demo (dev/preview.html) en los 12 idiomas, en escritorio y en móvil: que ninguna pantalla dé un
-//   error, se salga por los lados ni enseñe el nombre de un texto en vez del texto;
+// - la demo (dev/preview.html) en los 12 idiomas, en escritorio y en móvil: que ninguna pantalla, tampoco las
+//   de Configuración, dé un error, se salga por los lados ni enseñe el nombre de un texto en vez del texto;
 // - nebula-server abierto por la IP, como lo abre quien lo instala en un NAS: crear el usuario, el
 //   asistente, añadir un NZB, quitarlo y aguantar que el servidor se reinicie.
 //
@@ -50,10 +50,64 @@ async function shot(page, name) {
 // ---- La demo ----
 
 const UA = (system) => `Mozilla/5.0 (${system}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0${system.includes('Android') ? ' Mobile' : ''} Safari/537.36`;
+// Sin animaciones, para no pulsar en lo que se está yendo.
 const LAYOUTS = {
-  pc: { viewport: { width: 1000, height: 720 }, userAgent: UA('Windows NT 10.0; Win64; x64') },
-  movil: { viewport: { width: 360, height: 760 }, userAgent: UA('Linux; Android 15; Pixel 8'), hasTouch: true },
+  pc: { viewport: { width: 1000, height: 720 }, userAgent: UA('Windows NT 10.0; Win64; x64'), reducedMotion: 'reduce' },
+  movil: { viewport: { width: 360, height: 760 }, userAgent: UA('Linux; Android 15; Pixel 8'), reducedMotion: 'reduce', hasTouch: true },
 };
+
+/** Mira la pantalla que se está viendo: que quepa a lo ancho y que sus textos sean textos. */
+async function look(page, what, where) {
+  await page.waitForTimeout(150);
+  const out = await page.evaluate(() => {
+    const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    const found = [];
+    while (walk.nextNode()) found.push(walk.currentNode.nodeValue.trim());
+    const root = document.documentElement;
+    return { over: root.scrollWidth - root.clientWidth, found };
+  });
+  check(out.over <= 0, `${what} se sale por los lados (${where})`, `${out.over} px`);
+  const raw = out.found.filter(isKey);
+  check(!raw.length, `${what} enseña nombres de textos (${where})`, raw);
+  await shot(page, `demo-${where.replace(', ', '-')}-${what.replaceAll('/', '-')}`);
+}
+
+/** Las páginas de Configuración, con lo recogido desplegado: en el ordenador, las del menú; en el móvil, se entra. */
+async function settings(page, layout, where) {
+  const unfold = async () => {
+    for (const more of await page.locator('.content .more[aria-expanded="false"]').all()) await more.click();
+  };
+  if (layout === 'pc') {
+    const groups = page.locator('.toc nav > button');
+    for (let i = 0; i < (await groups.count()); i++) {
+      await groups.nth(i).click();
+      await page.waitForTimeout(100);
+      const subs = page.locator('.toc nav .subs button');
+      for (let j = 0; j < Math.max(1, await subs.count()); j++) {
+        if (await subs.count()) await subs.nth(j).click();
+        await unfold();
+        await look(page, `settings/${i}/${j}`, where);
+      }
+    }
+    await page.fill('.toc .find input', 'par2');
+    await look(page, 'settings/buscar', where);
+    check(await page.locator('#sec-repair').isVisible(), `el buscador de Configuración encuentra PAR2 (${where})`);
+    return;
+  }
+  const enter = async (rows, path) => {
+    const n = await page.locator(rows).count();
+    for (let i = 0; i < n; i++) {
+      await page.locator(rows).nth(i).click();
+      await page.waitForSelector('.ms .back');
+      await unfold();
+      await look(page, `${path}/${i}`, where);
+      await enter('.ms .list .row', `${path}/${i}`);
+      await page.click('.ms .back');
+      await page.waitForTimeout(100);
+    }
+  };
+  await enter('.ms .row, .ms button.about', 'settings');
+}
 
 async function demo(browser) {
   const vite = await createServer({ logLevel: 'error', server: { port: 1430, strictPort: false } });
@@ -71,18 +125,8 @@ async function demo(browser) {
         check(views.length >= 4, `menú (${where})`, views);
         for (const view of views) {
           await page.click(`[data-nav="${view}"]`);
-          await page.waitForTimeout(250);
-          const out = await page.evaluate(() => {
-            const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-            const found = [];
-            while (walk.nextNode()) found.push(walk.currentNode.nodeValue.trim());
-            const root = document.documentElement;
-            return { over: root.scrollWidth - root.clientWidth, found };
-          });
-          check(out.over <= 0, `${view} se sale por los lados (${where})`, `${out.over} px`);
-          const raw = out.found.filter(isKey);
-          check(!raw.length, `${view} enseña nombres de textos (${where})`, raw);
-          await shot(page, `demo-${lang}-${layout}-${view}`);
+          await look(page, view, where);
+          if (view === 'settings') await settings(page, layout, where);
         }
         check(!errors.length, `errores en la demo (${where})`, errors.slice(0, 3));
         await close();

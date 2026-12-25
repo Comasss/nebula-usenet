@@ -95,7 +95,7 @@ Nebula Usenet is free software under the [GNU Affero General Public License v3.0
 
 - You can use it, study it, modify it and share it, also commercially.
 - If you distribute it, modified or not, it has to be under the same license and with its source code available.
-- If you modify it and offer it to others over the network (`nebula-server`, for example), they have to be able to get the source code of your version. Put its address in `SOURCE_URL`, in `src/views/Settings.svelte`.
+- If you modify it and offer it to others over the network (`nebula-server`, for example), they have to be able to get the source code of your version. Put its address in `SOURCE_URL`, in `src/views/settings/About.svelte`.
 - Modified versions have to keep the author attribution in **Settings → About**. The exact terms are in [NOTICE](NOTICE), with an exception that lets you distribute builds that include 7-Zip.
 
 It comes without any warranty. Versions up to 1.13.0 were published under the PolyForm Noncommercial License 1.0.0. If you need other terms, for example to include it in a closed-source product, open an issue.
