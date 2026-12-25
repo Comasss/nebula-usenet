@@ -330,7 +330,8 @@ async fn handle(e: Arc<Engine>, mut sock: TcpStream, peer: IpAddr) {
                 body.truncate(length.unwrap_or(0));
                 break;
             }
-            if chunked {
+            // El último trozo acaba en un salto de línea: mientras no lo haya, no merece la pena recorrerlo todo.
+            if chunked && body.ends_with(b"\r\n") {
                 if let Some(b) = dechunk(&body) {
                     body = b;
                     break;

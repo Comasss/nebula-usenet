@@ -235,6 +235,8 @@ impl Engine {
 
     pub(super) async fn sampler(self: Arc<Self>) {
         let mut iv = tokio::time::interval(Duration::from_millis(500));
+        // Al despertar el equipo no se recuperan de golpe todas las vueltas de cuando dormía.
+        iv.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut tick: u64 = 0;
         let mut saving: Option<tokio::task::JoinHandle<()>> = None;
         let mut sweeping: Option<tokio::task::JoinHandle<()>> = None;

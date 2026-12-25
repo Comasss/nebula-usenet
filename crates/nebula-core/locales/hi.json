@@ -412,6 +412,7 @@
   "pp.par2Spawn": "par2 नहीं चलाया जा सका: {error}",
   "pp.passwordNeeded": "आर्काइव पासवर्ड से सुरक्षित है। पासवर्ड डालें और फिर से निकालने की कोशिश करें।",
   "pp.repairFailed": "सुधार विफल हुआ: {error}",
+  "pp.repairNoSpace": "सुधार के लिए अस्थायी फ़ोल्डर वाली डिस्क पर {size} खाली जगह चाहिए।",
   "pp.verifyError": "PAR2 जाँच त्रुटि: {error}",
   "pp.verifyFailed": "PAR2 से जाँच नहीं हो सकी: {error}",
   "pp.waitFailed": "प्रोसेस की प्रतीक्षा में त्रुटि",

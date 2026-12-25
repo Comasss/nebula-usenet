@@ -412,6 +412,7 @@
   "pp.par2Spawn": "Impossibile eseguire par2: {error}",
   "pp.passwordNeeded": "L'archivio è protetto da password. Inseriscila e riprova l'estrazione.",
   "pp.repairFailed": "La riparazione non è riuscita: {error}",
+  "pp.repairNoSpace": "Per riparare servono {size} liberi sul disco della cartella temporanea.",
   "pp.verifyError": "Errore di verifica PAR2: {error}",
   "pp.verifyFailed": "Impossibile verificare con PAR2: {error}",
   "pp.waitFailed": "errore durante l'attesa del processo",

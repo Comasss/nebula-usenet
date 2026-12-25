@@ -412,6 +412,7 @@
   "pp.par2Spawn": "No s'ha pogut executar par2: {error}",
   "pp.passwordNeeded": "L'arxiu està protegit amb contrasenya. Introdueix-la i torna a provar l'extracció.",
   "pp.repairFailed": "La reparació ha fallat: {error}",
+  "pp.repairNoSpace": "Per reparar calen {size} lliures al disc de la carpeta temporal.",
   "pp.verifyError": "Error de verificació PAR2: {error}",
   "pp.verifyFailed": "No s'ha pogut verificar amb PAR2: {error}",
   "pp.waitFailed": "error en esperar el procés",

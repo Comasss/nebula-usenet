@@ -412,6 +412,7 @@
   "pp.par2Spawn": "par2 を実行できませんでした：{error}",
   "pp.passwordNeeded": "このアーカイブはパスワードで保護されています。パスワードを入力して展開を再試行してください。",
   "pp.repairFailed": "修復に失敗しました：{error}",
+  "pp.repairNoSpace": "修復するには、一時フォルダーのあるディスクに {size} の空き容量が必要です。",
   "pp.verifyError": "PAR2 検証エラー：{error}",
   "pp.verifyFailed": "PAR2 で検証できませんでした：{error}",
   "pp.waitFailed": "プロセスの待機中にエラーが発生しました",

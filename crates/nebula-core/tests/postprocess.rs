@@ -369,6 +369,46 @@ async fn a_missing_program_does_not_cost_the_download() {
     assert!(read(&dir, "Peli.mkv") == data);
 }
 
+/// Un par2 que falla al reparar no deja pasar por bueno lo que él mismo ha visto dañado, aunque hayan llegado
+/// todos los artículos. Y si lo que pasa es que no cabe, no es culpa de la publicación.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_repair_is_not_completed() {
+    use std::os::unix::fs::PermissionsExt;
+    if tools().is_none() {
+        return;
+    }
+    for (script, full) in [("exit 5", false), ("echo 'Could not write 9 bytes to Peli.mkv at offset 0: No space left on device' >&2; exit 6", true)] {
+        let dir = Dir::new();
+        let src = dir.sub("origen");
+        with_par2(&src, "Peli.mkv", &noise(1_000_000));
+        // Ya estaba dañado al publicarlo: cada artículo llega bien.
+        let mut bad = std::fs::read(src.join("Peli.mkv")).unwrap();
+        bad[500_000..500_100].fill(0);
+        std::fs::write(src.join("Peli.mkv"), &bad).unwrap();
+        let post = Post::from_dir(&src, PART).unwrap();
+        let (srv, cfg) = server("a").await;
+        srv.publish(&post);
+        let fake = dir.0.join("par2-falso");
+        std::fs::write(&fake, format!("#!/bin/sh\nif [ \"$1\" = r ]; then echo 'Target: \"Peli.mkv\" - damaged. Found 24 of 25 data blocks.'; {}; fi\nexec par2 \"$@\"\n", script)).unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let e = engine(&dir, vec![cfg], |s| s.par2_path = fake.to_string_lossy().into());
+        add(&e, &post.nzb, |_| {});
+        let h = finished(&e, 30).await;
+        assert_eq!((h.status.as_str(), h.failed_stage.as_deref(), h.can_retry_extract, h.disk_full), ("failed", Some("repair"), true, full), "{:?}", h.error);
+        assert!(!full || h.error.as_deref().unwrap().contains("976.6 KB"), "{:?}", h.error);
+        // Con un par2 que funciona, sin bajar nada más.
+        let before = srv.bodies.load(SeqCst);
+        let mut s = e.settings.read().clone();
+        s.par2_path = String::new();
+        e.apply_settings(s).unwrap();
+        e.retry_history(&h.id).unwrap();
+        until("el reintento", 30, || e.history().first().is_some_and(|x| x.id != h.id)).await;
+        assert_eq!((e.history()[0].status.as_str(), srv.bodies.load(SeqCst)), ("completed", before));
+        assert!(read(&dir, "Peli.mkv") == noise(1_000_000));
+    }
+}
+
 /// Se vacía la carpeta temporal con Nebula cerrado: se vuelve a bajar, no se rellena con ceros.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_emptied_temporary_folder_is_downloaded_again() {

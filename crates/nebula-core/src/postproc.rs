@@ -663,7 +663,8 @@ enum Par2Result {
     NeedBlocks(u32, Option<u64>),
     /// Reparado; con los archivos de los que ha sacado los datos (nombre y bloques) y el tamaño de bloque.
     Repaired(Vec<(String, u64)>, u64),
-    Failed(String),
+    /// No ha podido. Si es porque lo reparado no cabe en el disco, con el espacio que hace falta.
+    Failed(String, Option<u64>),
 }
 
 enum Checked {
@@ -677,6 +678,7 @@ static RE_BLOCK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"block size used
 static RE_TOTAL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"total size of the data files is (\d+) bytes").unwrap());
 static RE_PROGRESS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([A-Za-z ]+):\s*([\d.]+)%").unwrap());
 static RE_SOURCE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^File: "(.+)" - found (\d+) of \d+ data blocks from ""#).unwrap());
+static RE_TARGET: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^Target: "(.+)" - (?:damaged|missing)"#).unwrap());
 
 /// Verifica todos los juegos PAR2 de la descarga y repara los que lo necesiten. Quita de `damaged` lo
 /// que queda comprobado.
@@ -706,7 +708,8 @@ async fn check_par2(engine: &Arc<Engine>, c: &PpCtx, damaged: &mut Vec<Damage>, 
             engine.set_stage(&c.id, JobStatus::Verifying, "verifying", 0.0, 0, &label);
             run_par2(engine, c, "v", set, &sets, &label).await?
         };
-        if matches!(result, Par2Result::RepairPossible) {
+        let repairing = matches!(result, Par2Result::RepairPossible);
+        if repairing {
             engine.set_stage(&c.id, JobStatus::Repairing, "repairing", 0.0, 0, &label);
             // Desde aquí par2 puede cambiar nombres: ya no se compara la carpeta con lo descargado.
             let (e, id) = (engine.clone(), c.id.clone());
@@ -740,12 +743,15 @@ async fn check_par2(engine: &Arc<Engine>, c: &PpCtx, damaged: &mut Vec<Damage>, 
                 }
                 more = true;
             }
+            Par2Result::Failed(_, Some(need)) => {
+                return Err(Failure { full: true, ..Failure::new("repair", t!("pp.repairNoSpace", size = util::fmt_bytes(need))).retryable() });
+            }
             // `par2 v` no ha podido con este juego. Si ha llegado todo, no es para tirar la descarga.
-            Par2Result::Failed(msg) if damaged.is_empty() => {
+            Par2Result::Failed(msg, None) if damaged.is_empty() && !repairing => {
                 lwarn!("{}", t!("log.pp.verifyFailedContinue", name = c.name, error = msg));
                 warnings.push(t!("pp.verifyFailed", error = msg));
             }
-            Par2Result::Failed(msg) => return Err(Failure::new("repair", t!("pp.repairFailed", error = msg)).retryable()),
+            Par2Result::Failed(msg, None) => return Err(Failure::new("repair", t!("pp.repairFailed", error = msg)).retryable()),
             Par2Result::RepairPossible => {}
         }
     }
@@ -843,6 +849,8 @@ async fn run_par2(engine: &Arc<Engine>, c: &PpCtx, mode: &str, set: &par2::Set, 
     let mut total_data = c.total.max(1);
     let mut text = String::new();
     let mut sources: Vec<(String, u64)> = Vec::new();
+    // Archivos que tiene que rehacer enteros.
+    let mut targets: HashSet<String> = HashSet::new();
     let mut speedo = Speedo::new(2500);
     let mut last_stage = String::new();
     let mut last_emit: Option<Instant> = None;
@@ -879,6 +887,9 @@ async fn run_par2(engine: &Arc<Engine>, c: &PpCtx, mode: &str, set: &par2::Set, 
         }
         if let Some(cap) = RE_SOURCE.captures(piece) {
             sources.push((cap[1].to_string(), cap[2].parse().unwrap_or(0)));
+        }
+        if let Some(cap) = RE_TARGET.captures(piece) {
+            targets.insert(cap[1].to_string());
         }
         if piece.starts_with("Verifying repaired files") {
             verifying_repair = true;
@@ -919,7 +930,11 @@ async fn run_par2(engine: &Arc<Engine>, c: &PpCtx, mode: &str, set: &par2::Set, 
             };
             let last = all.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").chars().take(160).collect::<String>();
             lerror!("{}", t!("log.pp.par2Error", mode = mode, code = code, detail = last));
-            Par2Result::Failed(t!("par2.withCode", reason = reason, code = code))
+            // Al fallar borra lo que llevaba hecho, así que el sitio que queda es el que tenía. Se mira porque el
+            // aviso del sistema sale en su idioma.
+            let need: u64 = set.files.iter().filter(|f| targets.contains(&f.raw)).map(|f| f.size).sum();
+            let full = mode == "r" && code == 6 && (says_full(&all) || room(&c.work_dir).await.is_some_and(|free| free < need));
+            Par2Result::Failed(t!("par2.withCode", reason = reason, code = code), full.then_some(need))
         }
     };
     Ok(result)
@@ -1149,7 +1164,12 @@ async fn extract_once(engine: &Arc<Engine>, c: &PpCtx, set: &ArchiveSet, to: &Pa
     }
     lerror!("7-Zip ({}): {}", set.label, all.trim().lines().rev().take(4).collect::<Vec<_>>().join(" | "));
     let fail = |msg: String| Failure::new("extract", msg).retryable();
-    Err(match sevenzip_error(&all) {
+    let mut kind = sevenzip_error(&all);
+    // El aviso de disco lleno es del sistema, en su idioma. Lo que se estaba escribiendo sigue ahí.
+    if kind == SevenZip::Other && room(to).await.is_some_and(|free| free < 64 * 1024 * 1024) {
+        kind = SevenZip::Full;
+    }
+    Err(match kind {
         SevenZip::Password if pw == NO_PASSWORD => (fail(t!("pp.passwordNeeded")), true),
         SevenZip::Password => (fail(t!("pp.wrongPassword")), true),
         SevenZip::Full => (Failure { full: true, ..fail(t!("pp.noSpace")) }, false),
@@ -1165,6 +1185,18 @@ async fn extract_once(engine: &Arc<Engine>, c: &PpCtx, set: &ArchiveSet, to: &Pa
 }
 
 const NO_PASSWORD: &str = "nebula-no-password";
+
+/// Espacio libre en el disco de una carpeta.
+async fn room(dir: &Path) -> Option<u64> {
+    let dir = dir.to_path_buf();
+    blocking(move || crate::sys::disk_free(&dir)).await.flatten()
+}
+
+/// ¿Dice que el disco está lleno? Solo en inglés; los dos últimos, en Linux y macOS.
+fn says_full(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    ["not enough space", "disk is full", "no space left", "disk quota exceeded"].iter().any(|t| lower.contains(t))
+}
 
 #[derive(Debug, PartialEq)]
 enum SevenZip {
@@ -1182,8 +1214,7 @@ fn sevenzip_error(text: &str) -> SevenZip {
     let says = |list: &[&str]| list.iter().any(|t| lower.contains(t));
     if says(&["wrong password", "encrypted archive"]) {
         SevenZip::Password
-    } else if says(&["not enough space", "disk is full", "no space left", "disk quota exceeded"]) {
-        // Los dos últimos, en Linux y macOS.
+    } else if says_full(text) {
         SevenZip::Full
     } else if says(&["unexpected end of archive", "missing volume"]) {
         SevenZip::Volumes

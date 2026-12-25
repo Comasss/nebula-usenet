@@ -215,6 +215,8 @@ pub struct JobExt {
     pub closing: u32,
     /// Archivos escritos desde la última vez que se guardó la cola.
     pub unsynced: HashSet<usize>,
+    /// Está en el post-procesado, o esperando su turno.
+    pub in_pp: bool,
     /// La entrega al destino ya ha empezado.
     pub moving: Option<Moving>,
     /// Entregar lo que se pueda de una descarga dañada.

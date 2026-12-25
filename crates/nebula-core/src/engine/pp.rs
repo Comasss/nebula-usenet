@@ -14,13 +14,16 @@ impl Engine {
     pub fn start_pp(self: &Arc<Self>, id: String) {
         {
             let mut st = self.st.lock();
-            if let Some(j) = st.jobs.iter_mut().find(|j| j.id == id) {
-                if !j.status.is_pp() {
-                    j.status = JobStatus::Verifying;
-                }
-                if j.post.is_none() {
-                    j.post = Some(PostInfo { stage: "waiting".into(), ..Default::default() });
-                }
+            let Some(j) = st.jobs.iter_mut().find(|j| j.id == id) else { return };
+            // Lo que se mira cada poco puede haberlo empezado un momento antes que quien lo ha puesto en la cola.
+            if std::mem::replace(&mut j.x.in_pp, true) {
+                return;
+            }
+            if !j.status.is_pp() {
+                j.status = JobStatus::Verifying;
+            }
+            if j.post.is_none() {
+                j.post = Some(PostInfo { stage: "waiting".into(), ..Default::default() });
             }
         }
         let e = self.clone();

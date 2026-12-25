@@ -583,6 +583,7 @@ impl Engine {
             let Some(job) = st.jobs.iter_mut().find(|j| j.id == id) else { return };
             job.status = JobStatus::Queued;
             job.post = None;
+            job.x.in_pp = false;
             // No debería pasar, pero un trabajo en la cola sin nada que bajar se quedaría ahí para siempre.
             job.download_done()
         };

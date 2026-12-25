@@ -2,6 +2,7 @@
 // Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
 
 use regex::Regex;
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::io::Read;
 use std::sync::LazyLock;
@@ -141,10 +142,39 @@ fn message_id(text: &str) -> String {
 /// Lo que admite el protocolo (RFC 3977, 3.6), con los `<>`.
 const MAX_ID: usize = 248;
 
+/// Un XML puede definir entidades y repetirlas: pocos KB que al leerlos son gigas. Ni los NZB ni los feeds las necesitan,
+/// así que se quita la declaración que las trae. Nada si no se puede.
+pub fn plain_xml(text: &str) -> Option<Cow<'_, str>> {
+    let Some(start) = text.find("<!DOCTYPE").filter(|_| text.contains("<!ENTITY")) else { return Some(Cow::Borrowed(text)) };
+    // El final de la declaración, sin contar lo que va entre comillas.
+    let (mut quote, mut inside, mut end) = (None, false, None);
+    for (i, b) in text.bytes().enumerate().skip(start) {
+        match (quote, b) {
+            (Some(q), _) if q == b => quote = None,
+            (Some(_), _) => {}
+            (None, b'"' | b'\'') => quote = Some(b),
+            (None, b'[') => inside = true,
+            (None, b']') => inside = false,
+            (None, b'>') if !inside => {
+                end = Some(i + 1);
+                break;
+            }
+            _ => {}
+        }
+    }
+    let clean = format!("{}{}", &text[..start], &text[end?..]);
+    // Si queda otra, está escrito para engañar.
+    (!clean.contains("<!DOCTYPE")).then_some(Cow::Owned(clean))
+}
+
 pub fn parse(raw: &[u8]) -> Result<Nzb, String> {
     let data = maybe_gunzip(raw)?;
     let text = decode_text(&data);
-    let opts = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
+    drop(data);
+    let text = plain_xml(&text).ok_or_else(|| t!("nzb.invalidXml", error = "<!ENTITY>"))?;
+    // Un artículo necesita unos 60 bytes para tres nodos. Uno lleno de etiquetas vacías ocuparía mucho más en memoria.
+    let nodes_limit = (text.len() / 10).clamp(1_000_000, u32::MAX as usize) as u32;
+    let opts = roxmltree::ParsingOptions { allow_dtd: true, nodes_limit, ..Default::default() };
     let doc = roxmltree::Document::parse_with_options(&text, opts)
         .map_err(|e| t!("nzb.invalidXml", error = e))?;
     let root = doc.root_element();
@@ -316,6 +346,28 @@ mod tests {
         assert_eq!(par2_base("Canción.par2"), "canción");
         assert_eq!(par2_base("ñ"), "ñ");
         assert_ne!(par2_base("a.vol0+1.par2"), par2_base("b.par2"));
+    }
+
+    /// Unas entidades que se repiten llenarían la memoria con un NZB de pocos KB.
+    #[test]
+    fn entities_are_not_expanded() {
+        let nzb = |doctype: &str, title: &str| {
+            format!(
+                r#"<?xml version="1.0"?>{}<nzb><head><meta type="title">{}</meta></head><file subject="a.rar"><segments><segment bytes="1" number="1">a@x</segment></segments></file></nzb>"#,
+                doctype, title
+            )
+        };
+        let bomb = nzb(&format!(r#"<!DOCTYPE nzb PUBLIC "a[" "b" [ <!ENTITY a "{}]>"> ]>"#, "x".repeat(100_000)), &"&a;".repeat(100_000));
+        assert!(parse(bomb.as_bytes()).is_err());
+        // Sin usarlas, se lee igual.
+        assert_eq!(parse(nzb(r#"<!DOCTYPE nzb [ <!ENTITY a "x"> ]>"#, "Hola").as_bytes()).unwrap().title.as_deref(), Some("Hola"));
+        // Una declaración partida no cuela otra.
+        assert!(plain_xml(r#"<!DOCTYPE a [ <!-- " --> <!ENTITY a "x"> ]><!DOCTYPE b [ <!ENTITY b "y"> ]><a/>"#).is_none());
+        assert!(plain_xml("<!DOCTYPE a [ <!ENTITY").is_none());
+        // Que lo mencione un título no cambia nada.
+        let normal = nzb(r#"<!DOCTYPE nzb PUBLIC "a" "b">"#, "x").replace("a.rar", "<![CDATA[<!ENTITY]]>");
+        assert!(matches!(plain_xml(&nzb("", "<!ENTITY")), Some(Cow::Borrowed(_))));
+        assert!(plain_xml(&normal).is_some_and(|t| t.contains("<nzb>")));
     }
 
     /// Miles de etiquetas una dentro de otra agotaban la pila y cerraban el proceso.

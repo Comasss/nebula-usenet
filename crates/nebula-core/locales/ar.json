@@ -412,6 +412,7 @@
   "pp.par2Spawn": "تعذّر تشغيل par2: {error}",
   "pp.passwordNeeded": "الأرشيف محمي بكلمة مرور. أدخلها وأعد محاولة الاستخراج.",
   "pp.repairFailed": "فشل الإصلاح: {error}",
+  "pp.repairNoSpace": "يتطلب الإصلاح {size} من المساحة الحرة على قرص المجلد المؤقت.",
   "pp.verifyError": "خطأ في التحقق بـ PAR2: {error}",
   "pp.verifyFailed": "تعذّر التحقق باستخدام PAR2: {error}",
   "pp.waitFailed": "خطأ أثناء انتظار العملية",

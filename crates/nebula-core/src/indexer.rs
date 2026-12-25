@@ -98,6 +98,14 @@ pub fn newznab_error(code: &str, description: &str) -> String {
     }
 }
 
+/// Lo que puede ocupar una respuesta. Una página de 500 resultados no llega a 2 MB.
+const MAX_ANSWER: usize = 32 * 1024 * 1024;
+
+async fn text(resp: reqwest::Response) -> Result<String, String> {
+    let data = crate::fetch::body(resp, MAX_ANSWER).await.map_err(|e| t!("indexer.incomplete", error = e.without_url()))?;
+    data.map(|d| String::from_utf8_lossy(&d).into_owned()).ok_or_else(|| t!("indexer.invalidResponse"))
+}
+
 async fn get(ix: &IndexerConfig, params: &[(&str, String)]) -> Result<String, String> {
     let url = api_url(ix)?;
     let mut query: Vec<(&str, String)> = params.to_vec();
@@ -114,7 +122,7 @@ async fn get(ix: &IndexerConfig, params: &[(&str, String)]) -> Result<String, St
         }
     })?;
     let status = resp.status();
-    let body = resp.text().await.map_err(|e| t!("indexer.incomplete", error = e.without_url()))?;
+    let body = text(resp).await?;
     if let Some(err) = parse_error(&body) {
         return Err(err);
     }
@@ -233,7 +241,8 @@ fn parse_caps(body: &str) -> (Option<String>, Option<u32>) {
 }
 
 pub fn parse_rss(body: &str, indexer_id: &str, indexer_name: &str) -> Result<(Vec<SearchItem>, Option<u64>), String> {
-    let text = body.trim_start().trim_start_matches('\u{feff}');
+    let text = crate::nzb::plain_xml(body.trim_start().trim_start_matches('\u{feff}')).ok_or_else(|| t!("indexer.invalidResponse"))?;
+    let text = text.as_ref();
     let opts = || roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
     // Basta un título mal escrito (`&eacute;`, un `&` suelto) para que no sea XML. Se arregla y se
     // vuelve a leer, en vez de perder toda la respuesta.
@@ -411,7 +420,7 @@ pub async fn fetch_feed(url: &str, name: &str) -> Result<Vec<SearchItem>, String
         }
     })?;
     let status = resp.status();
-    let body = resp.text().await.map_err(|e| t!("indexer.incomplete", error = e.without_url()))?;
+    let body = text(resp).await?;
     if let Some(err) = parse_error(&body) {
         return Err(err);
     }
@@ -437,19 +446,20 @@ pub fn parse_rfc2822(s: &str) -> Option<u64> {
     if p.len() < 4 {
         return None;
     }
-    let day: i64 = p[0].parse().ok()?;
+    let day: i64 = p[0].parse().ok().filter(|d| (1..=31).contains(d))?;
     const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
     let mon = p[1].to_ascii_lowercase();
     let month = MONTHS.iter().position(|m| mon.starts_with(m))? as i64 + 1;
-    let year: i64 = p[2].parse().ok()?;
-    let t: Vec<i64> = p[3].split(':').map(|x| x.parse().unwrap_or(0)).collect();
+    let year: i64 = p[2].parse().ok().filter(|y| (0..10_000).contains(y))?;
+    let t: Vec<i64> = p[3].split(':').map(|x| x.parse().ok().filter(|n| (0..100).contains(n)).unwrap_or(0)).collect();
     let (h, mi, se) = (t.first().copied()?, t.get(1).copied().unwrap_or(0), t.get(2).copied().unwrap_or(0));
     let offset = p.get(4).map(|z| {
         let z = z.trim();
         if (z.starts_with('+') || z.starts_with('-')) && z.len() >= 5 {
             let sign = if z.starts_with('-') { -1 } else { 1 };
-            let hh: i64 = z[1..3].parse().unwrap_or(0);
-            let mm: i64 = z[3..5].parse().unwrap_or(0);
+            // Con `get`: si no son cifras, el corte puede caer en mitad de una letra.
+            let two = |i: usize| z.get(i..i + 2).and_then(|n| n.parse::<i64>().ok()).unwrap_or(0);
+            let (hh, mm) = (two(1), two(3));
             sign * (hh * 3600 + mm * 60)
         } else {
             0
@@ -512,6 +522,11 @@ mod tests {
         assert_eq!(parse_rfc2822("Thu, 01 Jan 1970 00:01:00 +0000"), Some(60));
         assert_eq!(parse_rfc2822("Tue, 29 Sep 2026 12:00:00 +0200"), parse_rfc2822("29 Sep 2026 10:00:00 GMT"));
         assert_eq!(parse_rfc2822("Sat, 01 Mar 2025 00:00:00 +0000"), Some(1740787200));
+        // Una fecha mal escrita no tumba la lectura del feed.
+        assert_eq!(parse_rfc2822("Sat, 01 Mar 2025 00:00:00 +0é00"), Some(1740787200));
+        for bad in ["Sat, 01 Mar 9223372036854775807 00:00:00", "9223372036854775807 Mar 2025 00:00:00", "ñ, ñ ñ ñ ñ", "+ñ"] {
+            assert_eq!(parse_rfc2822(bad), None, "{}", bad);
+        }
     }
 
     #[test]

@@ -412,6 +412,7 @@
   "pp.par2Spawn": "par2 konnte nicht ausgeführt werden: {error}",
   "pp.passwordNeeded": "Das Archiv ist passwortgeschützt. Gib das Passwort ein und wiederhole das Entpacken.",
   "pp.repairFailed": "Die Reparatur ist fehlgeschlagen: {error}",
+  "pp.repairNoSpace": "Für die Reparatur müssen auf dem Laufwerk des temporären Ordners {size} frei sein.",
   "pp.verifyError": "Fehler bei der PAR2-Prüfung: {error}",
   "pp.verifyFailed": "Prüfung mit PAR2 nicht möglich: {error}",
   "pp.waitFailed": "Fehler beim Warten auf den Prozess",

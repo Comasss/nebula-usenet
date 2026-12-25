@@ -412,6 +412,7 @@
   "pp.par2Spawn": "无法运行 par2：{error}",
   "pp.passwordNeeded": "该压缩包受密码保护。请输入密码并重试解压。",
   "pp.repairFailed": "修复失败：{error}",
+  "pp.repairNoSpace": "修复需要临时文件夹所在磁盘有 {size} 的可用空间。",
   "pp.verifyError": "PAR2 校验出错：{error}",
   "pp.verifyFailed": "无法使用 PAR2 校验：{error}",
   "pp.waitFailed": "等待进程时出错",
