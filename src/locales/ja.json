@@ -1243,6 +1243,8 @@
     "setupTitle": "アカウントを作成",
     "loginTitle": "サインイン",
     "setupDesc": "この Nebula を開くのは初めてです。ユーザー名とパスワードで Web 画面を保護します。パスワードは {n} 文字以上にしてください。",
+    "setupCode": "セットアップコード",
+    "setupCodeDesc": "サーバーがあなたのものであることを確認します。起動時の出力に表示されます（Docker では「docker logs nebula」）。",
     "username": "ユーザー名",
     "password": "パスワード",
     "repeat": "パスワード(確認)",

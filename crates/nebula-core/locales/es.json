@@ -327,8 +327,8 @@
   "log.schedSpeed": "Programador: límite de velocidad {speed}.",
   "log.server.badLogin": "Intento de entrada fallido desde {from}",
   "log.server.data": "Carpeta de datos: {path}",
+  "log.server.keyLocked": "No se ha podido descifrar la API key: Sonarr y Radarr no podrán entrar hasta que vuelva a poderse o generes otra en Ajustes › Aplicaciones y dispositivos › API.",
   "log.server.listening": "Interfaz web y APIs en {url}",
-  "log.server.setup": "Primer arranque: abre la interfaz web para crear el usuario.",
   "log.server.stopping": "Cerrando Nebula Server…",
   "log.server.userCreated": "Usuario creado: {user}",
   "log.serversUpdated": "Configuración de servidores actualizada",
@@ -452,6 +452,9 @@
   "server.auth.alreadySetup": "Nebula ya tiene un usuario. Entra con él.",
   "server.auth.bad": "Usuario o contraseña incorrectos.",
   "server.auth.badCurrent": "La contraseña actual no es correcta.",
+  "server.auth.badCode": "El código no es correcto. Sale en el registro de Nebula Server al arrancar, o con «nebula-server setup-code».",
+  "server.auth.slowDown": "Demasiados intentos a la vez desde esta dirección. Espera un poco y vuelve a probar.",
+  "server.auth.forged": "Petición rechazada: no parece venir de la interfaz de Nebula.",
   "server.auth.noUser": "Escribe un nombre de usuario.",
   "server.auth.required": "Tienes que entrar en Nebula.",
   "server.auth.short": "La contraseña debe tener al menos {n} caracteres.",
@@ -459,6 +462,8 @@
   "server.badAddress": "Dirección no válida: {address}",
   "server.bindFailed": "No se puede escuchar en {address}: {error}",
   "server.notAvailable": "No disponible en Nebula Server.",
+  "server.setup": "Primer arranque. Para crear tu usuario abre {url} (cambia localhost por la dirección de este equipo si entras desde otro). Código: {code}",
+  "server.noSetupCode": "No hay ningún código en {path}: o el usuario ya existe, o Nebula Server todavía no ha arrancado con esa carpeta.",
   "server.testOk": "Conexión correcta",
   "server.unknownCommand": "Orden desconocida: {command}",
   "server.configDamaged": "No se puede leer {path}: {error}. Nebula no arranca para no perder tus ajustes: arréglalo, recupéralo de una copia de seguridad o bórralo para empezar de cero.",
@@ -520,5 +525,8 @@
   "store.empty": "el archivo está vacío",
   "store.restored": "{file} estaba dañado ({error}) y se ha recuperado la versión anterior. El archivo dañado queda guardado como {kept}.",
   "store.aside": "No se pudo leer {file} ({error}). Se ha apartado como {kept} y se empieza de cero.",
-  "store.unreadable": "No se pudo leer {file}: {error}"
+  "store.unreadable": "No se pudo leer {file}: {error}",
+  "store.keyDamaged": "secret.key estaba dañado y se ha apartado como {kept}. Sin él no se pueden descifrar las contraseñas ni las API keys guardadas: vuelve a escribirlas en los ajustes.",
+  "store.inUse": "Ya hay otro Nebula en marcha con la carpeta de datos {path}. Ciérralo antes de abrir este.",
+  "store.noLock": "No se puede reservar la carpeta de datos con {path} ({error}). Asegúrate de que ningún otro Nebula la use a la vez."
 }

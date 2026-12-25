@@ -15,6 +15,10 @@ pub trait Platform: Send + Sync {
     fn tray_paused(&self, _paused: bool) {}
     /// Cambiaron los ajustes o la cuenta atrás de apagado (marca del menú de la bandeja).
     fn refresh_power(&self) {}
+    /// El programa ya sirve las APIs en su propio puerto (nebula-server): no hay que abrir otro.
+    fn serves_api(&self) -> bool {
+        false
+    }
     /// Muestra la ventana principal.
     fn show_main(&self) {}
     /// Abre o cierra la ventana de la cuenta atrás de apagado.

@@ -327,8 +327,8 @@
   "log.schedSpeed": "スケジューラ: 速度制限 {speed}。",
   "log.server.badLogin": "{from} からのサインインに失敗しました",
   "log.server.data": "データフォルダー: {path}",
+  "log.server.keyLocked": "API キーを復号できませんでした。再び読み取れるようになるか、設定 › アプリとデバイス › API で新しいキーを生成するまで、Sonarr と Radarr は接続できません。",
   "log.server.listening": "Web インターフェイスと API: {url}",
-  "log.server.setup": "初回起動: Web インターフェイスを開いてユーザーを作成してください。",
   "log.server.stopping": "Nebula Server を終了しています…",
   "log.server.userCreated": "ユーザーを作成しました: {user}",
   "log.serversUpdated": "サーバー設定を更新しました",
@@ -452,6 +452,9 @@
   "server.auth.alreadySetup": "Nebula にはすでにユーザーがいます。そのユーザーでサインインしてください。",
   "server.auth.bad": "ユーザー名またはパスワードが違います。",
   "server.auth.badCurrent": "現在のパスワードが違います。",
+  "server.auth.badCode": "コードが正しくありません。Nebula Server の起動時の出力に表示されます。「nebula-server setup-code」でも確認できます。",
+  "server.auth.slowDown": "このアドレスからの同時試行が多すぎます。少し待ってからもう一度お試しください。",
+  "server.auth.forged": "リクエストを拒否しました。Nebula の画面から送られたものではないようです。",
   "server.auth.noUser": "ユーザー名を入力してください。",
   "server.auth.required": "Nebula にサインインしてください。",
   "server.auth.short": "パスワードは {n} 文字以上にしてください。",
@@ -459,6 +462,8 @@
   "server.badAddress": "無効なアドレス: {address}",
   "server.bindFailed": "{address} で待ち受けできません: {error}",
   "server.notAvailable": "Nebula Server では利用できません。",
+  "server.setup": "初回起動です。ユーザーを作成するには {url} を開いてください（別の端末から開く場合は localhost をこのマシンのアドレスに置き換えます）。コード：{code}",
+  "server.noSetupCode": "{path} にコードはありません。ユーザーがすでに存在するか、Nebula Server がまだこのフォルダーで起動していません。",
   "server.testOk": "接続に成功しました",
   "server.unknownCommand": "不明なコマンド: {command}",
   "server.configDamaged": "{path} を読み込めません：{error}。設定を失わないよう Nebula は起動しません。修正するか、バックアップから復元するか、最初からやり直す場合は削除してください。",
@@ -520,5 +525,8 @@
   "store.empty": "ファイルが空です",
   "store.restored": "{file} が破損していたため（{error}）、前のバージョンを復元しました。破損したファイルは {kept} として残しています。",
   "store.aside": "{file} を読み込めませんでした（{error}）。{kept} として退避し、最初からやり直します。",
-  "store.unreadable": "{file} を読み込めませんでした：{error}"
+  "store.unreadable": "{file} を読み込めませんでした：{error}",
+  "store.keyDamaged": "secret.key が破損していたため、{kept} として退避しました。これがないと保存済みのパスワードや API キーを復号できません。設定で入力し直してください。",
+  "store.inUse": "データフォルダー {path} を使っている別の Nebula がすでに動作しています。これを開く前に終了してください。",
+  "store.noLock": "{path} でデータフォルダーを確保できません（{error}）。別の Nebula が同時に使っていないことを確認してください。"
 }

@@ -11,6 +11,7 @@
 //!   La app de escritorio guarda esa clave en el llavero del sistema (Llavero de macOS, libsecret
 //!   en Linux) con [`set_key_store`]; el archivo queda solo como reserva si el llavero no funciona.
 //!   Un llavero que falla (bloqueado) no es un llavero vacío: su clave no se sustituye.
+//!   Si la clave no se puede leer ni crear, no se guarda nada en claro: `protect` falla.
 use base64::Engine as _;
 #[cfg(not(any(windows, target_os = "android")))]
 use std::path::{Path, PathBuf};
@@ -164,8 +165,21 @@ fn with_store(store: &dyn KeyStore, file: &Path) -> Option<Keys> {
 
 #[cfg(not(any(windows, target_os = "android")))]
 fn load_or_create(path: &Path) -> Option<[u8; 32]> {
-    if let Ok(v) = std::fs::read(path) {
-        return v.try_into().ok();
+    match std::fs::read(path) {
+        Ok(v) => match <[u8; 32]>::try_from(v) {
+            Ok(k) => return Some(k),
+            // Vacío o cortado (un corte de luz al crearlo): con él no se puede descifrar nada. Se aparta
+            // y se empieza con otra, avisando de que hay que volver a escribir las contraseñas.
+            Err(_) => {
+                let kept = crate::store::set_aside(path)?;
+                crate::store::notice(t!("store.keyDamaged", kept = crate::util::file_name(&kept)));
+            }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => {
+            crate::lerror!("{}", t!("store.unreadable", file = path.display(), error = e));
+            return None;
+        }
     }
     use sha2::{Digest, Sha256};
     let mut h = Sha256::new();
@@ -173,18 +187,14 @@ fn load_or_create(path: &Path) -> Option<[u8; 32]> {
     h.update(uuid::Uuid::new_v4().as_bytes());
     let key: [u8; 32] = h.finalize().into();
     let _ = std::fs::create_dir_all(path.parent()?);
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
-    use std::io::Write;
-    match opts.open(path) {
-        Ok(mut f) => {
-            f.write_all(&key).ok()?;
-            Some(key)
-        }
+    match crate::store::create_private(path, &key) {
+        Ok(true) => Some(key),
         // Otro proceso la creó a la vez: se usa la suya.
-        Err(_) => std::fs::read(path).ok()?.try_into().ok(),
+        Ok(false) => std::fs::read(path).ok()?.try_into().ok(),
+        Err(e) => {
+            crate::lerror!("{}", t!("err.saveFile", path = path.display(), error = e));
+            None
+        }
     }
 }
 
@@ -193,7 +203,12 @@ pub fn protect(plain: &str) -> Option<String> {
     use chacha20poly1305::aead::{Aead, KeyInit};
     use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
     let b64 = base64::engine::general_purpose::STANDARD;
-    let Some(k) = keys() else { return Some(b64.encode(plain.as_bytes())) };
+    if KEY_DIR.get().is_none() {
+        // Sin carpeta de datos no hay dónde guardar una clave.
+        return Some(b64.encode(plain.as_bytes()));
+    }
+    // Sin clave es mejor no guardar que hacerlo en claro sin decirlo.
+    let k = keys()?;
     let nonce: [u8; 12] = uuid::Uuid::new_v4().as_bytes()[..12].try_into().ok()?;
     let ct = ChaCha20Poly1305::new(Key::from_slice(&k.main)).encrypt(Nonce::from_slice(&nonce), plain.as_bytes()).ok()?;
     let mut out = nonce.to_vec();
@@ -234,6 +249,18 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         }
+        // Vacío o cortado: se aparta y se crea otra, no se guarda sin cifrar.
+        for broken in [&b""[..], &b"corta"[..]] {
+            std::fs::write(&path, broken).unwrap();
+            let k2 = load_or_create(&path).unwrap();
+            assert_ne!(k2, k);
+            assert_eq!(std::fs::read(&path).unwrap(), k2);
+            assert!(std::fs::read_dir(&dir).unwrap().flatten().any(|f| std::fs::read(f.path()).unwrap() == broken));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        // Si no se puede leer ni crear, no hay clave.
+        std::fs::create_dir_all(&path).unwrap();
+        assert_eq!(load_or_create(&path), None);
         let _ = std::fs::remove_dir_all(&dir);
         // Con llavero: el archivo pasa al llavero y se borra; después sale del llavero.
         struct Mem {

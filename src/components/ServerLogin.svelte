@@ -4,6 +4,7 @@
   // nebula-server en el navegador: crear el usuario la primera vez o entrar. Se muestra antes
   // que la interfaz; al terminar se recarga la página ya con la sesión abierta.
   import { t } from '../lib/i18n.svelte.js';
+  import { authPost } from '../lib/transport.js';
   import Icon from './Icon.svelte';
   import logo from '../assets/logo.svg';
 
@@ -13,6 +14,8 @@
   let username = $state(setup ? 'admin' : '');
   let password = $state('');
   let repeat = $state('');
+  // El enlace que enseña el servidor al arrancar ya lo trae: #setup=XXXXX-XXXXX.
+  let code = $state(/[#&]setup=([\w-]+)/.exec(location.hash)?.[1] ?? '');
   let busy = $state(false);
   let error = $state(status ? '' : t('web.unreachable'));
 
@@ -25,14 +28,8 @@
     }
     busy = true;
     try {
-      const res = await fetch(setup ? 'api/v1/auth/setup' : 'api/v1/auth/login', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        credentials: 'same-origin',
-        body: JSON.stringify({ username, password }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw data.error ?? `HTTP ${res.status}`;
+      await authPost(setup ? 'setup' : 'login', { username, password, code: code.trim() });
+      if (location.hash) history.replaceState(null, '', location.pathname + location.search);
       location.reload();
     } catch (err) {
       error = String(err);
@@ -52,6 +49,13 @@
     </div>
     <h1>{setup ? t('web.setupTitle') : t('web.loginTitle')}</h1>
     {#if setup}<p class="muted">{t('web.setupDesc', { n: min })}</p>{/if}
+    {#if setup}
+      <label>
+        <span>{t('web.setupCode')}</span>
+        <input class="input code" bind:value={code} autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" placeholder="XXXXX-XXXXX" required />
+        <small class="muted">{t('web.setupCodeDesc')}</small>
+      </label>
+    {/if}
     <label>
       <span>{t('web.username')}</span>
       <input class="input" bind:value={username} autocomplete="username" autocapitalize="off" spellcheck="false" required />
@@ -67,7 +71,7 @@
       </label>
     {/if}
     {#if error}<div class="err"><Icon name="alert-triangle" size={14} /> {error}</div>{/if}
-    <button class="btn primary" type="submit" disabled={busy || !username.trim() || !password}>
+    <button class="btn primary" type="submit" disabled={busy || !username.trim() || !password || (setup && !code.trim())}>
       {#if busy}<Icon name="loader" size={16} class="spin" />{/if}
       {setup ? t('web.create') : t('web.signIn')}
     </button>
@@ -85,6 +89,8 @@
   label { display: flex; flex-direction: column; gap: 6px; }
   label span { font-size: 12.5px; color: var(--muted); font-weight: 600; }
   .input { height: 40px; }
+  .code { text-transform: uppercase; letter-spacing: 0.08em; font-variant-numeric: tabular-nums; }
+  small { font-size: 12px; line-height: 1.45; }
   .err { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--err); }
   .btn { height: 42px; justify-content: center; }
 </style>

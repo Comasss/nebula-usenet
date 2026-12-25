@@ -327,8 +327,8 @@
   "log.schedSpeed": "Планировщик: ограничение скорости {speed}.",
   "log.server.badLogin": "Неудачная попытка входа с {from}",
   "log.server.data": "Папка данных: {path}",
+  "log.server.keyLocked": "Не удалось расшифровать ключ API: Sonarr и Radarr не смогут подключиться, пока он снова не станет доступен или вы не создадите новый в «Настройки › Приложения и устройства › API».",
   "log.server.listening": "Веб-интерфейс и API: {url}",
-  "log.server.setup": "Первый запуск: откройте веб-интерфейс, чтобы создать пользователя.",
   "log.server.stopping": "Остановка Nebula Server…",
   "log.server.userCreated": "Пользователь создан: {user}",
   "log.serversUpdated": "Настройки серверов обновлены",
@@ -452,6 +452,9 @@
   "server.auth.alreadySetup": "В Nebula уже есть пользователь. Войдите под ним.",
   "server.auth.bad": "Неверное имя пользователя или пароль.",
   "server.auth.badCurrent": "Текущий пароль неверен.",
+  "server.auth.badCode": "Неверный код. Он выводится при запуске Nebula Server, либо выполните «nebula-server setup-code».",
+  "server.auth.slowDown": "Слишком много попыток одновременно с этого адреса. Подождите немного и попробуйте снова.",
+  "server.auth.forged": "Запрос отклонён: похоже, он пришёл не из интерфейса Nebula.",
   "server.auth.noUser": "Введите имя пользователя.",
   "server.auth.required": "Нужно войти в Nebula.",
   "server.auth.short": "Пароль должен содержать не менее {n} символов.",
@@ -459,6 +462,8 @@
   "server.badAddress": "Неверный адрес: {address}",
   "server.bindFailed": "Не удаётся слушать {address}: {error}",
   "server.notAvailable": "Недоступно в Nebula Server.",
+  "server.setup": "Первый запуск. Чтобы создать пользователя, откройте {url} (замените localhost адресом этого компьютера, если заходите с другого). Код: {code}",
+  "server.noSetupCode": "В {path} нет кода: либо пользователь уже создан, либо Nebula Server ещё не запускался с этой папкой.",
   "server.testOk": "Соединение установлено",
   "server.unknownCommand": "Неизвестная команда: {command}",
   "server.configDamaged": "Не удаётся прочитать {path}: {error}. Nebula не запускается, чтобы не потерять ваши настройки: исправьте файл, восстановите его из резервной копии или удалите, чтобы начать с нуля.",
@@ -520,5 +525,8 @@
   "store.empty": "файл пуст",
   "store.restored": "Файл {file} был повреждён ({error}); восстановлена предыдущая версия. Повреждённый файл сохранён как {kept}.",
   "store.aside": "Не удалось прочитать {file} ({error}). Файл отложен как {kept}, Nebula начинает с нуля.",
-  "store.unreadable": "Не удалось прочитать {file}: {error}"
+  "store.unreadable": "Не удалось прочитать {file}: {error}",
+  "store.keyDamaged": "Файл secret.key был повреждён и сохранён как {kept}. Без него не расшифровать сохранённые пароли и ключи API: введите их заново в настройках.",
+  "store.inUse": "Другой Nebula уже запущен с папкой данных {path}. Закройте его, прежде чем открывать этот.",
+  "store.noLock": "Не удалось занять папку данных через {path} ({error}). Убедитесь, что её не использует одновременно другой Nebula."
 }

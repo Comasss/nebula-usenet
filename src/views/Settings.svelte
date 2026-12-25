@@ -2,7 +2,7 @@
      Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE. -->
 <script>
   import { t, th, LANGUAGES, setLanguage, systemLanguage, locale } from '../lib/i18n.svelte.js';
-  import { invoke, listen } from '../lib/transport.js';
+  import { authPost, invoke, listen } from '../lib/transport.js';
   import { pickFolder, openUrl, isAndroid, isServer, isWindows, isDesktopApp } from '../lib/platform.js';
   import { fly, scale, slide } from 'svelte/transition';
   import Icon from '../components/Icon.svelte';
@@ -216,8 +216,12 @@
       .catch(() => {});
   }
   async function logout() {
-    await fetch('api/v1/auth/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {});
-    location.reload();
+    try {
+      await authPost('logout');
+      location.reload();
+    } catch (err) {
+      toast('error', String(err));
+    }
   }
   async function changePassword(e) {
     e.preventDefault();
@@ -624,8 +628,8 @@
             {/if}
             <SettingRow label={t('api.address')} description={t('api.addressDesc')}>
               <div class="urls">
-                {#if apiStatus?.running}
-                  {#each apiStatus.urls as url}
+                {#if isServer || apiStatus?.running}
+                  {#each isServer ? [`${location.origin}/api`] : apiStatus.urls as url}
                     <span class="url"><code>{url}</code><button class="btn ghost sm icon" onclick={() => copy(url)} aria-label={t('api.copy')} title={t('api.copy')}><Icon name="copy" size={13} /></button></span>
                   {/each}
                 {:else}
@@ -639,10 +643,12 @@
               <button class="btn ghost sm icon" onclick={() => copy(s.apiKey)} aria-label={t('api.copy')} title={t('api.copy')}><Icon name="copy" size={14} /></button>
               <button class="btn sm" onclick={regenerateKey}><Icon name="refresh" size={13} /> {t('api.regenerate')}</button>
             </SettingRow>
-            <SettingRow label={t('api.port')} description={t('api.portDesc')}>
-              <input class="input small" type="number" min="1024" max="65535" value={s.apiPort} onchange={num('apiPort', 1024, 65535)} />
-            </SettingRow>
-            <SettingRow icon="wifi" label={t('api.lan')} description={t('api.lanDesc')} checked={!!s.apiLan} onchange={set('apiLan')} />
+            {#if !isServer}
+              <SettingRow label={t('api.port')} description={t('api.portDesc')}>
+                <input class="input small" type="number" min="1024" max="65535" value={s.apiPort} onchange={num('apiPort', 1024, 65535)} />
+              </SettingRow>
+              <SettingRow icon="wifi" label={t('api.lan')} description={t('api.lanDesc')} checked={!!s.apiLan} onchange={set('apiLan')} />
+            {/if}
             <SettingMore label={t('api.sab.title')} hint={t('api.sab.desc')} rows={false}>
               <div class="sab">
                 <p>{t('api.sab.desc')}</p>
@@ -663,7 +669,7 @@
                 {#if !(s.categories ?? []).length}
                   <div class="sab-warn"><Icon name="alert-triangle" size={14} /> <span>{t('api.sab.noCategories')}</span> <button class="btn sm" onclick={() => go('categories')}>{t('settings.section.categories')}</button></div>
                 {/if}
-                {#if !s.apiLan}
+                {#if !isServer && !s.apiLan}
                   <div class="sab-hint"><Icon name="info" size={13} /> {t('api.sab.lanHint')}</div>
                 {/if}
                 <button class="btn sm" onclick={() => openUrl(SAB_DOCS_URL)}><Icon name="external" size={13} /> {t('api.sab.docs')}</button>

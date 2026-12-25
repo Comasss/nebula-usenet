@@ -327,8 +327,8 @@
   "log.schedSpeed": "المجدول: حد السرعة {speed}.",
   "log.server.badLogin": "محاولة تسجيل دخول فاشلة من {from}",
   "log.server.data": "مجلد البيانات: {path}",
+  "log.server.keyLocked": "تعذّر فك تشفير مفتاح API: لن يتمكن Sonarr وRadarr من الاتصال حتى يصبح مقروءًا من جديد أو تُنشئ مفتاحًا آخر من الإعدادات › التطبيقات والأجهزة › API.",
   "log.server.listening": "واجهة الويب وواجهات API على {url}",
-  "log.server.setup": "التشغيل الأول: افتح واجهة الويب لإنشاء المستخدم.",
   "log.server.stopping": "جارٍ إيقاف Nebula Server…",
   "log.server.userCreated": "تم إنشاء المستخدم: {user}",
   "log.serversUpdated": "حُدّثت إعدادات الخوادم",
@@ -452,6 +452,9 @@
   "server.auth.alreadySetup": "لدى Nebula مستخدم بالفعل. سجّل الدخول به.",
   "server.auth.bad": "اسم المستخدم أو كلمة المرور غير صحيحة.",
   "server.auth.badCurrent": "كلمة المرور الحالية غير صحيحة.",
+  "server.auth.badCode": "الرمز غير صحيح. يظهر في مخرجات Nebula Server عند بدء التشغيل، أو شغّل «nebula-server setup-code».",
+  "server.auth.slowDown": "محاولات كثيرة جدًا في الوقت نفسه من هذا العنوان. انتظر قليلًا ثم أعد المحاولة.",
+  "server.auth.forged": "رُفض الطلب: لا يبدو أنه صادر من واجهة Nebula.",
   "server.auth.noUser": "اكتب اسم مستخدم.",
   "server.auth.required": "يجب تسجيل الدخول إلى Nebula.",
   "server.auth.short": "يجب أن تتكون كلمة المرور من {n} أحرف على الأقل.",
@@ -459,6 +462,8 @@
   "server.badAddress": "عنوان غير صالح: {address}",
   "server.bindFailed": "تعذّر الاستماع على {address}: {error}",
   "server.notAvailable": "غير متاح في Nebula Server.",
+  "server.setup": "التشغيل الأول. لإنشاء المستخدم افتح {url} (استبدل localhost بعنوان هذا الجهاز إن كنت تدخل من جهاز آخر). الرمز: {code}",
+  "server.noSetupCode": "لا يوجد رمز في {path}: إما أن المستخدم موجود بالفعل، أو أن Nebula Server لم يبدأ بعد بهذا المجلد.",
   "server.testOk": "الاتصال ناجح",
   "server.unknownCommand": "أمر غير معروف: {command}",
   "server.configDamaged": "تعذّرت قراءة {path}: {error}. لن يبدأ Nebula حتى لا تفقد إعداداتك: أصلحه أو استعده من نسخة احتياطية أو احذفه للبدء من الصفر.",
@@ -520,5 +525,8 @@
   "store.empty": "الملف فارغ",
   "store.restored": "كان {file} تالفًا ({error}) وتمت استعادة الإصدار السابق. يُحتفظ بالملف التالف باسم {kept}.",
   "store.aside": "تعذّرت قراءة {file} ({error}). نُقل جانبًا باسم {kept} وسيبدأ Nebula من الصفر.",
-  "store.unreadable": "تعذّرت قراءة {file}: {error}"
+  "store.unreadable": "تعذّرت قراءة {file}: {error}",
+  "store.keyDamaged": "كان الملف secret.key تالفًا وقد حُفظ جانبًا باسم {kept}. من دونه لا يمكن فك تشفير كلمات المرور ومفاتيح API المحفوظة: أعد كتابتها في الإعدادات.",
+  "store.inUse": "هناك Nebula آخر يعمل بالفعل بمجلد البيانات {path}. أغلقه قبل فتح هذا.",
+  "store.noLock": "تعذّر حجز مجلد البيانات عبر {path} ‏({error}). تأكد من أن أي Nebula آخر لا يستخدمه في الوقت نفسه."
 }

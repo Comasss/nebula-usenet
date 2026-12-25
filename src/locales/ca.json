@@ -1264,6 +1264,8 @@
     "setupTitle": "Crea el teu usuari",
     "loginTitle": "Entra",
     "setupDesc": "És la primera vegada que obres aquest Nebula. L'usuari i la contrasenya protegeixen la interfície web; la contrasenya ha de tenir almenys {n} caràcters.",
+    "setupCode": "Codi d'instal·lació",
+    "setupCodeDesc": "Demostra que el servidor és teu. Surt al seu registre en arrencar (a Docker, «docker logs nebula»).",
     "username": "Usuari",
     "password": "Contrasenya",
     "repeat": "Repeteix la contrasenya",

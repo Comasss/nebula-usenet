@@ -327,8 +327,8 @@
   "log.schedSpeed": "शेड्यूलर: स्पीड सीमा {speed}।",
   "log.server.badLogin": "{from} से साइन इन का असफल प्रयास",
   "log.server.data": "डेटा फ़ोल्डर: {path}",
+  "log.server.keyLocked": "API कुंजी डिक्रिप्ट नहीं हो सकी: जब तक वह फिर से पढ़ी न जाए या आप सेटिंग्स › ऐप्स और डिवाइस › API में नई न बनाएँ, Sonarr और Radarr कनेक्ट नहीं हो सकते।",
   "log.server.listening": "वेब इंटरफ़ेस और API: {url}",
-  "log.server.setup": "पहली बार शुरू: उपयोगकर्ता बनाने के लिए वेब इंटरफ़ेस खोलें।",
   "log.server.stopping": "Nebula Server बंद हो रहा है…",
   "log.server.userCreated": "उपयोगकर्ता बनाया गया: {user}",
   "log.serversUpdated": "सर्वर कॉन्फ़िगरेशन अपडेट किया गया",
@@ -452,6 +452,9 @@
   "server.auth.alreadySetup": "Nebula में पहले से एक उपयोगकर्ता है। उसी से साइन इन करें।",
   "server.auth.bad": "उपयोगकर्ता नाम या पासवर्ड गलत है।",
   "server.auth.badCurrent": "मौजूदा पासवर्ड गलत है।",
+  "server.auth.badCode": "कोड सही नहीं है। यह Nebula Server शुरू होते समय उसके आउटपुट में दिखता है, या \"nebula-server setup-code\" चलाएँ।",
+  "server.auth.slowDown": "इस पते से एक साथ बहुत सारे प्रयास हुए। थोड़ा रुककर फिर कोशिश करें।",
+  "server.auth.forged": "अनुरोध अस्वीकार किया गया: यह Nebula के अपने इंटरफ़ेस से आया नहीं लगता।",
   "server.auth.noUser": "उपयोगकर्ता नाम लिखें।",
   "server.auth.required": "Nebula में साइन इन करना ज़रूरी है।",
   "server.auth.short": "पासवर्ड कम से कम {n} अक्षरों का होना चाहिए।",
@@ -459,6 +462,8 @@
   "server.badAddress": "अमान्य पता: {address}",
   "server.bindFailed": "{address} पर सुन नहीं सकते: {error}",
   "server.notAvailable": "Nebula Server में उपलब्ध नहीं है।",
+  "server.setup": "पहली शुरुआत। अपना उपयोगकर्ता बनाने के लिए {url} खोलें (दूसरे डिवाइस से खोलने पर localhost की जगह इस मशीन का पता लिखें)। कोड: {code}",
+  "server.noSetupCode": "{path} में कोई कोड नहीं है: या तो उपयोगकर्ता पहले से मौजूद है, या Nebula Server अभी तक उस फ़ोल्डर के साथ शुरू नहीं हुआ है।",
   "server.testOk": "कनेक्शन सफल",
   "server.unknownCommand": "अज्ञात कमांड: {command}",
   "server.configDamaged": "{path} पढ़ी नहीं जा सकती: {error}। आपकी सेटिंग्स न खोएँ इसलिए Nebula शुरू नहीं होगा: इसे ठीक करें, बैकअप से वापस लाएँ या नए सिरे से शुरू करने के लिए हटा दें।",
@@ -520,5 +525,8 @@
   "store.empty": "फ़ाइल खाली है",
   "store.restored": "{file} ख़राब थी ({error}) और पिछला संस्करण वापस लाया गया है। ख़राब फ़ाइल {kept} नाम से रखी गई है।",
   "store.aside": "{file} पढ़ी नहीं जा सकी ({error})। इसे {kept} नाम से अलग रख दिया गया है और शुरुआत नए सिरे से होगी।",
-  "store.unreadable": "{file} पढ़ी नहीं जा सकी: {error}"
+  "store.unreadable": "{file} पढ़ी नहीं जा सकी: {error}",
+  "store.keyDamaged": "secret.key खराब था और उसे {kept} नाम से अलग रख दिया गया है। उसके बिना सहेजे गए पासवर्ड और API कुंजियाँ डिक्रिप्ट नहीं हो सकतीं: उन्हें सेटिंग्स में फिर से लिखें।",
+  "store.inUse": "डेटा फ़ोल्डर {path} के साथ एक और Nebula पहले से चल रहा है। इसे खोलने से पहले उसे बंद करें।",
+  "store.noLock": "{path} से डेटा फ़ोल्डर आरक्षित नहीं हो सका ({error})। पक्का करें कि कोई दूसरा Nebula उसे साथ में इस्तेमाल न करे।"
 }

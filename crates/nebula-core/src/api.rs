@@ -71,6 +71,10 @@ pub fn restart(e: &Arc<Engine>) {
             let s = e.settings.read();
             (s.api_enabled, if s.api_port == 0 { DEFAULT_PORT } else { s.api_port }, s.api_lan)
         };
+        if e.platform.serves_api() {
+            set_status(ApiStatus { running: enabled, ..Default::default() });
+            return;
+        }
         if !enabled {
             if was_running {
                 crate::linfo!("{}", t!("log.api.stopped"));
@@ -311,6 +315,12 @@ async fn handle(e: Arc<Engine>, mut sock: TcpStream, peer: IpAddr) {
         let _ = write(&mut sock, false, plain(413, "Payload Too Large")).await;
         return;
     }
+    // Sin la clave por delante, los cuerpos se reciben de uno en uno: si no, cualquiera de la red podría
+    // llenar la memoria a base de subidas que luego se rechazan.
+    let _alone = match knows_key(&e, &req) || length.is_some_and(|l| l <= SMALL_BODY) {
+        true => None,
+        false => STRANGERS.acquire().await.ok(),
+    };
     if chunked || length.is_some_and(|l| l > 0) {
         if req.header("Expect").is_some_and(|v| v.eq_ignore_ascii_case("100-continue")) {
             let _ = sock.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").await;
@@ -345,6 +355,24 @@ async fn handle(e: Arc<Engine>, mut sock: TcpStream, peer: IpAddr) {
     let _ = write(&mut sock, req.method == "HEAD", resp).await;
 }
 
+/// Cuerpos que no hace falta guardar por turnos (un formulario, una orden).
+const SMALL_BODY: usize = 64 * 1024;
+static STRANGERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+
+/// ¿Trae la clave de la API en la dirección o en las cabeceras, antes de leer el cuerpo?
+fn knows_key(e: &Engine, req: &Request) -> bool {
+    let key = e.settings.read().api_key.trim().to_string();
+    let given = req.param("apikey").or_else(|| req.header("X-Api-Key")).unwrap_or("").trim();
+    !key.is_empty() && same_key(given, &key)
+}
+
+/// Lo mismo, para quien sirve las APIs con su propio servidor HTTP: decide si ya puede recibir un cuerpo
+/// grande.
+pub fn key_first(e: &Engine, query: &str, api_key_header: Option<&str>) -> bool {
+    let headers = api_key_header.map(|v| ("X-Api-Key".to_string(), v.to_string())).into_iter().collect();
+    knows_key(e, &Request { method: String::new(), path: String::new(), query: parse_query(query), headers, files: Vec::new() })
+}
+
 /// Respuesta de las APIs Newznab y SABnzbd para quien las sirva con su propio servidor HTTP
 /// (nebula-server las monta en su puerto).
 pub struct HttpReply {
@@ -359,8 +387,16 @@ pub struct HttpReply {
 pub async fn handle_http(e: &Arc<Engine>, method: &str, path: &str, query: &str, headers: Vec<(String, String)>, body: &[u8], peer: IpAddr) -> HttpReply {
     let mut req = Request { method: method.to_ascii_uppercase(), path: decode(path), query: parse_query(query), headers, files: Vec::new() };
     parse_body(&mut req, body);
-    let r = route(e, &req, peer).await;
+    let r = if e.settings.read().api_enabled { route(e, &req, peer).await } else { disabled(&req) };
     HttpReply { status: r.status, content_type: r.content_type, body: r.body, headers: r.headers }
+}
+
+/// Con la API desactivada en los ajustes. En la app no hay ni puerto; aquí es el de la interfaz.
+fn disabled(req: &Request) -> Response {
+    if req.param("mode").is_some() {
+        return json_response(200, &serde_json::json!({ "status": false, "error": "API disabled" }));
+    }
+    error(910, "API disabled")
 }
 
 fn plain(status: u16, text: &str) -> Response {

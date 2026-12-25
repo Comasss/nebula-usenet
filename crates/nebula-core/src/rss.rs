@@ -203,10 +203,10 @@ pub fn feeds(s: &Settings) -> Vec<RssFeed> {
             out.push(RssFeed {
                 id,
                 name: ix.label(),
-                url: String::new(),
                 indexer: ix.id.clone(),
                 interval_min: saved.map_or(DEFAULT_INTERVAL, |f| f.interval_min),
                 enabled: saved.map_or(true, |f| f.enabled),
+                ..Default::default()
             });
         }
     }

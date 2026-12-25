@@ -1243,6 +1243,8 @@
     "setupTitle": "创建你的账户",
     "loginTitle": "登录",
     "setupDesc": "这是你第一次打开这个 Nebula。用户名和密码用于保护网页界面;密码至少需要 {n} 个字符。",
+    "setupCode": "安装代码",
+    "setupCodeDesc": "用于证明服务器属于您。它显示在服务器启动时的输出中（Docker 中运行 “docker logs nebula”）。",
     "username": "用户名",
     "password": "密码",
     "repeat": "再次输入密码",

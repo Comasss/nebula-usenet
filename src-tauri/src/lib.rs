@@ -217,6 +217,10 @@ fn forward_events(app: AppHandle) {
     });
 }
 
+/// La carpeta de datos, reservada mientras Nebula esté abierto.
+#[cfg(desktop)]
+struct DataLock(#[allow(dead_code)] Option<std::fs::File>);
+
 /// Carpetas, registro, ajustes, idioma y herramientas: lo que hay que preparar antes del motor.
 fn boot(paths: config::AppPaths) -> (config::AppPaths, config::Settings) {
     logger::init(&paths.logs);
@@ -289,6 +293,20 @@ pub fn run() {
                 early = Some(boot(config::AppPaths::with(data, android::native_lib_dir())));
             }
             let (paths, settings) = early.take().expect("arranque");
+            // Otro Nebula con esta carpeta (nebula-server, u otro abierto con NEBULA_DATA_DIR): cada uno
+            // pisaría la cola y los ajustes del otro. Sin motor, la ventana no llega a enseñarse.
+            #[cfg(desktop)]
+            match store::lock_dir(&paths.data) {
+                Ok(lock) => {
+                    app.manage(DataLock(lock));
+                }
+                Err(msg) => {
+                    use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+                    lerror!("{}", msg);
+                    app.dialog().message(msg).title("Nebula").kind(MessageDialogKind::Error).show(|_| std::process::exit(1));
+                    return Ok(());
+                }
+            }
             // El motor lanza sus tareas en el runtime de Tauri y avisa por su bus, que se
             // reenvía tal cual como eventos de Tauri.
             nebula_core::rt::set_handle(tauri::async_runtime::handle().inner().clone());

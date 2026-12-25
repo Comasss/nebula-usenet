@@ -15,8 +15,9 @@ import { listen as tauriListen } from '@tauri-apps/api/event';
 /** Si la interfaz corre dentro de la app (Tauri) y no en un navegador. */
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
-/** Estado de la sesión en el navegador: `needsAuth` se activa si el servidor pide entrar. */
-export const session = { needsAuth: false, onAuthNeeded: null };
+/** Estado de la sesión en el navegador: `needsAuth` se activa si el servidor pide entrar. `onLink(hay)`
+ *  avisa al perder el servidor y al recuperarlo, y `unreachable()` da el texto para ese error. */
+export const session = { needsAuth: false, onAuthNeeded: null, onLink: null, unreachable: null };
 
 /** Llama a un comando del motor. Devuelve una promesa con su resultado (o su error, un texto). */
 export function invoke(cmd, args, options) {
@@ -43,7 +44,7 @@ async function httpInvoke(cmd, args, options) {
       body: raw ? args : JSON.stringify(args ?? {}),
     });
   } catch (e) {
-    throw String(e?.message ?? e);
+    throw session.unreachable?.() ?? String(e?.message ?? e);
   }
   if (res.status === 401) authNeeded();
   const text = await res.text();
@@ -57,6 +58,22 @@ async function httpInvoke(cmd, args, options) {
   return data;
 }
 
+/** Petición de acceso (entrar, salir, crear el usuario). Con cabecera JSON: sin ella el servidor cree que
+ *  la manda otra web. Falla con el texto del error. */
+export async function authPost(what, body) {
+  const res = await fetch(`api/v1/auth/${what}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    credentials: 'same-origin',
+    body: JSON.stringify(body ?? {}),
+  }).catch((e) => {
+    throw session.unreachable?.() ?? String(e?.message ?? e);
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw data.error ?? `HTTP ${res.status}`;
+  return data;
+}
+
 function authNeeded() {
   if (session.needsAuth) return;
   session.needsAuth = true;
@@ -65,16 +82,27 @@ function authNeeded() {
 
 const handlers = new Map();
 let socket = null;
+let asking = false;
 let retry = 0;
 let retryTimer = null;
 
-function connect() {
-  if (socket || !handlers.size) return;
+async function connect() {
+  if (socket || asking || !handlers.size || session.needsAuth) return;
+  // Los eventos llevan un token que solo puede leer esta página (la cookie la manda cualquiera).
+  asking = true;
+  const status = await fetch('api/v1/auth', { credentials: 'same-origin', cache: 'no-store' })
+    .then((r) => r.json())
+    .catch(() => null);
+  asking = false;
+  if (!status) return again();
+  if (!status.user) return authNeeded();
   const url = new URL('api/v1/events', location.href);
   url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  url.searchParams.set('token', status.eventsToken ?? '');
   const ws = new WebSocket(url);
   socket = ws;
   ws.onopen = () => {
+    session.onLink?.(true);
     // Tras una reconexión, la interfaz vuelve a pedir el estado completo.
     if (retry > 0) dispatch('reconnected', null);
     retry = 0;
@@ -88,12 +116,18 @@ function connect() {
     }
   };
   ws.onclose = () => {
-    if (socket === ws) socket = null;
-    if (!handlers.size || session.needsAuth) return;
-    // Reintenta cada vez más despacio, hasta 10 s.
-    clearTimeout(retryTimer);
-    retryTimer = setTimeout(connect, Math.min(10000, 500 * 2 ** retry++));
+    if (socket !== ws) return;
+    socket = null;
+    again();
   };
+}
+
+/** Vuelve a conectar, cada vez más despacio (hasta 10 s). A la segunda, se avisa de que no hay servidor. */
+function again() {
+  if (!handlers.size || session.needsAuth) return;
+  if (retry > 0) session.onLink?.(false);
+  clearTimeout(retryTimer);
+  retryTimer = setTimeout(connect, Math.min(10000, 500 * 2 ** retry++));
 }
 
 function dispatch(event, payload) {
@@ -108,9 +142,10 @@ function dispatch(event, payload) {
 
 /** Vuelve a abrir los eventos (tras entrar). */
 export function reconnectEvents() {
-  socket?.close();
+  const old = socket;
   socket = null;
-  retry = 0;
+  old?.close();
+  clearTimeout(retryTimer);
   connect();
 }
 

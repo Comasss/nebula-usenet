@@ -327,8 +327,8 @@
   "log.schedSpeed": "计划任务：速度限制 {speed}。",
   "log.server.badLogin": "来自 {from} 的登录失败",
   "log.server.data": "数据文件夹：{path}",
+  "log.server.keyLocked": "无法解密 API 密钥：在它恢复可读，或您在“设置 › 应用和设备 › API”中生成新密钥之前，Sonarr 和 Radarr 无法连接。",
   "log.server.listening": "网页界面和 API：{url}",
-  "log.server.setup": "首次启动：打开网页界面创建用户。",
   "log.server.stopping": "正在关闭 Nebula Server…",
   "log.server.userCreated": "已创建用户：{user}",
   "log.serversUpdated": "服务器配置已更新",
@@ -452,6 +452,9 @@
   "server.auth.alreadySetup": "Nebula 已有用户，请用它登录。",
   "server.auth.bad": "用户名或密码错误。",
   "server.auth.badCurrent": "当前密码不正确。",
+  "server.auth.badCode": "代码不正确。它显示在 Nebula Server 启动时的输出中，也可以运行 “nebula-server setup-code” 查看。",
+  "server.auth.slowDown": "来自此地址的尝试过多。请稍候再试。",
+  "server.auth.forged": "请求被拒绝：它似乎不是来自 Nebula 自己的界面。",
   "server.auth.noUser": "请输入用户名。",
   "server.auth.required": "需要登录 Nebula。",
   "server.auth.short": "密码至少需要 {n} 个字符。",
@@ -459,6 +462,8 @@
   "server.badAddress": "无效地址：{address}",
   "server.bindFailed": "无法在 {address} 上监听：{error}",
   "server.notAvailable": "Nebula Server 中不可用。",
+  "server.setup": "首次启动。要创建用户，请打开 {url}（如果从其他设备访问，请将 localhost 换成本机地址）。代码：{code}",
+  "server.noSetupCode": "{path} 中没有代码：用户可能已存在，或者 Nebula Server 尚未使用该文件夹启动过。",
   "server.testOk": "连接成功",
   "server.unknownCommand": "未知命令：{command}",
   "server.configDamaged": "无法读取 {path}：{error}。为避免丢失设置，Nebula 不会启动：请修复该文件、从备份恢复，或删除它以重新开始。",
@@ -520,5 +525,8 @@
   "store.empty": "文件为空",
   "store.restored": "{file} 已损坏（{error}），已恢复上一个版本。损坏的文件保留为 {kept}。",
   "store.aside": "无法读取 {file}（{error}）。已另存为 {kept}，并重新开始。",
-  "store.unreadable": "无法读取 {file}：{error}"
+  "store.unreadable": "无法读取 {file}：{error}",
+  "store.keyDamaged": "secret.key 已损坏，已另存为 {kept}。没有它就无法解密已保存的密码和 API 密钥：请在设置中重新输入。",
+  "store.inUse": "另一个 Nebula 正在使用数据文件夹 {path}。请先将其关闭，再打开此程序。",
+  "store.noLock": "无法通过 {path} 锁定数据文件夹（{error}）。请确保没有其他 Nebula 同时使用它。"
 }

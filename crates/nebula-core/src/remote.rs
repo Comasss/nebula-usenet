@@ -213,7 +213,7 @@ fn save() {
         };
     }
     if let Ok(json) = serde_json::to_string_pretty(&disk) {
-        if let Err(e) = crate::store::write_backed(&path, json.as_bytes(), true) {
+        if let Err(e) = crate::store::write_backed(&path, json.as_bytes()) {
             crate::lerror!("{}", e);
         }
     }

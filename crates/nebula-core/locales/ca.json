@@ -327,8 +327,8 @@
   "log.schedSpeed": "Programador: límit de velocitat {speed}.",
   "log.server.badLogin": "Intent d'entrada fallit des de {from}",
   "log.server.data": "Carpeta de dades: {path}",
+  "log.server.keyLocked": "No s'ha pogut desxifrar l'API key: Sonarr i Radarr no podran entrar fins que torni a ser possible o en generis una altra a Configuració › Aplicacions i dispositius › API.",
   "log.server.listening": "Interfície web i API a {url}",
-  "log.server.setup": "Primera arrencada: obre la interfície web per crear l'usuari.",
   "log.server.stopping": "Tancant Nebula Server…",
   "log.server.userCreated": "Usuari creat: {user}",
   "log.serversUpdated": "S'ha actualitzat la configuració dels servidors",
@@ -452,6 +452,9 @@
   "server.auth.alreadySetup": "Nebula ja té un usuari. Entra-hi amb ell.",
   "server.auth.bad": "Usuari o contrasenya incorrectes.",
   "server.auth.badCurrent": "La contrasenya actual no és correcta.",
+  "server.auth.badCode": "El codi no és correcte. Surt al registre de Nebula Server en arrencar, o amb «nebula-server setup-code».",
+  "server.auth.slowDown": "Massa intents alhora des d'aquesta adreça. Espera una mica i torna-ho a provar.",
+  "server.auth.forged": "Petició rebutjada: no sembla que vingui de la interfície de Nebula.",
   "server.auth.noUser": "Escriu un nom d'usuari.",
   "server.auth.required": "Has d'entrar a Nebula.",
   "server.auth.short": "La contrasenya ha de tenir almenys {n} caràcters.",
@@ -459,6 +462,8 @@
   "server.badAddress": "Adreça no vàlida: {address}",
   "server.bindFailed": "No es pot escoltar a {address}: {error}",
   "server.notAvailable": "No disponible a Nebula Server.",
+  "server.setup": "Primera arrencada. Per crear el teu usuari obre {url} (canvia localhost per l'adreça d'aquest equip si hi entres des d'un altre). Codi: {code}",
+  "server.noSetupCode": "No hi ha cap codi a {path}: o l'usuari ja existeix, o Nebula Server encara no ha arrencat amb aquesta carpeta.",
   "server.testOk": "Connexió correcta",
   "server.unknownCommand": "Ordre desconeguda: {command}",
   "server.configDamaged": "No es pot llegir {path}: {error}. Nebula no arrenca per no perdre els teus ajustos: arregla'l, recupera'l d'una còpia de seguretat o esborra'l per començar de zero.",
@@ -520,5 +525,8 @@
   "store.empty": "el fitxer és buit",
   "store.restored": "{file} estava malmès ({error}) i s'ha recuperat la versió anterior. El fitxer malmès queda desat com a {kept}.",
   "store.aside": "No s'ha pogut llegir {file} ({error}). S'ha apartat com a {kept} i es comença de zero.",
-  "store.unreadable": "No s'ha pogut llegir {file}: {error}"
+  "store.unreadable": "No s'ha pogut llegir {file}: {error}",
+  "store.keyDamaged": "secret.key estava malmès i s'ha apartat com a {kept}. Sense ell no es poden desxifrar les contrasenyes ni les API keys desades: torna a escriure-les a la configuració.",
+  "store.inUse": "Ja hi ha un altre Nebula en marxa amb la carpeta de dades {path}. Tanca'l abans d'obrir aquest.",
+  "store.noLock": "No es pot reservar la carpeta de dades amb {path} ({error}). Assegura't que cap altre Nebula la faci servir alhora."
 }

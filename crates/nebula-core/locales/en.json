@@ -327,8 +327,8 @@
   "log.schedSpeed": "Scheduler: speed limit {speed}.",
   "log.server.badLogin": "Failed sign-in attempt from {from}",
   "log.server.data": "Data folder: {path}",
+  "log.server.keyLocked": "The API key couldn't be decrypted: Sonarr and Radarr can't connect until it can be read again or you generate another one in Settings › Apps and devices › API.",
   "log.server.listening": "Web interface and APIs at {url}",
-  "log.server.setup": "First start: open the web interface to create the user.",
   "log.server.stopping": "Stopping Nebula Server…",
   "log.server.userCreated": "User created: {user}",
   "log.serversUpdated": "Server settings updated",
@@ -452,6 +452,9 @@
   "server.auth.alreadySetup": "Nebula already has a user. Sign in with it.",
   "server.auth.bad": "Wrong username or password.",
   "server.auth.badCurrent": "The current password is wrong.",
+  "server.auth.badCode": "That code isn't right. It's in Nebula Server's output when it starts, or run \"nebula-server setup-code\".",
+  "server.auth.slowDown": "Too many attempts at once from this address. Wait a moment and try again.",
+  "server.auth.forged": "Request rejected: it doesn't seem to come from Nebula's own interface.",
   "server.auth.noUser": "Enter a username.",
   "server.auth.required": "You need to sign in to Nebula.",
   "server.auth.short": "The password must be at least {n} characters long.",
@@ -459,6 +462,8 @@
   "server.badAddress": "Invalid address: {address}",
   "server.bindFailed": "Can't listen on {address}: {error}",
   "server.notAvailable": "Not available in Nebula Server.",
+  "server.setup": "First start. To create your user, open {url} (replace localhost with this machine's address if you open it from another one). Code: {code}",
+  "server.noSetupCode": "There's no code in {path}: either the user already exists or Nebula Server hasn't started with that folder yet.",
   "server.testOk": "Connection successful",
   "server.unknownCommand": "Unknown command: {command}",
   "server.configDamaged": "Can't read {path}: {error}. Nebula won't start so your settings aren't lost: fix it, restore it from a backup, or delete it to start from scratch.",
@@ -520,5 +525,8 @@
   "store.empty": "the file is empty",
   "store.restored": "{file} was damaged ({error}) and the previous version has been restored. The damaged file is kept as {kept}.",
   "store.aside": "Couldn't read {file} ({error}). It has been set aside as {kept} and Nebula starts from scratch.",
-  "store.unreadable": "Couldn't read {file}: {error}"
+  "store.unreadable": "Couldn't read {file}: {error}",
+  "store.keyDamaged": "secret.key was damaged and has been set aside as {kept}. Without it the saved passwords and API keys can't be decrypted: type them again in Settings.",
+  "store.inUse": "Another Nebula is already running with the data folder {path}. Close it before opening this one.",
+  "store.noLock": "The data folder can't be reserved with {path} ({error}). Make sure no other Nebula uses it at the same time."
 }

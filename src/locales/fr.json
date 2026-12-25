@@ -1264,6 +1264,8 @@
     "setupTitle": "Créez votre compte",
     "loginTitle": "Connexion",
     "setupDesc": "C'est la première fois que vous ouvrez ce Nebula. L'identifiant et le mot de passe protègent l'interface web ; le mot de passe doit comporter au moins {n} caractères.",
+    "setupCode": "Code d'installation",
+    "setupCodeDesc": "Il prouve que le serveur est à vous. Il apparaît dans sa sortie au démarrage (sous Docker, « docker logs nebula »).",
     "username": "Identifiant",
     "password": "Mot de passe",
     "repeat": "Répétez le mot de passe",
