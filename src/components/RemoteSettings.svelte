@@ -6,6 +6,7 @@
   // - Android ("Controlar un PC"): buscar PCs en la red, emparejarlos, añadir uno a mano y controlarlo.
   import { untrack } from 'svelte';
   import { t } from '../lib/i18n.svelte.js';
+  import { settingsPath } from '../lib/settingsNav.js';
   import { invoke, listen } from '../lib/transport.js';
   import Icon from './Icon.svelte';
   import SettingRow from './SettingRow.svelte';
@@ -115,7 +116,7 @@
           <button class="btn sm danger" onclick={() => revoke(dev)}><Icon name="x" size={13} /> {t('remote.revoke')}</button>
         </SettingRow>
       {:else}
-        <div class="empty-row"><Icon name="smartphone" size={16} /> {t('remote.noPhones')}</div>
+        <div class="empty-row"><Icon name="smartphone" size={16} /> {t('remote.noPhones', { path: settingsPath('devices', t('remote.mobileTitle')) })}</div>
       {/each}
     </div>
   {:else}

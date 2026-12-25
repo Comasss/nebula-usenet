@@ -3,6 +3,7 @@
 <script>
   // Pasar los ajustes a otro dispositivo: QR para enviar o recibir, pegar el código y confirmar.
   import { t } from '../lib/i18n.svelte.js';
+  import { settingsPath } from '../lib/settingsNav.js';
   import { isWindows } from '../lib/platform.js';
   import Modal from './Modal.svelte';
   import Icon from './Icon.svelte';
@@ -40,7 +41,7 @@
           {@render swap()}
         {:else if qr?.svg && !tr.error}
           <div class="qr-box"><div class="qr" class:big>{@html qr.svg}</div></div>
-          <p class="hint">{big ? t('transfer.sendHint') : t('transfer.receiveHint')}</p>
+          <p class="hint">{t(big ? 'transfer.sendHint' : 'transfer.receiveHint', { path: settingsPath('devices', t('settings.section.transfer'), t('transfer.scanLabel')) })}</p>
           {#if big}<p class="hint small">{t('transfer.fullHint')}</p>{/if}
           {@render swap()}
           {#if tr.mode === 'send'}

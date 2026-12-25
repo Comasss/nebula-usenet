@@ -7,6 +7,7 @@
   import { scale } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
   import { t } from '../lib/i18n.svelte.js';
+  import { settingsPath } from '../lib/settingsNav.js';
   import Icon from './Icon.svelte';
   import { ui, toast, d } from '../lib/state.svelte.js';
   import { call } from '../lib/remote.svelte.js';
@@ -65,7 +66,7 @@
           {#if armed?.power === m}<Icon name="check" size={14} />{/if}
         </button>
       {/each}
-      <div class="p-note">{armed && !armed.once ? t('finish.quick.always') : t('finish.quick.once')}</div>
+      <div class="p-note">{armed && !armed.once ? t('finish.quick.always', { path: settingsPath('post', t('settings.section.finish')) }) : t('finish.quick.once')}</div>
     </div>
   {/if}
 </div>

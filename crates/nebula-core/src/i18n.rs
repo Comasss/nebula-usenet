@@ -217,6 +217,30 @@ mod tests {
         }
     }
 
+    /// Los textos que mandan a un sitio de la interfaz lo llaman como allí, en cada idioma.
+    #[test]
+    fn menus_are_called_as_in_the_interface() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src/locales");
+        for (i, (code, _)) in LOCALES.iter().enumerate() {
+            let mut ui = HashMap::new();
+            flatten("", &serde_json::from_slice(&std::fs::read(root.join(format!("{code}.json"))).unwrap()).unwrap(), &mut ui);
+            let texts = &tables()[i];
+            for (key, menus) in [
+                ("cli.badKey", &["nav.settings", "web.section"][..]),
+                ("cli.noKey", &["nav.settings", "web.section"]),
+                ("server.auth.limitedKey", &["nav.settings", "web.section"]),
+                ("err.unwanted", &["nav.settings", "settings.section.post"]),
+                ("log.server.keyLocked", &["nav.settings", "settings.nav.devices", "settings.section.api"]),
+            ] {
+                for menu in menus {
+                    assert!(texts[key].contains(&ui[*menu]), "{code}: {key} no dice «{}»: {}", ui[*menu], texts[key]);
+                }
+            }
+            // La carpeta temporal se crea siempre con el mismo nombre.
+            assert!(ui["settings.tempDirDesc"].contains(crate::postproc::INCOMPLETE), "{code}: {}", ui["settings.tempDirDesc"]);
+        }
+    }
+
     #[test]
     fn backend_locales_complete() {
         let t = tables();
