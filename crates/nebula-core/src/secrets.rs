@@ -116,6 +116,16 @@ pub fn set_key_store(store: Box<dyn KeyStore>) {
     let _ = store;
 }
 
+/// Usar las claves que haya sin crear ninguna ni tocar el llavero: los ajustes son de otro programa (la línea de
+/// comandos lee los de la app).
+pub fn read_only() {
+    #[cfg(not(any(windows, target_os = "android")))]
+    let _ = BORROWED.set(());
+}
+
+#[cfg(not(any(windows, target_os = "android")))]
+static BORROWED: OnceLock<()> = OnceLock::new();
+
 /// Las claves: con `main` se cifra; `old` solo sirve para descifrar.
 #[cfg(not(any(windows, target_os = "android")))]
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -130,11 +140,22 @@ fn keys() -> Option<Keys> {
     static KEYS: OnceLock<Option<Keys>> = OnceLock::new();
     *KEYS.get_or_init(|| {
         let file = KEY_DIR.get()?.join("secret.key");
+        if BORROWED.get().is_some() {
+            return borrowed(STORE.get().map(|s| s.as_ref()), &file);
+        }
         match STORE.get() {
             Some(store) => with_store(store.as_ref(), &file),
             None => Some(Keys { main: load_or_create(&file)?, old: None }),
         }
     })
+}
+
+/// Las que ya hay, en el llavero y en el archivo.
+#[cfg(not(any(windows, target_os = "android")))]
+fn borrowed(store: Option<&dyn KeyStore>, file: &Path) -> Option<Keys> {
+    let on_file = std::fs::read(file).ok().and_then(|v| <[u8; 32]>::try_from(v).ok());
+    let kept = store.and_then(|s| s.get().ok()?).and_then(|v| <[u8; 32]>::try_from(v).ok());
+    Some(Keys { main: kept.or(on_file)?, old: on_file })
 }
 
 /// La clave con llavero: la del llavero si hay; si no, la del archivo (o una nueva) pasa al
@@ -284,7 +305,13 @@ mod tests {
             }
         }
         let only = |main| Some(Keys { main, old: None });
+        // Desde otro programa se leen las que haya, sin crear nada.
+        assert!(borrowed(None, &path).is_none() && borrowed(Some(&mem(true, true)), &path).is_none() && !dir.exists());
         let k = load_or_create(&path).unwrap();
+        let mut app = mem(true, false);
+        app.key = std::sync::Mutex::new(Some(vec![7; 32]));
+        assert_eq!(borrowed(Some(&app), &path), Some(Keys { main: [7; 32], old: Some(k) }));
+        assert_eq!(borrowed(None, &path).unwrap().main, k);
         let mut ok = mem(true, false);
         assert_eq!(with_store(&ok, &path), only(k));
         assert!(!path.exists());

@@ -141,7 +141,10 @@ async fn a_damaged_file_is_not_completed() {
         } else {
             srv.missing.lock().unwrap().insert(bad);
         }
-        let e = engine(&dir, vec![cfg], |s| s.api_key = "k".into());
+        let e = engine(&dir, vec![cfg], |s| {
+            s.api_key = "k".into();
+            s.api_enabled = true;
+        });
         add(&e, &post.nzb, |_| {});
         let h = finished(&e, 60).await;
         assert_eq!((h.status.as_str(), h.failed_stage.as_deref(), h.can_retry_extract), ("failed", Some("download"), true));
@@ -232,6 +235,7 @@ async fn a_shared_folder_is_never_overwritten_nor_handed_to_sonarr() {
     std::fs::write(mine.join("video.mkv"), b"un archivo mio").unwrap();
     let e = engine(&dir, vec![cfg], |s| {
         s.api_key = "k".into();
+        s.api_enabled = true;
         s.create_job_folder = false;
     });
     add(&e, &post.nzb, |r| r.dest_dir = mine.to_string_lossy().into());

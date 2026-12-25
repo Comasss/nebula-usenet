@@ -14,8 +14,8 @@ pub async fn run(cli: &Cli, c: Client) -> Res {
     let json = cli.json;
     match &cli.command {
         Command::Add { sources, cat, priority, via, name, paused, force } => {
-            FORCE.store(*force, std::sync::atomic::Ordering::Relaxed);
-            add(&c, json, sources, cat, priority, via, name, *paused).await
+            let with = Adding { cat: cat.as_deref(), via: via.as_deref(), name: name.as_deref(), paused: *paused, force: *force, ..Default::default() };
+            add(&c, json, sources, priority.as_deref(), with).await
         }
         Command::Queue => queue(&c, json).await,
         Command::Import { file, dry_run, replace } => import(&c, json, file, *dry_run, *replace).await,
@@ -40,25 +40,39 @@ fn done(json: bool, v: Value) {
 
 // ---- add ----
 
-#[allow(clippy::too_many_arguments)]
-/// `nebula add --force`: añadir aunque parezca repetido.
-static FORCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Cómo se añade un NZB.
+#[derive(Default, Clone)]
+struct Adding<'a> {
+    cat: Option<&'a str>,
+    prio: Option<i32>,
+    via: Option<&'a str>,
+    name: Option<&'a str>,
+    paused: bool,
+    /// Aunque parezca repetido.
+    force: bool,
+    newznab: Vec<u64>,
+}
 
-async fn add(c: &Client, json: bool, sources: &[String], cat: &Option<String>, priority: &Option<String>, via: &Option<String>, name: &Option<String>, paused: bool) -> Res {
-    let prio = match priority {
-        Some(p) => Some(fmt::parse_priority(p).ok_or_else(|| Fail::code(EXIT_USAGE, t!("cli.badPriority", value = p)))?),
-        None => None,
-    };
-    if name.is_some() && sources.len() > 1 {
+async fn add(c: &Client, json: bool, sources: &[String], priority: Option<&str>, mut with: Adding<'_>) -> Res {
+    if let Some(p) = priority {
+        with.prio = Some(fmt::parse_priority(p).ok_or_else(|| Fail::code(EXIT_USAGE, t!("cli.badPriority", value = p)))?);
+    }
+    if with.name.is_some() && sources.len() > 1 {
         return Err(Fail::code(EXIT_USAGE, t!("cli.nameOne")));
     }
-    if let Some(cat) = cat {
-        check_category(c, cat).await?;
+    let via;
+    if with.cat.is_some() || with.via.is_some() {
+        let settings = c.invoke("get_settings", Value::Null).await?;
+        if let Some(cat) = with.cat {
+            check_category(&settings, cat);
+        }
+        via = with.via.map(|v| find_method(&settings, v)).transpose()?;
+        with.via = via.as_deref();
     }
     let mut added = Vec::new();
     let mut failed = 0;
     for src in sources {
-        match add_one(c, src, cat.as_deref(), prio, via.as_deref(), name.as_deref(), paused, Vec::new()).await {
+        match add_source(c, Source::guess(src), &with).await {
             Ok((id, n)) => {
                 if !json {
                     println!("{}", t!("cli.added", name = n));
@@ -80,31 +94,40 @@ async fn add(c: &Client, json: bool, sources: &[String], cat: &Option<String>, p
 }
 
 /// Avisa (sin fallar) si la categoría no existe: Nebula la mandaría a Default, como SABnzbd.
-async fn check_category(c: &Client, cat: &str) -> Res {
-    let s = c.invoke("get_settings", Value::Null).await?;
-    let known: Vec<&str> = s.get("categories").and_then(Value::as_array).map(|a| a.iter().map(|x| str(x, "name")).collect()).unwrap_or_default();
+fn check_category(settings: &Value, cat: &str) {
+    let known: Vec<&str> = list(settings, "categories").map(|x| str(x, "name")).collect();
     if !cat.is_empty() && cat != "*" && !known.iter().any(|k| k.eq_ignore_ascii_case(cat)) {
         eprintln!("{}", t!("cli.unknownCategory", category = cat, known = if known.is_empty() { "—".to_string() } else { known.join(", ") }));
     }
-    Ok(())
 }
 
-/// Analiza el NZB en el servidor y lo pone en la cola. Devuelve (id, nombre).
-#[allow(clippy::too_many_arguments)]
-pub async fn add_one(
-    c: &Client,
-    src: &str,
-    cat: Option<&str>,
-    prio: Option<i32>,
-    via: Option<&str>,
-    name: Option<&str>,
-    paused: bool,
-    newznab: Vec<u64>,
-) -> Res<(String, String)> {
-    add_source(c, Source::guess(src), cat, prio, via, name, paused, newznab).await
+fn list<'a>(v: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
+    v.get(key).and_then(Value::as_array).into_iter().flatten()
 }
 
-pub enum Source<'a> {
+/// El método de descarga pedido con `--via`: `nntp`, `debrid`, o el nombre o el id de un servidor o de un servicio
+/// debrid. Con uno que no existe Nebula usaría el de siempre sin decirlo.
+fn find_method(settings: &Value, wanted: &str) -> Result<String, Fail> {
+    let wanted = wanted.trim();
+    if wanted == "nntp" || wanted == "debrid" {
+        return Ok(wanted.to_string());
+    }
+    let on = |x: &&Value| x.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+    let label = |x: &Value, other: &str| if str(x, "name").trim().is_empty() { str(x, other).to_string() } else { str(x, "name").to_string() };
+    let servers = list(settings, "servers").filter(on).map(|x| (format!("nntp:{}", str(x, "id")), label(x, "host")));
+    let all: Vec<(String, String)> = servers.chain(list(settings, "debrid").filter(on).map(|x| (str(x, "id").to_string(), label(x, "kind")))).collect();
+    let id = wanted.strip_prefix("nntp:").unwrap_or(wanted);
+    let found = all.iter().find(|(v, _)| v.strip_prefix("nntp:").unwrap_or(v) == id).or_else(|| all.iter().find(|(_, name)| name.eq_ignore_ascii_case(wanted)));
+    match found {
+        Some((v, _)) => Ok(v.clone()),
+        None => {
+            let known: Vec<&str> = ["nntp", "debrid"].into_iter().chain(all.iter().map(|(_, name)| name.as_str())).collect();
+            Err(Fail::code(EXIT_USAGE, t!("cli.unknownMethod", value = wanted, known = known.join(", "))))
+        }
+    }
+}
+
+enum Source<'a> {
     Url(&'a str, Option<&'a str>),
     File(&'a str),
 }
@@ -119,17 +142,8 @@ impl<'a> Source<'a> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub async fn add_source(
-    c: &Client,
-    src: Source<'_>,
-    cat: Option<&str>,
-    prio: Option<i32>,
-    via: Option<&str>,
-    name: Option<&str>,
-    paused: bool,
-    newznab: Vec<u64>,
-) -> Res<(String, String)> {
+/// Analiza el NZB en el servidor y lo pone en la cola. Devuelve (id, nombre).
+async fn add_source(c: &Client, src: Source<'_>, with: &Adding<'_>) -> Res<(String, String)> {
     let preview = match src {
         Source::Url(url, indexer) => c.invoke("inspect_nzb_url", json!({ "url": url, "indexerId": indexer })).await?,
         Source::File(path) => {
@@ -139,20 +153,20 @@ pub async fn add_source(
             c.invoke("inspect_nzb_file", json!({ "path": remote })).await?
         }
     };
-    let name = name.map(str::to_string).unwrap_or_else(|| str(&preview, "name").to_string());
+    let name = with.name.unwrap_or_else(|| str(&preview, "name")).to_string();
     let req = json!({
         "token": str(&preview, "token"),
         "name": name,
         "destDir": "",
         "password": preview.get("password").cloned().unwrap_or(Value::Null),
-        "paused": paused,
+        "paused": with.paused,
         "top": false,
         "options": Value::Null,
-        "via": via,
-        "category": cat,
-        "priority": prio,
-        "newznab": newznab,
-        "force": FORCE.load(std::sync::atomic::Ordering::Relaxed),
+        "via": with.via,
+        "category": with.cat,
+        "priority": with.prio,
+        "newznab": with.newznab,
+        "force": with.force,
     });
     let id = c.invoke("add_job", json!({ "req": req })).await?;
     Ok((id.as_str().unwrap_or_default().to_string(), name))
@@ -234,7 +248,7 @@ fn col(k: &str) -> String {
 }
 
 fn short(id: &str) -> String {
-    id.chars().take(8).collect()
+    id.chars().take(SHOWN).collect()
 }
 
 fn cat_label(c: &str) -> String {
@@ -245,23 +259,26 @@ fn cat_label(c: &str) -> String {
     }
 }
 
-/// Encuentra una descarga por su posición en la cola (1, 2…), su id o el principio del id.
+/// Letras de un id que enseña `nebula queue`.
+const SHOWN: usize = 8;
+
+/// Encuentra una descarga por su posición en la cola (1, 2…), su id o el principio del id. Un número corto es siempre
+/// una posición: `rm 3` con dos descargas no puede llevarse la que tenga un id que empiece por 3.
 fn find<'a>(items: &'a [Value], key: &str, allow_index: bool) -> Result<Option<&'a Value>, Fail> {
-    if allow_index {
-        if let Ok(n) = key.parse::<usize>() {
-            if n >= 1 && n <= items.len() && key.len() < 6 {
-                return Ok(Some(&items[n - 1]));
-            }
-        }
-    }
     if let Some(x) = items.iter().find(|x| str(x, "id") == key) {
         return Ok(Some(x));
     }
-    let m: Vec<&Value> = items.iter().filter(|x| str(x, "id").starts_with(key)).collect();
-    match m.len() {
-        0 => Ok(None),
-        1 => Ok(Some(m[0])),
-        _ => Err(Fail::code(EXIT_USAGE, t!("cli.ambiguous", id = key))),
+    if key.len() < SHOWN && !key.is_empty() && key.bytes().all(|b| b.is_ascii_digit()) {
+        let at = key.parse::<usize>().ok().and_then(|n| n.checked_sub(1)).filter(|_| allow_index);
+        return Ok(at.and_then(|i| items.get(i)));
+    }
+    if key.len() < 4 {
+        return Err(Fail::code(EXIT_USAGE, t!("cli.shortId", id = key)));
+    }
+    let mut m = items.iter().filter(|x| str(x, "id").starts_with(key));
+    match (m.next(), m.next()) {
+        (_, Some(_)) => Err(Fail::code(EXIT_USAGE, t!("cli.ambiguous", id = key))),
+        (one, None) => Ok(one),
     }
 }
 
@@ -344,41 +361,25 @@ async fn speed(c: &Client, json: bool, limit: Option<&str>) -> Res {
 
 #[allow(clippy::too_many_arguments)]
 async fn search(c: &Client, json: bool, query: &str, only: &[String], newznab: Option<&str>, grab: Option<usize>, cat: &Option<String>, limit: usize) -> Res {
-    let settings = c.invoke("get_settings", Value::Null).await?;
-    let indexers: Vec<Value> = settings
-        .get("indexers")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|ix| ix.get("enabled").and_then(Value::as_bool).unwrap_or(true))
-        .filter(|ix| only.is_empty() || only.iter().any(|o| str(ix, "id") == o || str(ix, "name").eq_ignore_ascii_case(o)))
-        .collect();
-    if indexers.is_empty() {
-        return Err(Fail::new(t!("cli.noIndexers")));
-    }
-    let c = Arc::new(c.clone());
-    let mut set = tokio::task::JoinSet::new();
-    for ix in &indexers {
-        let (c, id, q, cat) = (c.clone(), str(ix, "id").to_string(), query.to_string(), newznab.map(str::to_string));
-        let label = if str(ix, "name").is_empty() { str(ix, "url").to_string() } else { str(ix, "name").to_string() };
-        set.spawn(async move { (label, c.invoke("search_indexer", json!({ "id": id, "query": q, "category": cat, "offset": 0, "searchId": Value::Null })).await) });
-    }
-    let mut items: Vec<Value> = Vec::new();
-    while let Some(r) = set.join_next().await {
-        let Ok((label, r)) = r else { continue };
-        match r {
-            Ok(v) => items.extend(v.get("items").and_then(Value::as_array).cloned().unwrap_or_default()),
-            Err(e) => eprintln!("{} {}: {}", t!("cli.warning"), label, e.msg),
+    // Los números de la lista son los de la última búsqueda: buscar otra vez gastaría otra petición a cada indexador, y
+    // con un resultado nuevo entre medias el número sería el de otro.
+    let wanted = json!({ "server": c.base, "query": query, "indexers": only, "newznab": newznab });
+    let last = grab.and_then(|_| last_search(&wanted));
+    let mut items = match last {
+        Some(items) => items,
+        None => {
+            let items = ask_indexers(c, query, only, newznab).await?;
+            keep_search(&wanted, &items);
+            items
         }
-    }
-    items.sort_by_key(|x| std::cmp::Reverse(num(x, "date")));
+    };
     items.truncate(limit);
 
     if let Some(n) = grab {
         let item = items.get(n.wrapping_sub(1)).ok_or_else(|| Fail::code(EXIT_USAGE, t!("cli.noResultN", n = n)))?;
-        let newznab: Vec<u64> = item.get("categoryIds").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_u64).collect()).unwrap_or_default();
-        let (id, name) = add_source(&c, Source::Url(str(item, "link"), Some(str(item, "indexerId"))), cat.as_deref(), None, None, Some(str(item, "title")), false, newznab).await?;
+        let newznab: Vec<u64> = list(item, "categoryIds").filter_map(Value::as_u64).collect();
+        let with = Adding { cat: cat.as_deref(), name: Some(str(item, "title")), newznab, ..Default::default() };
+        let (id, name) = add_source(c, Source::Url(str(item, "link"), Some(str(item, "indexerId"))), &with).await?;
         if json {
             fmt::print_json(&json!({ "grabbed": { "id": id, "name": name } }));
         } else {
@@ -414,6 +415,61 @@ async fn search(c: &Client, json: bool, query: &str, only: &[String], newznab: O
     fmt::table(&head, &rows);
     println!("\n{}", t!("cli.grabHint"));
     Ok(())
+}
+
+/// Dónde se queda la última búsqueda, para `--grab`: solo la puede leer este usuario (los enlaces llevan su clave del
+/// indexador).
+fn search_file() -> Option<std::path::PathBuf> {
+    Some(dirs::cache_dir()?.join("nebula").join("last-search.json"))
+}
+
+const SEARCH_LIFE: u64 = 3600;
+
+fn keep_search(wanted: &Value, items: &[Value]) {
+    let Some(path) = search_file() else { return };
+    let _ = path.parent().map(std::fs::create_dir_all);
+    let kept = json!({ "at": nebula_core::util::now_secs(), "wanted": wanted, "items": items });
+    let _ = nebula_core::store::write_atomic(&path, kept.to_string().as_bytes());
+}
+
+fn last_search(wanted: &Value) -> Option<Vec<Value>> {
+    let kept: Value = nebula_core::store::peek(&search_file()?)?;
+    let fresh = nebula_core::util::now_secs().checked_sub(num(&kept, "at")).is_some_and(|age| age < SEARCH_LIFE);
+    (fresh && kept.get("wanted") == Some(wanted)).then(|| list(&kept, "items").cloned().collect())
+}
+
+/// Pregunta a todos los indexadores a la vez y junta los resultados, los más nuevos primero.
+async fn ask_indexers(c: &Client, query: &str, only: &[String], newznab: Option<&str>) -> Res<Vec<Value>> {
+    let settings = c.invoke("get_settings", Value::Null).await?;
+    let indexers: Vec<Value> = settings
+        .get("indexers")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|ix| ix.get("enabled").and_then(Value::as_bool).unwrap_or(true))
+        .filter(|ix| only.is_empty() || only.iter().any(|o| str(ix, "id") == o || str(ix, "name").eq_ignore_ascii_case(o)))
+        .collect();
+    if indexers.is_empty() {
+        return Err(Fail::new(t!("cli.noIndexers")));
+    }
+    let c = Arc::new(c.clone());
+    let mut set = tokio::task::JoinSet::new();
+    for ix in &indexers {
+        let (c, id, q, cat) = (c.clone(), str(ix, "id").to_string(), query.to_string(), newznab.map(str::to_string));
+        let label = if str(ix, "name").is_empty() { str(ix, "url").to_string() } else { str(ix, "name").to_string() };
+        set.spawn(async move { (label, c.invoke("search_indexer", json!({ "id": id, "query": q, "category": cat, "offset": 0, "searchId": Value::Null })).await) });
+    }
+    let mut items: Vec<Value> = Vec::new();
+    while let Some(r) = set.join_next().await {
+        let Ok((label, r)) = r else { continue };
+        match r {
+            Ok(v) => items.extend(list(&v, "items").cloned()),
+            Err(e) => eprintln!("{} {}: {}", t!("cli.warning"), label, e.msg),
+        }
+    }
+    items.sort_by_key(|x| std::cmp::Reverse(num(x, "date")));
+    Ok(items)
 }
 
 // ---- estado ----
@@ -463,21 +519,6 @@ async fn status(c: &Client, json: bool) -> Res {
         }
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn finds_jobs() {
-        let items = vec![json!({"id": "abc123", "name": "A"}), json!({"id": "abd999", "name": "B"})];
-        assert_eq!(str(find(&items, "2", true).unwrap().unwrap(), "name"), "B");
-        assert_eq!(str(find(&items, "abd", true).unwrap().unwrap(), "name"), "B");
-        assert!(find(&items, "ab", true).is_err());
-        assert!(find(&items, "zz", true).unwrap().is_none());
-        assert!(find(&items, "2", false).unwrap().is_none());
-    }
 }
 
 /// `nebula import`: lee el archivo, enseña lo que hay y lo añade todo (salvo con --dry-run).
@@ -539,4 +580,38 @@ async fn import(c: &Client, json: bool, file: &std::path::Path, dry_run: bool, r
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_jobs() {
+        let items = vec![json!({"id": "abc123de-1", "name": "A"}), json!({"id": "abc199f0-2", "name": "B"}), json!({"id": "30412345-3", "name": "C"})];
+        let name = |key: &str, index| find(&items, key, index).map(|x| x.map(|x| str(x, "name").to_string()));
+        assert_eq!(name("2", true).unwrap().as_deref(), Some("B"));
+        assert_eq!(name("abc19", true).unwrap().as_deref(), Some("B"));
+        assert!(name("abc1", true).is_err());
+        assert!(name("zzzz", true).unwrap().is_none());
+        // Un número corto es una posición, nunca el principio de un id: en el historial no hay posiciones.
+        assert!(name("30", true).unwrap().is_none() && name("3041", true).unwrap().is_none() && name("0", true).unwrap().is_none());
+        assert!(name("3", false).unwrap().is_none());
+        assert_eq!(name("30412345", false).unwrap().as_deref(), Some("C"));
+        // Con una o dos letras es muy fácil equivocarse de descarga.
+        assert!(name("ab", true).is_err() && name("", true).is_err());
+    }
+
+    #[test]
+    fn methods_by_name_or_id() {
+        let s = json!({
+            "servers": [{"id": "s1", "name": "Principal", "host": "news.a", "enabled": true}, {"id": "s2", "name": "", "host": "news.b", "enabled": true}, {"id": "s3", "name": "Apagado", "enabled": false}],
+            "debrid": [{"id": "d1", "name": "", "kind": "torbox", "enabled": true}],
+        });
+        let m = |v: &str| find_method(&s, v).ok();
+        assert_eq!((m("nntp").as_deref(), m("debrid").as_deref()), (Some("nntp"), Some("debrid")));
+        assert_eq!((m("principal").as_deref(), m("s1").as_deref(), m("nntp:s1").as_deref()), (Some("nntp:s1"), Some("nntp:s1"), Some("nntp:s1")));
+        assert_eq!((m("news.b").as_deref(), m("TorBox").as_deref(), m("d1").as_deref()), (Some("nntp:s2"), Some("d1"), Some("d1")));
+        assert!(m("Apagado").is_none() && m("otro").is_none());
+    }
 }

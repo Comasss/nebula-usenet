@@ -611,8 +611,10 @@ impl Job {
             return self.is_hopeless();
         }
         // Sin PAR2 cualquier hueco se queda, pero que falte un .nfo no importa.
-        let data: u64 = self.files.iter().filter(|f| !f.is_par2 && !f.held).map(|f| f.bytes).sum();
-        self.damaged().iter().any(|d| !crate::postproc::accessory(&d.name, d.bytes, data, 100))
+        let files: Vec<(PathBuf, u64)> = self.files.iter().filter(|f| !f.is_par2 && !f.held).map(|f| (PathBuf::from(&f.name), f.bytes)).collect();
+        let data: u64 = files.iter().map(|(_, b)| b).sum();
+        let sets = crate::postproc::group_archives(files);
+        self.damaged().iter().any(|d| !crate::postproc::accessory(&d.name, crate::postproc::at_stake(&sets, Path::new(&d.name), d.bytes), data, 100))
     }
 
     pub(crate) fn seg_done(&mut self, fi: usize, bytes: u64) {
@@ -950,9 +952,16 @@ pub struct HistoryEntry {
     /// Lo descargado no sirve: al reintentar se baja todo otra vez.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub bad_data: bool,
+    /// Artículos que no tenía ningún servidor (si había PAR2, puede que se haya reparado).
+    #[serde(skip_serializing_if = "none_missing")]
+    pub missing: u32,
     /// La entrega al destino que se quedó a medias.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub moving: Option<Moving>,
+}
+
+fn none_missing(n: &u32) -> bool {
+    *n == 0
 }
 
 impl HistoryEntry {
@@ -992,6 +1001,7 @@ impl Default for HistoryEntry {
             output: None,
             disk_full: false,
             bad_data: false,
+            missing: 0,
             moving: None,
         }
     }
@@ -1409,9 +1419,10 @@ pub struct OpenItem {
     pub value: String,
 }
 
-/// Servidor NNTP pedido con `via` = "nntp:<id>", si existe y está activo: (id, nombre).
+/// Servidor NNTP pedido con `via` = "nntp:<id>" (o solo el id), si existe y está activo: (id, nombre).
 pub fn pinned_server(s: &Settings, via: Option<&str>) -> Option<(String, String)> {
-    let id = via?.trim().strip_prefix("nntp:")?;
+    let via = via?.trim();
+    let id = via.strip_prefix("nntp:").unwrap_or(via);
     s.servers
         .iter()
         .find(|x| x.id == id && x.enabled && !x.host.trim().is_empty())
@@ -3051,6 +3062,7 @@ impl Engine {
             output: None,
             disk_full: false,
             bad_data: false,
+            missing: job.failed_segs,
             moving: job.x.moving.clone(),
         }
     }
@@ -3277,13 +3289,13 @@ impl Engine {
     }
 
     /// Repite el post-procesado con lo que hay en la carpeta temporal, sin descargar nada. Si la descarga
-    /// está dañada, entrega lo que se pueda.
-    pub fn retry_extract(self: &Arc<Self>, id: &str, password: Option<String>) -> Result<(), String> {
+    /// está dañada, entrega lo que se pueda. Devuelve el id que tiene ahora en la cola.
+    pub fn retry_extract(self: &Arc<Self>, id: &str, password: Option<String>) -> Result<String, String> {
         let entry = {
             let st = self.st.lock();
             st.history.iter().find(|h| h.id == id).cloned().ok_or_else(|| t!("err.historyNotFound"))?
         };
-        self.retry_pp(entry, password).map(|_| ())
+        self.retry_pp(entry, password)
     }
 
     fn retry_pp(self: &Arc<Self>, entry: HistoryEntry, password: Option<String>) -> Result<String, String> {
@@ -3391,8 +3403,14 @@ impl Engine {
         }
     }
 
+    /// La última foto de la cola, o una nueva si desde entonces se ha añadido, quitado o cambiado algo: quien acaba
+    /// de añadir una descarga por la API espera verla.
     pub fn snapshot(&self) -> Snapshot {
-        let last = self.st.lock().last_snapshot.clone();
+        let last = {
+            let st = self.st.lock();
+            let same = |v: &JobView, j: &Job| v.id == j.id && v.status == j.status && v.priority == j.priority && v.category == j.category;
+            st.last_snapshot.clone().filter(|s| s.paused == st.paused && s.jobs.len() == st.jobs.len() && s.jobs.iter().zip(&st.jobs).all(|(v, j)| same(v, j)))
+        };
         last.unwrap_or_else(|| self.snapshot_tick())
     }
 

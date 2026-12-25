@@ -368,7 +368,7 @@ pub fn resolve(s: &Settings, via: Option<&str>) -> Option<(DebridConfig, bool)> 
     let first = || s.debrid.iter().find(|d| d.usable()).cloned().map(|d| (d, true));
     let default = || if s.download_via == "debrid" || !has_nntp(s) { first() } else { None };
     match via.map(str::trim).filter(|v| !v.is_empty()) {
-        Some(v) if v == "nntp" || v.starts_with("nntp:") => None,
+        Some(v) if v == "nntp" || v.starts_with("nntp:") || crate::engine::pinned_server(s, Some(v)).is_some() => None,
         Some("debrid") => first(),
         Some(id) => s.debrid.iter().find(|d| d.id == id && d.usable()).cloned().map(|d| (d, false)).or_else(default),
         None => default(),
@@ -1728,6 +1728,7 @@ mod tests {
         s.servers[0].name = "Principal".into();
         assert_eq!(crate::engine::pinned_server(&s, Some("nntp:s1")), Some(("s1".into(), "Principal".into())));
         assert_eq!(crate::engine::pinned_server(&s, Some("nntp:otro")), None);
+        assert_eq!(crate::engine::pinned_server(&s, Some("s1")).map(|x| x.0).as_deref(), Some("s1"));
         assert_eq!(crate::engine::pinned_server(&s, Some("nntp")), None);
         s.servers[0].enabled = false;
         assert_eq!(crate::engine::pinned_server(&s, Some("nntp:s1")), None);

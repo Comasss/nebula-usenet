@@ -59,6 +59,42 @@ fn local_key(dirs: &[PathBuf]) -> Option<String> {
     dirs.iter().find_map(key)
 }
 
+/// Para leer las contraseñas de la app de escritorio sin cambiar nada suyo. La clave con la que las cifra está en el
+/// llavero del sistema (keychain.rs): se pide a las herramientas de cada sistema, para no llevar sus bibliotecas en un
+/// binario estático.
+pub fn borrow_passwords() {
+    nebula_core::secrets::read_only();
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    system_keychain();
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn system_keychain() {
+    use base64::Engine as _;
+    struct SystemKeychain;
+    impl nebula_core::secrets::KeyStore for SystemKeychain {
+        fn get(&self) -> Result<Option<Vec<u8>>, String> {
+            #[cfg(target_os = "macos")]
+            let (cmd, args) = ("security", ["find-generic-password", "-s", "Nebula", "-a", "secret-key", "-w"]);
+            #[cfg(target_os = "linux")]
+            let (cmd, args) = ("secret-tool", ["lookup", "service", "Nebula", "username", "secret-key"]);
+            let out = std::process::Command::new(cmd).args(args).output().map_err(|e| format!("{cmd}: {e}"))?;
+            let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if text.is_empty() {
+                // No está (o no se deja leer: entonces lo dirá la falta de contraseñas).
+                return Ok(None);
+            }
+            base64::engine::general_purpose::STANDARD.decode(text).map(Some).map_err(|e| e.to_string())
+        }
+        fn set(&self, _key: &[u8]) -> bool {
+            false
+        }
+    }
+    if std::env::var_os("NEBULA_DATA_DIR").is_none() {
+        nebula_core::secrets::set_key_store(Box::new(SystemKeychain));
+    }
+}
+
 /// Ajustes de un Nebula local, si hay uno y se pueden leer (la clave de cifrado es del usuario
 /// que corre el servidor).
 pub fn local_settings(dirs: &[PathBuf]) -> Option<Settings> {

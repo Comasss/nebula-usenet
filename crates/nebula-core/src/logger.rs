@@ -78,6 +78,13 @@ pub fn init(dir: &Path) {
     });
 }
 
+/// Suelta `nebula.log`, para poder borrar su carpeta (Windows no deja con él abierto).
+pub fn close() {
+    if let Some(l) = LOGGER.get() {
+        l.file.lock().file = None;
+    }
+}
+
 pub fn log(level: &'static str, msg: String) {
     let entry = LogEntry { ts: crate::util::now_ms(), level, msg };
     if ECHO.load(std::sync::atomic::Ordering::Relaxed) {

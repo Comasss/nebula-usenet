@@ -149,7 +149,7 @@ pub fn retry_history(e: Eng<'_>, id: String) -> Result<String, String> {
 
 #[tauri::command(async)]
 pub fn retry_extract(e: Eng<'_>, id: String, password: Option<String>) -> Result<(), String> {
-    e.inner().retry_extract(&id, password)
+    e.inner().retry_extract(&id, password).map(drop)
 }
 
 #[tauri::command(async)]

@@ -300,7 +300,9 @@ async fn pipeline(engine: &Arc<Engine>, c: &PpCtx) -> Result<Flow, Failure> {
     files.retain(|(p, _)| !discard.contains(p));
 
     let data: u64 = files.iter().map(|(_, s)| *s).sum();
-    let (serious, minor): (Vec<Damage>, Vec<Damage>) = damaged.into_iter().partition(|d| !accessory(&d.name, d.bytes, data, 100));
+    let sets = group_archives(files.clone());
+    let stake = |d: &Damage| at_stake(&sets, &c.work_dir.join(&d.name), d.bytes);
+    let (serious, minor): (Vec<Damage>, Vec<Damage>) = damaged.into_iter().partition(|d| !accessory(&d.name, stake(d), data, 100));
     if !serious.is_empty() && !c.pp_only {
         let names = serious.iter().take(3).map(|d| d.name.as_str()).collect::<Vec<_>>().join(", ");
         return Err(Failure::new("download", format!("{} ({})", lost_text(c, &serious), names)).retryable());
@@ -364,6 +366,11 @@ pub(crate) fn accessory(name: &str, bytes: u64, total: u64, share: u64) -> bool 
     static SAMPLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(?:^|[^a-z])(?:sample|proof)(?:[^a-z]|$)").unwrap());
     let lower = name.to_ascii_lowercase();
     lower.rsplit_once('.').is_some_and(|(_, e)| EXT.contains(&e)) || SAMPLE.is_match(&lower) || bytes.saturating_mul(share) < total
+}
+
+/// Lo que se pierde con un archivo dañado: si es un volumen de un comprimido, el comprimido entero.
+pub(crate) fn at_stake(sets: &[ArchiveSet], file: &Path, bytes: u64) -> u64 {
+    sets.iter().find(|s| s.members.iter().any(|m| m == file)).map_or(bytes, |s| s.size.max(bytes))
 }
 
 /// Los nombres de lo dañado, después de un cambio de nombres en la carpeta temporal.
@@ -1275,6 +1282,12 @@ mod tests {
     fn what_a_damaged_file_matters() {
         assert!(accessory("peli.nfo", 5_000, 10_000, 100) && accessory("Peli-sample.mkv", 50, 100, 100) && accessory("foto.webp", 1, 1_000, 100));
         assert!(!accessory("Peli.mkv", 900, 1_000, 100) && !accessory("Resample.mkv", 900, 1_000, 100) && !accessory("pista01.flac", 80, 1_000, 100));
+        // Un volumen pesa poco, pero sin él no se abre el comprimido.
+        let volumes: Vec<(PathBuf, u64)> = (1..=200).map(|n| (PathBuf::from(format!("Peli.part{n:03}.rar")), 50)).chain([(PathBuf::from("subs.zip"), 20)]).collect();
+        let sets = group_archives(volumes);
+        let stake = |f: &str, bytes| at_stake(&sets, Path::new(f), bytes);
+        assert_eq!((stake("Peli.part077.rar", 50), stake("subs.zip", 20), stake("otro.bin", 9)), (10_000, 20, 9));
+        assert!(!accessory("Peli.part077.rar", stake("Peli.part077.rar", 50), 10_020, 100) && accessory("subs.zip", stake("subs.zip", 20), 10_020, 100));
     }
 
     fn moving(to: PathBuf, own: bool, discard: &[&str]) -> Moving {

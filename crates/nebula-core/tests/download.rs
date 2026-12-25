@@ -6,7 +6,7 @@
 mod common;
 
 use common::*;
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 use nebula_core::categories::PRIO_FORCE;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

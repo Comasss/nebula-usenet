@@ -85,7 +85,7 @@ pub async fn call(e: &Arc<Engine>, cmd: &str, a: &Value) -> Result<Value, String
         "remove_history" => ok(e.remove_history(&arg::<String>(a, "id")?, arg::<Option<bool>>(a, "deleteFiles")?.unwrap_or(false))),
         "clear_history" => ok(e.clear_history(arg::<Option<bool>>(a, "onlyCompleted")?.unwrap_or(false))),
         "retry_history" => ok(e.retry_history(&arg::<String>(a, "id")?)?),
-        "retry_extract" => ok(e.retry_extract(&arg::<String>(a, "id")?, arg(a, "password")?)?),
+        "retry_extract" => ok(e.retry_extract(&arg::<String>(a, "id")?, arg(a, "password")?).map(drop)?),
 
         // ---- Indexadores y debrid ----
         "search_indexer" => ok(e
