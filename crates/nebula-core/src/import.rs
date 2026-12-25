@@ -871,7 +871,8 @@ Task4.Command=Script
                     Server1.Host=news.example.com\nServer1.Optional=yes\n";
         let imp = parse("", conf).unwrap();
         let home = dirs::home_dir().unwrap();
-        assert_eq!(imp.settings["downloadDir"], home.join("downloads/completed").to_str().unwrap());
+        // En Windows, `C:\\Users\\x/downloads` y `C:\\Users\\x\\downloads` son la misma carpeta.
+        assert_eq!(std::path::Path::new(imp.settings["downloadDir"].as_str().unwrap()), home.join("downloads").join("completed"));
         assert!(!imp.settings.contains_key("incompleteDir"));
         assert_eq!((imp.warnings.len(), imp.categories[0].dir.as_str(), imp.servers[0].optional), (1, "Movies", true));
         let imp = parse("", &format!("{}AppendCategoryDir=no\n", conf)).unwrap();

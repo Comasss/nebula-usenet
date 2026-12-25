@@ -2059,7 +2059,7 @@ mod tests {
             if n < MAX_TRIES {
                 assert_eq!(v["t"], "pairing");
                 drop(sock);
-                while recent_tries() <= n {
+                while recent_tries() <= n || !PAIRING.lock().is_empty() {
                     tokio::time::sleep(Duration::from_millis(10)).await;
                 }
             } else {
