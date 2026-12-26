@@ -871,6 +871,10 @@ jobs:
           set -euo pipefail
           tag="v$v"
           short="${GITHUB_SHA::7}"
+          signed=
+          if [ -s src-tauri/update-key.pub ]; then
+            signed=' `SHA256SUMS.txt.sig` is their signature, which the app checks before updating.'
+          fi
           cat > notes.md <<EOF
           <!-- nebula-autobuild -->
           @CHANGES@
@@ -886,7 +890,7 @@ jobs:
           | \`Nebula_${v}_android_arm64.apk\` | Android app (arm64, Android 7.0 or later). Open it on the phone to install it. |
           | \`nebula-server_${v}_linux_x64\`, \`nebula-server_${v}_linux_arm64\` | nebula-server for Linux servers and NAS: web interface and SABnzbd/Newznab APIs. A single static binary; see [docs/SERVER.md](https://github.com/$GITHUB_REPOSITORY/blob/main/docs/SERVER.md). |
           | \`nebula_${v}_linux_x64\`, \`nebula_${v}_linux_arm64\` | The \`nebula\` command line: control nebula-server or download an NZB on its own; see [docs/CLI.md](https://github.com/$GITHUB_REPOSITORY/blob/main/docs/CLI.md). |
-          | \`SHA256SUMS.txt\` | SHA-256 checksums to verify the files. \`gh attestation verify <file> --repo $GITHUB_REPOSITORY\` proves that a file came out of this repository's build. |
+          | \`SHA256SUMS.txt\` | SHA-256 checksums to verify the files.$signed \`gh attestation verify <file> --repo $GITHUB_REPOSITORY\` proves that a file came out of this repository's build. |
 
           Docker: \`docker pull ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/nebula:v$v\` (amd64 and arm64), see [docs/DOCKER.md](https://github.com/$GITHUB_REPOSITORY/blob/main/docs/DOCKER.md).
 
