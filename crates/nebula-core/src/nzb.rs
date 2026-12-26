@@ -2,7 +2,8 @@
 // Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
 
 use regex::Regex;
-use std::collections::HashSet;
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::sync::LazyLock;
 
@@ -58,6 +59,16 @@ pub fn vol_blocks_of(name: &str) -> Option<u32> {
     RE_VOL.captures(name).and_then(|c| c[1].parse().ok())
 }
 
+/// Lo que comparten los nombres de un juego PAR2: `Serie.S01E01.vol07+08.par2` y
+/// `Serie.S01E01.par2` dan `serie.s01e01`.
+pub fn par2_base(name: &str) -> String {
+    let end = RE_VOL.find(name).map(|m| m.start()).unwrap_or_else(|| {
+        let ext = name.len().saturating_sub(5);
+        if name.is_char_boundary(ext) && name[ext..].eq_ignore_ascii_case(".par2") { ext } else { name.len() }
+    });
+    name[..end].to_lowercase()
+}
+
 /// Obtiene el nombre de archivo a partir del "subject" de Usenet.
 pub fn filename_from_subject(subject: &str) -> String {
     if let Some(c) = RE_QUOTED.captures(subject) {
@@ -96,12 +107,20 @@ pub fn fingerprint(nzb: &Nzb) -> String {
     h.iter().take(12).map(|b| format!("{:02x}", b)).collect()
 }
 
+/// Lo que puede ocupar un NZB descomprimido. El de una subida de varios TB no llega a 200 MB, y sin
+/// límite uno hecho a propósito, de pocos KB, llenaría la memoria.
+const MAX_NZB: u64 = 512 * 1024 * 1024;
+
 pub fn maybe_gunzip(data: &[u8]) -> Result<Vec<u8>, String> {
     if data.len() > 2 && data[0] == 0x1f && data[1] == 0x8b {
         let mut out = Vec::new();
         flate2::read::GzDecoder::new(data)
+            .take(MAX_NZB + 1)
             .read_to_end(&mut out)
             .map_err(|e| t!("nzb.gzCorrupt", error = e))?;
+        if out.len() as u64 > MAX_NZB {
+            return Err(t!("nzb.tooBig"));
+        }
         Ok(out)
     } else {
         Ok(data.to_vec())
@@ -123,10 +142,43 @@ fn message_id(text: &str) -> String {
 /// Lo que admite el protocolo (RFC 3977, 3.6), con los `<>`.
 const MAX_ID: usize = 248;
 
+/// Lo que puede decir que ocupa un artículo. Los de verdad no llegan a 1 MB; con un número absurdo, la suma
+/// de todos daría la vuelta y el tamaño de la descarga no tendría sentido.
+const MAX_SEGMENT: u64 = u32::MAX as u64;
+
+/// Un XML puede definir entidades y repetirlas: pocos KB que al leerlos son gigas. Ni los NZB ni los feeds las necesitan,
+/// así que se quita la declaración que las trae. Nada si no se puede.
+pub fn plain_xml(text: &str) -> Option<Cow<'_, str>> {
+    let Some(start) = text.find("<!DOCTYPE").filter(|_| text.contains("<!ENTITY")) else { return Some(Cow::Borrowed(text)) };
+    // El final de la declaración, sin contar lo que va entre comillas.
+    let (mut quote, mut inside, mut end) = (None, false, None);
+    for (i, b) in text.bytes().enumerate().skip(start) {
+        match (quote, b) {
+            (Some(q), _) if q == b => quote = None,
+            (Some(_), _) => {}
+            (None, b'"' | b'\'') => quote = Some(b),
+            (None, b'[') => inside = true,
+            (None, b']') => inside = false,
+            (None, b'>') if !inside => {
+                end = Some(i + 1);
+                break;
+            }
+            _ => {}
+        }
+    }
+    let clean = format!("{}{}", &text[..start], &text[end?..]);
+    // Si queda otra, está escrito para engañar.
+    (!clean.contains("<!DOCTYPE")).then_some(Cow::Owned(clean))
+}
+
 pub fn parse(raw: &[u8]) -> Result<Nzb, String> {
     let data = maybe_gunzip(raw)?;
     let text = decode_text(&data);
-    let opts = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
+    drop(data);
+    let text = plain_xml(&text).ok_or_else(|| t!("nzb.invalidXml", error = "<!ENTITY>"))?;
+    // Un artículo necesita unos 60 bytes para tres nodos. Uno lleno de etiquetas vacías ocuparía mucho más en memoria.
+    let nodes_limit = (text.len() / 10).clamp(1_000_000, u32::MAX as usize) as u32;
+    let opts = roxmltree::ParsingOptions { allow_dtd: true, nodes_limit, ..Default::default() };
     let doc = roxmltree::Document::parse_with_options(&text, opts)
         .map_err(|e| t!("nzb.invalidXml", error = e))?;
     let root = doc.root_element();
@@ -173,7 +225,7 @@ pub fn parse(raw: &[u8]) -> Result<Nzb, String> {
                                 }
                                 segments.push(NzbSegment {
                                     number: s.attribute("number").and_then(|n| n.parse().ok()).unwrap_or(0),
-                                    bytes: s.attribute("bytes").and_then(|n| n.parse().ok()).unwrap_or(0),
+                                    bytes: s.attribute("bytes").and_then(|n| n.parse::<u64>().ok()).unwrap_or(0).min(MAX_SEGMENT),
                                     message_id: id,
                                 });
                             }
@@ -201,14 +253,15 @@ pub fn parse(raw: &[u8]) -> Result<Nzb, String> {
     if nzb.files.is_empty() {
         return Err(t!("nzb.empty"));
     }
-    // Nombres únicos
+    // Nombres únicos. Se apunta por qué número va cada uno: los hay con miles de archivos que se llaman igual.
     let mut seen = HashSet::new();
+    let mut next: HashMap<String, u32> = HashMap::new();
     for f in &mut nzb.files {
         let mut name = f.filename.clone();
-        let mut n = 2;
         while !seen.insert(name.to_ascii_lowercase()) {
+            let n = next.entry(f.filename.to_ascii_lowercase()).or_insert(2);
             name = format!("{} ({})", f.filename, n);
-            n += 1;
+            *n += 1;
         }
         f.filename = name;
     }
@@ -288,5 +341,62 @@ mod tests {
         assert!(vol.is_recovery_vol());
         assert!(named.is_recovery_vol());
         assert!(!data.is_recovery_vol());
+    }
+
+    #[test]
+    fn par2_names_of_the_same_set() {
+        for n in ["Serie.S01E01.par2", "Serie.S01E01.vol07+08.par2", "serie.s01e01.VOL000-01.PAR2"] {
+            assert_eq!(par2_base(n), "serie.s01e01");
+        }
+        assert_eq!(par2_base("Canción.par2"), "canción");
+        assert_eq!(par2_base("ñ"), "ñ");
+        assert_ne!(par2_base("a.vol0+1.par2"), par2_base("b.par2"));
+    }
+
+    /// Unas entidades que se repiten llenarían la memoria con un NZB de pocos KB.
+    #[test]
+    fn entities_are_not_expanded() {
+        let nzb = |doctype: &str, title: &str| {
+            format!(
+                r#"<?xml version="1.0"?>{}<nzb><head><meta type="title">{}</meta></head><file subject="a.rar"><segments><segment bytes="1" number="1">a@x</segment></segments></file></nzb>"#,
+                doctype, title
+            )
+        };
+        let bomb = nzb(&format!(r#"<!DOCTYPE nzb PUBLIC "a[" "b" [ <!ENTITY a "{}]>"> ]>"#, "x".repeat(100_000)), &"&a;".repeat(100_000));
+        assert!(parse(bomb.as_bytes()).is_err());
+        // Sin usarlas, se lee igual.
+        assert_eq!(parse(nzb(r#"<!DOCTYPE nzb [ <!ENTITY a "x"> ]>"#, "Hola").as_bytes()).unwrap().title.as_deref(), Some("Hola"));
+        // Una declaración partida no cuela otra.
+        assert!(plain_xml(r#"<!DOCTYPE a [ <!-- " --> <!ENTITY a "x"> ]><!DOCTYPE b [ <!ENTITY b "y"> ]><a/>"#).is_none());
+        assert!(plain_xml("<!DOCTYPE a [ <!ENTITY").is_none());
+        // Que lo mencione un título no cambia nada.
+        let normal = nzb(r#"<!DOCTYPE nzb PUBLIC "a" "b">"#, "x").replace("a.rar", "<![CDATA[<!ENTITY]]>");
+        assert!(matches!(plain_xml(&nzb("", "<!ENTITY")), Some(Cow::Borrowed(_))));
+        assert!(plain_xml(&normal).is_some_and(|t| t.contains("<nzb>")));
+    }
+
+    /// Con un tamaño absurdo la suma no da la vuelta, y miles de archivos que se llaman igual se leen en un momento.
+    #[test]
+    fn absurd_files() {
+        let file = |bytes: u64, n: u32| {
+            format!(r#"<file subject="&quot;a.rar&quot;"><segments><segment bytes="{bytes}" number="1">{n}a@x</segment><segment bytes="{bytes}" number="2">{n}b@x</segment></segments></file>"#)
+        };
+        let n = parse(format!("<nzb>{}</nzb>", file(u64::MAX, 1)).as_bytes()).unwrap();
+        assert_eq!(n.files[0].bytes, 2 * MAX_SEGMENT);
+        let many: String = (0..20_000).map(|i| file(1, i)).collect();
+        let start = std::time::Instant::now();
+        let n = parse(format!("<nzb>{many}</nzb>").as_bytes()).unwrap();
+        assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
+        let names: HashSet<&str> = n.files.iter().map(|f| f.filename.as_str()).collect();
+        assert!(names.len() == 20_000 && names.contains("a.rar") && names.contains("a.rar (2)") && names.contains("a.rar (20000)"));
+    }
+
+    /// Miles de etiquetas una dentro de otra agotaban la pila y cerraban el proceso.
+    #[test]
+    fn a_deeply_nested_nzb_is_an_error() {
+        for tag in ["segments", "head"] {
+            let xml = format!("<nzb>{}{}</nzb>", format!("<{}>", tag).repeat(200_000), format!("</{}>", tag).repeat(200_000));
+            assert!(parse(xml.as_bytes()).is_err());
+        }
     }
 }

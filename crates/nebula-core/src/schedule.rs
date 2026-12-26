@@ -31,6 +31,22 @@ pub fn due(rules: &[ScheduleRule], now: NaiveDateTime) -> Vec<ScheduleRule> {
         .collect()
 }
 
+/// Tareas que han tocado después del minuto `last` (contado desde 1970) y hasta `now`: la última de
+/// pausar o reanudar y la última de velocidad. Un equipo suspendido no ve pasar todos los minutos, y al
+/// despertar tiene que quedar como si los hubiera visto.
+pub fn due_since(rules: &[ScheduleRule], last: Option<i64>, now: NaiveDateTime) -> Vec<ScheduleRule> {
+    let minute = now.and_utc().timestamp() / 60;
+    let first = last.filter(|&l| l < minute).map_or(minute, |l| (l + 1).max(minute - 7 * 24 * 60));
+    let mut out: Vec<ScheduleRule> = Vec::new();
+    for m in first..=minute {
+        for r in due(rules, now - Duration::minutes(minute - m)) {
+            out.retain(|x| (x.action == "speed") != (r.action == "speed"));
+            out.push(r);
+        }
+    }
+    out
+}
+
 /// Estado que dejaron las tareas de los últimos 7 días: (¿en pausa?, límite KB/s).
 pub fn current(rules: &[ScheduleRule], now: NaiveDateTime) -> (Option<bool>, Option<u64>) {
     let mut pause: Option<(NaiveDateTime, bool)> = None;
@@ -93,5 +109,21 @@ mod tests {
         // Domingo: lo último fue reanudar el viernes.
         assert_eq!(current(&rules, at(8, 12, 0)).0, Some(false));
         assert_eq!(current(&[], at(8, 12, 0)), (None, None));
+    }
+
+    #[test]
+    fn a_suspended_computer_catches_up() {
+        let rules = vec![rule(&[], "08:00", "pause", 0), rule(&[], "18:30", "resume", 0), rule(&[], "17:00", "speed", 5120)];
+        let minute = |t: NaiveDateTime| t.and_utc().timestamp() / 60;
+        let done = |from: NaiveDateTime, to: NaiveDateTime| due_since(&rules, Some(minute(from)), to).into_iter().map(|r| r.action).collect::<Vec<_>>();
+        assert_eq!(done(at(2, 7, 0), at(2, 12, 0)), ["pause"]);
+        assert_eq!(done(at(2, 7, 0), at(2, 20, 0)), ["speed", "resume"]);
+        // Lo que ya se hizo no se repite, y al arrancar solo cuenta el minuto actual.
+        assert!(done(at(2, 8, 0), at(2, 8, 1)).is_empty());
+        assert_eq!(due_since(&rules, None, at(2, 8, 0)).len(), 1);
+        assert!(due_since(&rules, None, at(2, 9, 0)).is_empty());
+        // Meses suspendido, o el reloj atrasado: ni cuelgue ni error.
+        assert_eq!(done(at(1, 0, 0) - Duration::days(400), at(9, 12, 0)), ["speed", "pause"]);
+        assert_eq!(done(at(9, 12, 0), at(2, 8, 0)), ["pause"]);
     }
 }

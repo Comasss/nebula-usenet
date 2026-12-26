@@ -90,10 +90,14 @@
     moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
     message: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
   };
+
+  // Señalan hacia un lado: en árabe se les da la vuelta.
+  const TURNS = ['chevron-left', 'chevron-right', 'arrow-right', 'log-out'];
 </script>
 
 <svg
   class="icon {cls}"
+  class:turns={TURNS.includes(name)}
   width={size}
   height={size}
   viewBox="0 0 24 24"
@@ -106,4 +110,5 @@
 
 <style>
   .icon { flex-shrink: 0; display: block; }
+  :global([dir='rtl']) .icon.turns { transform: scaleX(-1); }
 </style>

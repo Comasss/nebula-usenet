@@ -62,13 +62,13 @@ pub fn discard_pending(e: Eng, token: String) {
     e.discard_pending(&token);
 }
 
-#[tauri::command]
-pub fn add_job(e: Eng, req: AddRequest) -> Result<String, String> {
+#[tauri::command(async)]
+pub fn add_job(e: Eng<'_>, req: AddRequest) -> Result<String, String> {
     e.inner().add_job(req)
 }
 
-#[tauri::command]
-pub fn get_stats(e: Eng) -> Vec<StatRecord> {
+#[tauri::command(async)]
+pub fn get_stats(e: Eng<'_>) -> Vec<StatRecord> {
     e.stats()
 }
 
@@ -92,8 +92,8 @@ pub fn resume_job(e: Eng, id: String) {
     e.inner().resume_job(&id);
 }
 
-#[tauri::command]
-pub fn remove_job(e: Eng, id: String, delete_files: bool) {
+#[tauri::command(async)]
+pub fn remove_job(e: Eng<'_>, id: String, delete_files: bool) {
     e.remove_job(&id, delete_files);
 }
 
@@ -117,47 +117,47 @@ pub fn set_paused(e: Eng, paused: bool) {
     e.set_paused(paused);
 }
 
-#[tauri::command]
-pub fn set_speed_limit(e: Eng, kbps: u64) -> Result<(), String> {
+#[tauri::command(async)]
+pub fn set_speed_limit(e: Eng<'_>, kbps: u64) -> Result<(), String> {
     e.set_speed_limit(kbps)
 }
 
-#[tauri::command]
-pub fn reset_quota(e: Eng, id: String) {
+#[tauri::command(async)]
+pub fn reset_quota(e: Eng<'_>, id: String) {
     e.reset_quota(&id)
 }
 
-#[tauri::command]
-pub fn get_history(e: Eng) -> Vec<HistoryEntry> {
+#[tauri::command(async)]
+pub fn get_history(e: Eng<'_>) -> Vec<HistoryEntry> {
     e.history()
 }
 
-#[tauri::command]
-pub fn remove_history(e: Eng, id: String, delete_files: bool) {
+#[tauri::command(async)]
+pub fn remove_history(e: Eng<'_>, id: String, delete_files: bool) {
     e.remove_history(&id, delete_files);
 }
 
-#[tauri::command]
-pub fn clear_history(e: Eng, only_completed: bool) {
+#[tauri::command(async)]
+pub fn clear_history(e: Eng<'_>, only_completed: bool) {
     e.clear_history(only_completed);
 }
 
-#[tauri::command]
-pub fn retry_history(e: Eng, id: String) -> Result<String, String> {
+#[tauri::command(async)]
+pub fn retry_history(e: Eng<'_>, id: String) -> Result<String, String> {
     e.inner().retry_history(&id)
 }
 
-#[tauri::command]
-pub fn retry_extract(e: Eng, id: String, password: Option<String>) -> Result<(), String> {
-    e.inner().retry_extract(&id, password)
+#[tauri::command(async)]
+pub fn retry_extract(e: Eng<'_>, id: String, password: Option<String>) -> Result<(), String> {
+    e.inner().retry_extract(&id, password).map(drop)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn open_path(path: String) -> Result<(), String> {
     os::open_path(&path)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn reveal_path(path: String) -> Result<(), String> {
     os::reveal_path(&path)
 }
@@ -167,12 +167,12 @@ pub fn get_logs() -> Vec<LogEntry> {
     logger::entries()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn clear_logs() {
     logger::clear();
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn disk_free(path: String) -> Option<u64> {
     nebula_core::sys::disk_free(std::path::Path::new(&path))
 }
@@ -196,9 +196,12 @@ pub fn app_info(e: Eng) -> AppInfo {
 #[tauri::command]
 pub fn app_ready(app: AppHandle, e: Eng) {
     if e.ui_ready() {
-        let minimized = std::env::args().any(|a| a == "--minimized") || e.settings.read().start_minimized;
+        #[cfg(desktop)]
+        let hidden = app.try_state::<crate::StartHidden>().is_some_and(|s| s.0);
+        #[cfg(mobile)]
+        let hidden = false;
         if let Some(w) = app.get_webview_window("main") {
-            if !minimized {
+            if !hidden {
                 let _ = w.show();
                 let _ = w.set_focus();
             }
@@ -250,8 +253,8 @@ pub fn api_status() -> nebula_core::api::ApiStatus {
     nebula_core::api::status()
 }
 
-#[tauri::command]
-pub fn get_indexer_stats(e: Eng) -> Vec<IndexerEvent> {
+#[tauri::command(async)]
+pub fn get_indexer_stats(e: Eng<'_>) -> Vec<IndexerEvent> {
     e.indexer_stats()
 }
 
@@ -267,14 +270,14 @@ pub async fn indexer_discover(url: String, api_key: String) -> Result<Vec<Indexe
 }
 
 /// Lee un sabnzbd.ini o nzbget.conf sin cambiar nada.
-#[tauri::command]
-pub fn import_preview(e: Eng, kind: Option<String>, text: String) -> Result<nebula_core::import::Imported, String> {
+#[tauri::command(async)]
+pub fn import_preview(e: Eng<'_>, kind: Option<String>, text: String) -> Result<nebula_core::import::Imported, String> {
     e.import_preview(&kind.unwrap_or_default(), &text)
 }
 
 /// Añade a los ajustes lo elegido de una importación.
-#[tauri::command]
-pub fn import_apply(e: Eng, imported: nebula_core::import::Imported, choice: nebula_core::import::Choice) -> Result<nebula_core::import::Applied, String> {
+#[tauri::command(async)]
+pub fn import_apply(e: Eng<'_>, imported: nebula_core::import::Imported, choice: nebula_core::import::Choice) -> Result<nebula_core::import::Applied, String> {
     e.import_apply(&imported, &choice)
 }
 
@@ -285,12 +288,12 @@ pub async fn save_nzb_url(e: Eng<'_>, url: String, dir: String, name: String, in
 }
 
 /// Guarda el NZB de una vista previa ya analizada (sin volver a pedirlo al indexador).
-#[tauri::command]
-pub fn save_pending_nzb(e: Eng, token: String, dir: String, name: String) -> Result<String, String> {
+#[tauri::command(async)]
+pub fn save_pending_nzb(e: Eng<'_>, token: String, dir: String, name: String) -> Result<String, String> {
     e.save_pending_nzb(&token, &dir, &name)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn open_url(url: String) -> Result<(), String> {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return Err(t!("err.invalidLink"));
@@ -324,6 +327,8 @@ pub struct Resumed {
     clipboard: Vec<String>,
     /// Si se puede escribir en el almacenamiento compartido.
     storage: bool,
+    /// Queda algún archivo por llegar: hay que volver a preguntar en un momento.
+    more: bool,
 }
 
 /// La interfaz vuelve a primer plano (en Android): entrega lo que haya llegado mientras tanto.
@@ -336,8 +341,11 @@ pub async fn app_resumed(e: Eng<'_>) -> Result<Resumed, String> {
             (s.clipboard_monitor, s.clipboard_patterns.clone())
         };
         let r = crate::android::resume(enabled).await;
+        for error in &r.errors {
+            e.toast("error", t!("err.readFile", error = error));
+        }
         let clipboard = if enabled { nebula_core::util::detect_nzb_urls(&r.clipboard, &patterns) } else { Vec::new() };
-        Ok(Resumed { files: r.files, urls: r.urls, clipboard, storage: r.storage })
+        Ok(Resumed { files: r.files, urls: r.urls, clipboard, storage: r.storage, more: r.more })
     }
     #[cfg(not(target_os = "android"))]
     {
@@ -401,11 +409,17 @@ pub fn open_app_settings() {
 
 /// Guarda un .nzb elegido con el selector de archivos del sistema (llega su contenido, no una
 /// ruta) y devuelve la ruta donde ha quedado. El nombre va en la cabecera `x-name`, codificado
-/// con encodeURIComponent.
-#[tauri::command]
-pub fn import_nzb(e: Eng, request: tauri::ipc::Request<'_>) -> Result<String, String> {
-    let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
-        return Err(t!("err.internal"));
+/// con encodeURIComponent. En Android, donde Tauri no pasa datos binarios, llega `{ name, data }` con el
+/// contenido en base64.
+#[tauri::command(async)]
+pub fn import_nzb(e: Eng<'_>, request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    use base64::Engine as _;
+    let data = match request.body() {
+        tauri::ipc::InvokeBody::Raw(data) => data,
+        tauri::ipc::InvokeBody::Json(v) => {
+            let data = v["data"].as_str().and_then(|d| base64::engine::general_purpose::STANDARD.decode(d).ok()).ok_or_else(|| t!("err.internal"))?;
+            return e.import_nzb(v["name"].as_str().unwrap_or_default(), &data);
+        }
     };
     let name = request
         .headers()
@@ -417,13 +431,13 @@ pub fn import_nzb(e: Eng, request: tauri::ipc::Request<'_>) -> Result<String, St
 }
 
 /// Subcarpetas de una carpeta, para el selector de carpetas propio de la versión móvil.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_dirs(path: String) -> Result<DirList, String> {
     nebula_core::facade::list_dirs(&path)
 }
 
 /// Crea una carpeta (botón "Nueva carpeta" del selector de carpetas).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn make_dir(path: String) -> Result<(), String> {
     nebula_core::facade::make_dir(&path)
 }
@@ -470,12 +484,12 @@ pub async fn update_install(app: AppHandle) -> Result<crate::updater::InstallRes
 
 // ---- Pasar los ajustes a otro dispositivo ----
 
-#[tauri::command]
-pub fn transfer_export(e: Eng) -> Result<nebula_core::transfer::QrCode, String> {
+#[tauri::command(async)]
+pub fn transfer_export(e: Eng<'_>) -> Result<nebula_core::transfer::QrCode, String> {
     nebula_core::transfer::export_qr(&e.settings.read())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn transfer_preview(code: String) -> Result<crate::transfer::Preview, String> {
     crate::transfer::preview(&code)
 }
@@ -561,6 +575,12 @@ pub async fn remote_pair(addr: String, name: String) -> Result<crate::remote::Pc
     crate::remote::pair(&addr, &name).await
 }
 
+/// El código que sale en el PC es el mismo que en este móvil.
+#[tauri::command]
+pub fn remote_pair_confirm() {
+    crate::remote::confirm_pairing();
+}
+
 #[tauri::command]
 pub fn remote_pair_cancel() {
     crate::remote::cancel_pairing();
@@ -600,6 +620,7 @@ pub async fn remote_call(op: String, args: Option<serde_json::Value>) -> Result<
 /// Móvil: manda un .nzb (`kind` "file", ruta) o un enlace (`kind` "url") a un PC emparejado.
 #[tauri::command]
 pub async fn remote_send(
+    e: Eng<'_>,
     id: String,
     kind: String,
     value: String,
@@ -608,13 +629,17 @@ pub async fn remote_send(
     category: Option<String>,
     newznab: Option<Vec<u32>>,
 ) -> Result<serde_json::Value, String> {
-    crate::remote::send_nzb(&id, &kind, &value, via, name, category, newznab.unwrap_or_default()).await
+    let sent = crate::remote::send_nzb(&id, &kind, &value, via, name, category, newznab.unwrap_or_default()).await?;
+    if kind == "file" {
+        e.forget_received(std::path::Path::new(&value));
+    }
+    Ok(sent)
 }
 
 // ---- Descarga automática por RSS ----
 
-#[tauri::command]
-pub fn rss_status(e: Eng) -> crate::rss::Status {
+#[tauri::command(async)]
+pub fn rss_status(e: Eng<'_>) -> crate::rss::Status {
     crate::rss::status(e.inner())
 }
 
@@ -630,7 +655,19 @@ pub async fn rss_preview(e: Eng<'_>, rule: crate::config::RssRule) -> Result<cra
     crate::rss::preview(e.inner(), rule).await
 }
 
+/// par2 y 7-Zip que se usarán (Linux y macOS: en Windows y Android van dentro).
 #[tauri::command]
+pub async fn tools_status(e: Eng<'_>) -> Result<Vec<nebula_core::tools::ToolStatus>, String> {
+    let e = e.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || e.tools_status()).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn rss_check_rule(rule: crate::config::RssRule) -> Result<(), String> {
+    crate::rss::check_rule(&rule)
+}
+
+#[tauri::command(async)]
 pub fn rss_clear_log() {
     crate::rss::clear_log();
 }
@@ -655,7 +692,7 @@ pub fn power_cancel(e: Eng) -> bool {
 }
 
 /// Apagado rápido desde el panel de velocidad: `mode` = "shutdown" / "sleep" / "hibernate", o nada para desactivarlo.
-#[tauri::command]
-pub fn power_quick(e: Eng, mode: Option<String>) -> Settings {
+#[tauri::command(async)]
+pub fn power_quick(e: Eng<'_>, mode: Option<String>) -> Settings {
     e.power_quick(mode.as_deref())
 }

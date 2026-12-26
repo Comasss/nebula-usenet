@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only
      Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE. -->
 <script>
-  import { t, th } from '../lib/i18n.svelte.js';
+  import { t, th, side } from '../lib/i18n.svelte.js';
   import { pickFolder, isAndroid, isDesktopApp, isServer } from '../lib/platform.js';
   import { fly, fade, scale } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
@@ -12,6 +12,8 @@
   import logo from '../assets/logo.svg';
   import { ui, saveSettings, toast, d } from '../lib/state.svelte.js';
   import { blankIndexer } from '../lib/search.js';
+  import { blankServer, tidyServer } from '../lib/servers.js';
+  import { holdFocus, pushLayer } from '../lib/layers.js';
   import { scanCode, showReceive } from '../lib/transfer.svelte.js';
 
   const s0 = $state.snapshot(ui.settings);
@@ -24,15 +26,7 @@
     nntp: s0.featuresChosen ? s0.featureNntp : true,
     indexers: s0.featuresChosen ? s0.featureIndexers : firstTime || s0.featureIndexers,
   });
-  let server = $state(
-    s0.servers[0]
-      ? structuredClone(s0.servers[0])
-      : {
-          id: crypto.randomUUID().replaceAll('-', ''),
-          name: '', host: '', port: 563, ssl: true, verifyCert: true, username: '', password: '', passwordEnc: '',
-          connections: 20, priority: 0, enabled: true, retentionDays: 0, pipelining: 2,
-        }
-  );
+  let server = $state(s0.servers[0] ? structuredClone(s0.servers[0]) : blankServer({ connections: 20 }));
   let indexer = $state(s0.indexers[0] ? structuredClone(s0.indexers[0]) : blankIndexer());
   let prefs = $state({
     downloadDir: s0.downloadDir,
@@ -47,7 +41,7 @@
     searchQuickAdd: s0.searchQuickAdd,
   });
 
-    const steps = $derived(
+  const steps = $derived(
     [firstTime && 'welcome', 'features', features.indexers && 'indexers', features.nntp && 'server', 'prefs', 'done'].filter(Boolean)
   );
   let current = $state(firstTime ? 'welcome' : 'features');
@@ -80,7 +74,9 @@
       toast('error', t('wizard.serverRequired'));
       return;
     }
-    if (!server.username.trim()) toast('warn', t('wizard.noUsername'), 4000);
+    const wrong = tidyServer(server);
+    if (wrong) return toast('error', wrong);
+    if (!server.username) toast('warn', t('wizard.noUsername'), 4000);
     skipServer = false;
     next();
   }
@@ -100,12 +96,19 @@
     if (p) prefs[key] = p;
   }
 
+  // Salir sin tocar nada. La primera vez se apunta como hecho: se puede volver a abrir en Configuración.
+  async function leave() {
+    if (saving) return;
+    if (firstTime && !(await saveSettings({ firstRunDone: true, featuresChosen: true }))) return;
+    ui.setupOpen = false;
+  }
+  $effect(() => pushLayer(() => !firstTime && leave()));
+
   async function finish() {
     saving = true;
     const servers = $state.snapshot(ui.settings.servers);
     if (features.nntp && !skipServer && server.host.trim()) {
       const item = $state.snapshot(server);
-      item.port = Number(item.port) || (item.ssl ? 563 : 119);
       const i = servers.findIndex((x) => x.id === item.id);
       if (i >= 0) servers[i] = item;
       else servers.push(item);
@@ -114,6 +117,7 @@
     if (features.indexers && !skipIndexer && indexer.url.trim()) {
       const item = $state.snapshot(indexer);
       item.url = item.url.trim().replace(/\/+$/, '');
+      item.apiKey = item.apiKey.trim();
       if (!item.name.trim()) item.name = item.url.replace(/^https?:\/\/(api\.)?/i, '').split(/[/.]/)[0];
       const i = indexers.findIndex((x) => x.id === item.id);
       if (i >= 0) indexers[i] = item;
@@ -137,7 +141,7 @@
 </script>
 
 <div class="overlay" transition:fade={{ duration: d(220) }}>
-  <div class="wizard" in:scale={{ start: 0.95, duration: d(320), easing: cubicOut }}>
+  <div class="wizard" role="dialog" aria-modal="true" aria-label={t('settings.wizard')} tabindex="-1" use:holdFocus in:scale={{ start: 0.95, duration: d(320), easing: cubicOut }}>
     <div class="glow"></div>
     <div class="steps">
       {#each steps as st, i (st)}
@@ -147,11 +151,14 @@
         </div>
         {#if i < steps.length - 1}<div class="line" class:done={i < idx}></div>{/if}
       {/each}
+      {#if !firstTime}
+        <button type="button" class="icon-btn leave" onclick={leave} aria-label={t('common.close')} title={t('common.close')}><Icon name="x" size={18} /></button>
+      {/if}
     </div>
 
     <div class="stage">
       {#key current}
-        <div class="page" in:fly={{ x: 40 * dir, duration: d(360), easing: cubicOut }} out:fly={{ x: -40 * dir, duration: d(200) }}>
+        <div class="page" in:fly={{ x: 40 * dir * side(), duration: d(360), easing: cubicOut }} out:fly={{ x: -40 * dir * side(), duration: d(200) }}>
           {#if current === 'welcome'}
             <div class="welcome">
               <img class="hero" src={logo} alt="" />
@@ -263,7 +270,9 @@
     </div>
 
     <footer>
-      {#if current === 'server'}
+      {#if current === 'welcome'}
+        <button class="btn ghost" onclick={leave}>{t('wizard.later')}</button>
+      {:else if current === 'server'}
         <button class="btn ghost" onclick={() => { skipServer = true; next(); }}>{t('wizard.skip')}</button>
       {:else if current === 'indexers'}
         <button class="btn ghost" onclick={() => { skipIndexer = true; next(); }}>{t('wizard.skip')}</button>
@@ -295,6 +304,8 @@
   .glow { position: absolute; inset: -200px -100px auto auto; width: 500px; height: 400px; background: radial-gradient(circle, rgba(var(--accent-rgb), 0.25), transparent 65%); pointer-events: none; }
   .wz-debrid { margin-top: 14px; }
   .from-device { margin-top: 18px; color: var(--accent-2); }
+  .wizard { outline: none; }
+  .leave { margin-inline-start: auto; }
   .steps { position: relative; display: flex; align-items: center; gap: 10px; padding: 22px 28px 0; }
   .stp { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); font-weight: 600; white-space: nowrap; }
   .num { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 11.5px; font-weight: 700; background: var(--panel-3); color: var(--text-2); transition: all 0.3s var(--ease); }
@@ -302,7 +313,7 @@
   .stp.cur .num { background: var(--grad-diag); color: #fff; box-shadow: 0 0 0 4px rgba(var(--accent-rgb), 0.2); }
   .stp.done .num { background: rgba(52, 211, 153, 0.18); color: var(--ok); }
   .line { flex: 1; min-width: 12px; height: 2px; border-radius: 2px; background: var(--panel-3); position: relative; overflow: hidden; }
-  .line::after { content: ''; position: absolute; inset: 0; background: var(--grad); transform: scaleX(0); transform-origin: left; transition: transform 0.5s var(--ease); }
+  .line::after { content: ''; position: absolute; inset: 0; background: var(--grad); transform: scaleX(0); transform-origin: var(--start); transition: transform 0.5s var(--ease); }
   .line.done::after { transform: scaleX(1); }
   .stage { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); overflow-y: auto; overflow-x: hidden; min-height: 420px; }
   .page { grid-area: 1 / 1; min-width: 0; padding: 26px 28px 20px; }
@@ -311,14 +322,14 @@
   @keyframes float { 50% { transform: translateY(-8px) rotate(-3deg); } }
   .welcome h1 { font-family: var(--font-display); font-size: 28px; margin: 18px 0 8px; }
   .welcome p { color: var(--text-2); max-width: 500px; margin: 0 auto; line-height: 1.55; }
-  .features-list { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; max-width: 540px; margin: 26px auto 0; text-align: left; }
+  .features-list { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; max-width: 540px; margin: 26px auto 0; text-align: start; }
   .features-list div { display: flex; align-items: center; gap: 10px; padding: 11px 14px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--border); font-size: 13px; color: var(--text-2); }
   .features-list :global(svg) { color: var(--accent-2); }
   h2 { font-family: var(--font-display); font-size: 21px; margin: 0; }
   .lead { color: var(--text-2); margin: 6px 0 20px; }
   .fcards { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
   .fcard {
-    text-align: left; padding: 18px; border-radius: 16px;
+    text-align: start; padding: 18px; border-radius: 16px;
     border: 1.5px solid var(--border-2); background: var(--panel-2);
     cursor: pointer; display: flex; flex-direction: column; gap: 6px;
     transition: border-color 0.25s, background 0.25s, transform 0.2s var(--ease), box-shadow 0.3s;
@@ -348,7 +359,7 @@
   :global(html.mobile) .stage { min-height: 0; flex: 1; }
   :global(html.mobile) .page { padding: 22px 18px 18px; }
   :global(html.mobile) .welcome { padding: 8px 4px 0; }
-  :global(html.mobile) .from-device { white-space: normal; height: auto; min-height: 42px; padding: 8px 12px; text-align: left; }
+  :global(html.mobile) .from-device { white-space: normal; height: auto; min-height: 42px; padding: 8px 12px; text-align: start; }
   :global(html.mobile) .welcome h1 { font-size: 24px; }
   :global(html.mobile) .features-list, :global(html.mobile) .fcards { grid-template-columns: 1fr; }
   :global(html.mobile) .dirrow { flex-direction: column; }

@@ -1,10 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only
      Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE. -->
-<script module>
-  // Ventanas abiertas, de abajo arriba: Escape (y el botón Atrás de Android) cierra solo la de encima.
-  const opened = [];
-</script>
-
 <script>
   import { onMount } from 'svelte';
   import { t } from '../lib/i18n.svelte.js';
@@ -13,6 +8,7 @@
   import Icon from './Icon.svelte';
   import { d } from '../lib/state.svelte.js';
   import { isMobile } from '../lib/platform.js';
+  import { holdFocus, pushLayer } from '../lib/layers.js';
 
   let {
     title = '',
@@ -32,21 +28,9 @@
     return { duration: d(280), easing: cubicOut, css: (t) => `transform: translateY(${(1 - t) * 100}%)` };
   }
 
-  const me = {};
-  onMount(() => {
-    opened.push(me);
-    return () => opened.splice(opened.indexOf(me), 1);
-  });
-
-  function onkey(e) {
-    if (e.key === 'Escape' && opened.at(-1) === me && dismissable && onclose) {
-      e.stopPropagation();
-      onclose();
-    }
-  }
+  const heading = $props.id();
+  onMount(() => pushLayer(() => dismissable && onclose?.()));
 </script>
-
-<svelte:window onkeydown={onkey} />
 
 <div
   class="backdrop"
@@ -60,14 +44,17 @@
     style={isMobile ? '' : `width: min(${width}px, calc(100vw - 48px))`}
     transition:sheetOrScale
     role="dialog"
-    aria-modal="true">
+    aria-modal="true"
+    aria-labelledby={title ? heading : undefined}
+    tabindex="-1"
+    use:holdFocus>
     {#if title}
       <header>
         {#if icon}
           <div class="m-icon {iconKind}"><Icon name={icon} size={20} /></div>
         {/if}
         <div class="titles">
-          <h2>{title}</h2>
+          <h2 id={heading}>{title}</h2>
           {#if subtitle}<p>{subtitle}</p>{/if}
         </div>
         {#if dismissable && onclose}
@@ -104,12 +91,13 @@
     border-radius: 18px;
     box-shadow: var(--shadow), 0 0 0 1px rgba(0, 0, 0, 0.4);
     overflow: hidden;
+    outline: none;
   }
   header {
     display: flex;
     align-items: flex-start;
     gap: 14px;
-    padding: 20px 20px 4px 22px;
+    padding: 20px 0 4px; padding-inline: 22px 20px;
   }
   .m-icon {
     width: 40px; height: 40px;
@@ -133,7 +121,7 @@
     border-radius: 20px 20px 0 0;
     border-bottom: none;
   }
-  :global(html.mobile) header { padding: 18px 16px 4px 18px; }
+  :global(html.mobile) header { padding: 18px 0 4px; padding-inline: 18px 16px; }
   :global(html.mobile) .body { padding: 14px 16px 18px; }
   :global(html.mobile) footer { padding: 12px 16px; flex-wrap: wrap; }
   footer {

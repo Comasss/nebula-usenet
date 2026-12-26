@@ -181,10 +181,10 @@
   .k-foot { font-size: 12.5px; color: var(--text-2); }
 
   .bar { position: relative; height: 6px; border-radius: 99px; background: var(--panel-3); overflow: hidden; flex: 1; }
-  .bar > span { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 99px; transition: width 0.6s var(--ease); }
-  .bar > .ok { background: linear-gradient(90deg, #10b981, var(--ok)); }
-  .bar > .warn { background: linear-gradient(90deg, #f59e0b, var(--warn)); }
-  .bar > .err { background: linear-gradient(90deg, #ef4444, var(--err)); }
+  .bar > span { position: absolute; inset-inline-start: 0; top: 0; bottom: 0; border-radius: 99px; transition: width 0.6s var(--ease); }
+  .bar > .ok { background: linear-gradient(calc(90deg * var(--dir)), #10b981, var(--ok)); }
+  .bar > .warn { background: linear-gradient(calc(90deg * var(--dir)), #f59e0b, var(--warn)); }
+  .bar > .err { background: linear-gradient(calc(90deg * var(--dir)), #ef4444, var(--err)); }
   .bar > .muted { background: transparent; }
 
   section { margin-top: 28px; }
@@ -205,11 +205,11 @@
   .tr:first-child { border-top: none; }
   .tr:not(.th):hover { background: rgba(255, 255, 255, 0.02); }
   .th { padding-top: 10px; padding-bottom: 10px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); font-weight: 650; background: rgba(255, 255, 255, 0.015); }
-  .r { text-align: right; }
+  .r { text-align: end; }
   .num { font-variant-numeric: tabular-nums; }
   .name { display: flex; align-items: center; gap: 8px; min-width: 0; font-weight: 600; }
   .rate { display: flex; align-items: center; gap: 10px; }
-  .val { width: 72px; text-align: right; font-weight: 650; }
+  .val { width: 72px; text-align: end; font-weight: 650; }
   .small { font-size: 12px; }
   .ok-t { color: #6ee7b7; }
   .warn-t { color: #fcd34d; }
@@ -230,7 +230,7 @@
     section { margin-top: 22px; }
     .table { overflow-x: auto; }
     .tr { min-width: 660px; padding: 11px 12px; }
-    .tr > :first-child { position: sticky; left: -12px; margin-left: -12px; padding-left: 12px; align-self: stretch; display: flex; align-items: center; background: var(--panel); z-index: 1; box-shadow: 8px 0 12px -8px rgba(0, 0, 0, 0.6); }
+    .tr > :first-child { position: sticky; inset-inline-start: -12px; margin-inline-start: -12px; padding-inline-start: 12px; align-self: stretch; display: flex; align-items: center; background: var(--panel); z-index: 1; box-shadow: 8px 0 12px -8px rgba(0, 0, 0, 0.6); }
     .th > :first-child { background: #12141c; }
   }
 </style>

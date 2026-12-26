@@ -18,6 +18,8 @@ impl Client {
         let http = reqwest::Client::builder()
             .user_agent(concat!("nebula-cli/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(std::time::Duration::from_secs(5))
+            // Una búsqueda puede tardar lo que tarde el indexador más lento.
+            .read_timeout(std::time::Duration::from_secs(180))
             .build()
             .expect("http client");
         Client { base: base.trim_end_matches('/').to_string(), key: key.to_string(), http }

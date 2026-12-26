@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only
      Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE. -->
 <script>
+  import { newId } from '../lib/id.js';
+  import { holdFocus, pushLayer } from '../lib/layers.js';
   import Select from '../components/Select.svelte';
   import { t, tn, num } from '../lib/i18n.svelte.js';
   import { invoke } from '../lib/transport.js';
@@ -43,7 +45,7 @@
   const groups = $derived(sortGroups(groupResults(allItems, ui.settings?.searchDedup ?? true, order), sort));
   const merged = $derived(allItems.length - groups.length);
   const loading = $derived(Object.values(S.perIndexer).some((r) => r.state === 'loading'));
-  const hasMore = $derived(Object.values(S.perIndexer).some((r) => r.state === 'ok' && r.more));
+  const hasMore = $derived(Object.values(S.perIndexer).some((r) => r.state !== 'loading' && r.more));
   const pickerLabel = $derived(
     active.length === indexers.length
       ? t('search.allCount', { n: indexers.length })
@@ -63,7 +65,10 @@
 
   // Móvil: categorías como fila de chips (un toque) e indexadores en una hoja desde abajo.
   let ixSheet = $state(false);
-  let chipsEl;
+  $effect(() => {
+    if (ixSheet || pickerOpen) return pushLayer(() => (ixSheet = pickerOpen = false));
+  });
+  let chipsEl = $state();
   function pickCategory(id) {
     if (id === category) return;
     haptic('tick');
@@ -105,20 +110,25 @@
       const r = await invoke('search_indexer', { id: ix.id, query: S.lastQuery, category: category || null, offset, searchId: run.searchId });
       if (gen !== run.generation) return;
       const prev = offset > 0 ? S.perIndexer[ix.id]?.items ?? [] : [];
-      const items = [...prev, ...r.items];
-      const limit = ui.settings.searchLimit ?? 100;
+      // Si entretanto se ha publicado algo, lo último de antes vuelve a salir.
+      const seen = new Set(prev.map((x) => x.link));
+      // Muchos indexadores dan como mucho 100 por página aunque se pidan más: se sigue por donde se ha quedado, no
+      // por donde se le pidió.
+      const next = offset + r.items.length;
+      const page = Math.min(ui.settings.searchLimit ?? 100, 100);
       S.perIndexer[ix.id] = {
         state: 'ok',
         name: ix.name,
-        items,
+        items: [...prev, ...r.items.filter((x) => !seen.has(x.link))],
         total: r.total,
-        offset,
+        next,
         ms: r.ms,
-        more: r.total != null ? items.length < r.total : r.items.length >= limit,
+        more: r.items.length > 0 && (r.total != null ? next < r.total : r.items.length >= page),
       };
     } catch (e) {
       if (gen !== run.generation) return;
-      S.perIndexer[ix.id] = { state: 'error', name: ix.name, items: S.perIndexer[ix.id]?.items ?? [], error: String(e) };
+      // Lo que ya había se queda, y «Cargar más» lo vuelve a intentar.
+      S.perIndexer[ix.id] = { ...S.perIndexer[ix.id], state: 'error', error: String(e) };
     }
   }
 
@@ -129,7 +139,7 @@
       return;
     }
     run.generation++;
-    run.searchId = crypto.randomUUID();
+    run.searchId = newId();
     S.lastQuery = S.query.trim();
     S.searched = true;
     S.expanded = null;
@@ -139,10 +149,9 @@
   }
 
   function loadMore() {
-    const limit = ui.settings.searchLimit ?? 100;
     for (const ix of active) {
       const r = S.perIndexer[ix.id];
-      if (r?.state === 'ok' && r.more) runIndexer(ix, run.generation, r.offset + limit);
+      if (r?.more && r.state !== 'loading') runIndexer(ix, run.generation, r.next);
     }
   }
 
@@ -153,8 +162,11 @@
   function setAct(g, v) {
     for (const s of g.sources) S.actions[s.link] = v;
   }
+  // Ya se está añadiendo o guardando: un segundo clic no lo repite.
+  const busy = (g) => ['working', 'saving'].includes(actOf(g));
 
-  // Prueba cada fuente (indexador) en orden hasta que una funcione.
+  // Prueba cada fuente (indexador) en orden hasta que una funcione. Solo para pedir el NZB: si lo que
+  // falla viene después, pedírselo a otro no lo arregla y le gasta una descarga.
   async function tryEach(sources, fn) {
     let last;
     for (const src of sources) {
@@ -239,37 +251,36 @@
 
   // `target`: 'pc' o 'phone'. Sin indicarlo, mientras se controla un PC se descarga en el PC.
   async function download(g, sources = g.sources, via = null, el = null, target = null) {
+    if (busy(g)) return;
     if (target === 'pc' || (!target && remote.active)) return downloadOnPc(g, sources, via, el);
     setAct(g, 'working');
     haptic('tap');
     const s = ui.settings;
     try {
-      await tryEach(sources, async (src) => {
-        const p = await invoke('inspect_nzb_url', { url: src.link, indexerId: src.indexerId });
-        if (s.searchQuickAdd) {
-          // Sin carpeta ni opciones: las pone la categoría que toque por sus categorías Newznab.
-          await invoke('add_job', {
-            req: {
-              token: p.token,
-              name: g.title,
-              destDir: '',
-              password: p.password ?? null,
-              paused: s.addPaused,
-              top: false,
-              via,
-              newznab: src.categoryIds ?? [],
-            },
-          });
-          setAct(g, 'queued');
-          haptic('success');
-          flyTo(el, 'downloads');
-          const label = via ? viaLabel(s, via) : '';
-          toast('success', label ? t('add.queuedVia', { provider: label, name: g.title }) : t('add.queued', { name: g.title }), 3000);
-        } else {
-          setAct(g, null);
-          queueAdd([{ kind: 'url', value: src.link, preview: { ...p, name: g.title }, via, category: categoryForNewznab(s, src.categoryIds ?? []) }]);
-        }
-      });
+      const [src, p] = await tryEach(sources, async (src) => [src, await invoke('inspect_nzb_url', { url: src.link, indexerId: src.indexerId })]);
+      if (s.searchQuickAdd) {
+        // Sin carpeta ni opciones: las pone la categoría que toque por sus categorías Newznab.
+        await invoke('add_job', {
+          req: {
+            token: p.token,
+            name: g.title,
+            destDir: '',
+            password: p.password ?? null,
+            paused: s.addPaused,
+            top: false,
+            via,
+            newznab: src.categoryIds ?? [],
+          },
+        });
+        setAct(g, 'queued');
+        haptic('success');
+        flyTo(el, 'downloads');
+        const label = via ? viaLabel(s, via) : '';
+        toast('success', label ? t('add.queuedVia', { provider: label, name: g.title }) : t('add.queued', { name: g.title }), 3000);
+      } else {
+        setAct(g, null);
+        queueAdd([{ kind: 'url', value: src.link, preview: { ...p, name: g.title }, via, category: categoryForNewznab(s, src.categoryIds ?? []) }]);
+      }
     } catch (e) {
       setAct(g, 'error');
       haptic('error');
@@ -278,6 +289,7 @@
   }
 
   async function saveNzb(g, sources = g.sources) {
+    if (busy(g)) return;
     let dir = ui.settings.nzbSaveDir;
     if (ui.settings.nzbAskSaveDir || !dir) {
       dir = await pickFolder({ defaultPath: dir || undefined, title: t('common.whereSaveNzb') });
@@ -345,7 +357,7 @@
       <div class="layer" use:portal>
         {#if ixSheet}
           <div class="backdrop" transition:fade={{ duration: d(160) }} onclick={() => (ixSheet = false)} role="presentation"></div>
-          <div class="sheet" role="dialog" aria-label={t('search.searchIn')} transition:fly={{ y: 320, duration: d(280), easing: cubicOut }}>
+          <div class="sheet" role="dialog" aria-modal="true" aria-label={t('search.searchIn')} tabindex="-1" use:holdFocus transition:fly={{ y: 320, duration: d(280), easing: cubicOut }}>
             <div class="grip"></div>
             <div class="s-head">
               <span>{t('search.searchIn')}</span>
@@ -475,14 +487,14 @@
                 {#each g.sources as s}
                   <div class="src">
                     <span class="chip info">{s.indexerName}</span>
-                    <span class="truncate s-title" title={s.title}>{s.title}</span>
+                    <span class="truncate s-title raw" title={s.title}>{s.title}</span>
                     <span class="muted">{f.bytes(s.size)}</span>
                     <span class="muted">{s.date ? f.ago(s.date) : ''}</span>
                     <span class="muted">{s.grabs != null ? t('search.grabsShort', { n: num(s.grabs) }) : ''}</span>
                     <span class="s-act">
                       {#if s.details}<button class="icon-btn" title={t('search.openInIndexer')} onclick={() => openUrl(s.details)}><Icon name="external" size={14} /></button>{/if}
-                      {#if nntp}<button class="icon-btn hold-ring" title={t('search.downloadFrom')} onclick={(e) => download(g, [s], null, e.currentTarget)} use:longpress={{ onlong: (el) => downloadWith(g, [s], el) }}><Icon name="download" size={14} /></button>{/if}
-                      <button class="icon-btn" title={t('search.saveFrom')} onclick={() => saveNzb(g, [s])}><Icon name="file" size={14} /></button>
+                      {#if nntp}<button class="icon-btn hold-ring" disabled={a === 'working' || a === 'saving'} title={t('search.downloadFrom')} aria-label={t('search.downloadFrom')} onclick={(e) => download(g, [s], null, e.currentTarget)} use:longpress={{ onlong: (el) => downloadWith(g, [s], el) }}><Icon name="download" size={14} /></button>{/if}
+                      <button class="icon-btn" disabled={a === 'working' || a === 'saving'} title={t('search.saveFrom')} aria-label={t('search.saveFrom')} onclick={() => saveNzb(g, [s])}><Icon name="file" size={14} /></button>
                     </span>
                   </div>
                 {/each}
@@ -529,7 +541,7 @@
   .bar {
     margin-top: 20px;
     display: flex; align-items: center; gap: 10px;
-    height: 54px; padding: 0 8px 0 18px;
+    height: 54px; padding: 0; padding-inline: 18px 8px;
     border-radius: 14px;
     border: 1px solid var(--border-2);
     background: var(--panel);
@@ -552,21 +564,21 @@
   .pill.partial { border-color: rgba(var(--accent-rgb), 0.45); color: var(--text); }
   :global(.select.cat) { width: 190px; height: 36px; }
   .popover {
-    position: absolute; right: 0; top: 44px; z-index: 40;
+    position: absolute; inset-inline-end: 0; top: 44px; z-index: 40;
     width: 250px; padding: 6px;
     max-height: 320px; overflow-y: auto;
     background: var(--panel-2); box-shadow: var(--shadow);
-    transform-origin: top right;
+    transform-origin: top var(--end);
   }
   .pop-head { display: flex; justify-content: space-between; align-items: center; padding: 6px 10px 8px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 650; }
   .link { border: none; background: none; color: var(--accent-2); cursor: pointer; font-size: 12px; font-weight: 600; text-transform: none; letter-spacing: 0; }
-  .pop-item { width: 100%; height: 34px; display: flex; align-items: center; gap: 10px; padding: 0 10px; border: none; border-radius: 7px; background: transparent; cursor: pointer; font-size: 13px; text-align: left; }
+  .pop-item { width: 100%; height: 34px; display: flex; align-items: center; gap: 10px; padding: 0 10px; border: none; border-radius: 7px; background: transparent; cursor: pointer; font-size: 13px; text-align: start; }
   .pop-item:hover { background: var(--panel-3); }
   .check { width: 18px; height: 18px; border-radius: 5px; border: 1.5px solid var(--border-2); display: grid; place-items: center; flex-shrink: 0; transition: all 0.15s; }
   .check.on { background: var(--grad-diag); border-color: transparent; color: #fff; }
 
   /* Móvil: barra de búsqueda con botón redondo y chips de categoría que se desplazan en horizontal. */
-  .bar.m { flex-wrap: nowrap; height: 52px; padding: 0 6px 0 16px; gap: 10px; margin-top: 14px; border-radius: 16px; }
+  .bar.m { flex-wrap: nowrap; height: 52px; padding: 0; padding-inline: 16px 6px; gap: 10px; margin-top: 14px; border-radius: 16px; }
   .bar.m .q { height: 100%; font-size: 16px; flex: 1 1 auto; }
   .clear { width: 30px; height: 30px; border: none; border-radius: 50%; display: grid; place-items: center; background: var(--panel-3); color: var(--text-2); flex-shrink: 0; }
   .go {
@@ -585,8 +597,8 @@
     margin: 10px -14px 0; padding: 2px 14px 4px;
     overflow-x: auto; scrollbar-width: none;
     scroll-snap-type: x proximity;
-    -webkit-mask: linear-gradient(90deg, transparent, #000 14px, #000 calc(100% - 22px), transparent);
-    mask: linear-gradient(90deg, transparent, #000 14px, #000 calc(100% - 22px), transparent);
+    -webkit-mask: linear-gradient(calc(90deg * var(--dir)), transparent, #000 14px, #000 calc(100% - 22px), transparent);
+    mask: linear-gradient(calc(90deg * var(--dir)), transparent, #000 14px, #000 calc(100% - 22px), transparent);
   }
   .filters::-webkit-scrollbar { display: none; }
   .fchip {
@@ -613,7 +625,7 @@
   .layer { display: contents; }
   .backdrop { position: fixed; inset: 0; z-index: 250; background: rgba(5, 6, 10, 0.62); backdrop-filter: blur(4px); }
   .sheet {
-    position: fixed; left: 0; right: 0; bottom: 0; z-index: 251;
+    position: fixed; inset-inline-start: 0; inset-inline-end: 0; bottom: 0; z-index: 251;
     max-height: 75vh; display: flex; flex-direction: column;
     padding: 8px 12px calc(14px + env(safe-area-inset-bottom, 0px));
     background: linear-gradient(180deg, rgba(255, 255, 255, 0.025), transparent 120px), var(--panel);
@@ -625,7 +637,7 @@
   .s-head { display: flex; justify-content: space-between; align-items: center; padding: 0 10px 8px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 650; }
   .s-head .link { font-size: 14px; }
   .s-items { overflow-y: auto; }
-  .s-item { width: 100%; min-height: 50px; display: flex; align-items: center; gap: 14px; padding: 0 12px; border: none; border-radius: 12px; background: transparent; color: var(--text-2); font-size: 15px; text-align: left; }
+  .s-item { width: 100%; min-height: 50px; display: flex; align-items: center; gap: 14px; padding: 0 12px; border: none; border-radius: 12px; background: transparent; color: var(--text-2); font-size: 15px; text-align: start; }
   .s-item.on { color: var(--text); }
   .s-item:active { background: var(--panel-3); }
   .s-item .check { width: 22px; height: 22px; border-radius: 7px; }
@@ -644,7 +656,7 @@
   .list { display: flex; flex-direction: column; gap: 8px; }
   .via-hint {
     display: none; align-items: center; gap: 10px;
-    margin-top: 12px; padding: 10px 8px 10px 14px;
+    margin-top: 12px; padding: 10px 0; padding-inline: 14px 8px;
     border-radius: 14px; font-size: 12.5px; color: var(--text-2);
     background: rgba(var(--accent-rgb), 0.1); border: 1px solid rgba(var(--accent-rgb), 0.25);
     animation: hint-in 0.45s var(--ease);
@@ -652,7 +664,7 @@
   .via-hint > :global(svg) { color: var(--accent-2); flex-shrink: 0; }
   .via-hint span { flex: 1; }
   @keyframes hint-in { from { opacity: 0; transform: translateY(-6px); } }
-  .res { padding: 12px 12px 12px 16px; transition: border-color 0.2s, background 0.2s; }
+  .res { padding: 12px 0; padding-inline: 16px 12px; transition: border-color 0.2s, background 0.2s; }
   .res:hover { border-color: var(--border-2); }
   .res.open { border-color: rgba(var(--accent-rgb), 0.35); }
   .r-row { display: flex; align-items: center; gap: 14px; }
@@ -660,7 +672,7 @@
   .r-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .r-meta { display: flex; align-items: center; gap: 7px; margin-top: 5px; font-size: 12.5px; color: var(--text-2); flex-wrap: wrap; }
   .strong { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
-  .ixs { display: inline-flex; gap: 4px; margin-left: 2px; }
+  .ixs { display: inline-flex; gap: 4px; margin-inline-start: 2px; }
   .r-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
   .chev :global(svg) { transition: transform 0.25s var(--ease); }
   .chev.rot :global(svg) { transform: rotate(180deg); }
@@ -669,7 +681,7 @@
   .src:hover { background: var(--panel-2); }
   .s-title { color: var(--text-2); }
   .s-act { display: flex; gap: 2px; }
-  .skeleton { height: 68px; background: linear-gradient(90deg, var(--panel) 0%, var(--panel-2) 50%, var(--panel) 100%); background-size: 200% 100%; animation: shimmer-bg 1.3s ease-in-out infinite; }
+  .skeleton { height: 68px; background: linear-gradient(calc(90deg * var(--dir)), var(--panel) 0%, var(--panel-2) 50%, var(--panel) 100%); background-size: 200% 100%; animation: shimmer-bg 1.3s ease-in-out infinite; }
   @keyframes shimmer-bg { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }
   .more { display: flex; justify-content: center; margin-top: 16px; }
 
@@ -695,12 +707,12 @@
     h1 { font-size: 23px; }
     .subtitle { font-size: 13px; }
     .head .btn { flex-shrink: 0; }
-    .bar { flex-wrap: wrap; height: auto; padding: 4px 8px 8px 14px; gap: 8px; margin-top: 14px; }
+    .bar { flex-wrap: wrap; height: auto; padding: 4px 0 8px; padding-inline: 14px 8px; gap: 8px; margin-top: 14px; }
     .q { flex: 1 1 calc(100% - 30px); height: 44px; font-size: 16px; }
     .picker-wrap { flex: 0 0 auto; }
     :global(.select.cat) { flex: 1 1 0; width: auto; min-width: 0; }
     .bar .btn.primary { flex: 1 0 100%; }
-    .popover { left: 0; right: auto; transform-origin: top left; width: min(280px, calc(100vw - 48px)); }
+    .popover { inset-inline-start: 0; inset-inline-end: auto; transform-origin: top var(--start); width: min(280px, calc(100vw - 48px)); }
     .toolbar { flex-wrap: wrap; gap: 8px; }
     :global(.select.sort) { width: auto; min-width: 150px; max-width: 60%; }
     .res { padding: 12px; }

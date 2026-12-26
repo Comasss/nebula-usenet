@@ -6,13 +6,14 @@
   // - Android ("Controlar un PC"): buscar PCs en la red, emparejarlos, añadir uno a mano y controlarlo.
   import { untrack } from 'svelte';
   import { t } from '../lib/i18n.svelte.js';
+  import { settingsPath } from '../lib/settingsNav.js';
   import { invoke, listen } from '../lib/transport.js';
   import Icon from './Icon.svelte';
   import SettingRow from './SettingRow.svelte';
   import Modal from './Modal.svelte';
   import { ui, saveSettings, ask } from '../lib/state.svelte.js';
   import { isAndroid } from '../lib/platform.js';
-  import { remote, refreshPcs, searchPcs, pairPc, cancelPairing, forgetPc, controlPc, stopControl } from '../lib/remote.svelte.js';
+  import { remote, refreshPcs, searchPcs, pairPc, confirmPairing, cancelPairing, forgetPc, controlPc, stopControl } from '../lib/remote.svelte.js';
   import * as f from '../lib/format.js';
 
   const s = $derived(ui.settings);
@@ -115,7 +116,7 @@
           <button class="btn sm danger" onclick={() => revoke(dev)}><Icon name="x" size={13} /> {t('remote.revoke')}</button>
         </SettingRow>
       {:else}
-        <div class="empty-row"><Icon name="smartphone" size={16} /> {t('remote.noPhones')}</div>
+        <div class="empty-row"><Icon name="smartphone" size={16} /> {t('remote.noPhones', { path: settingsPath('devices', t('remote.mobileTitle')) })}</div>
       {/each}
     </div>
   {:else}
@@ -127,6 +128,8 @@
           <button class="btn sm ghost icon" onclick={() => forgetPc(pc)} aria-label={t('remote.forget')} title={t('remote.forget')}><Icon name="trash" size={14} /></button>
           {#if on}
             <button class="btn sm" onclick={stopControl}>{t('remote.backToPhone')}</button>
+          {:else if remote.refused[pc.id]}
+            <button class="btn sm primary" onclick={() => pairAndControl(pc.addr)} disabled={!!remote.pairing}>{t('remote.pairAgain')}</button>
           {:else}
             <button class="btn sm primary" onclick={() => controlPc(pc)}>{t('remote.control')}</button>
           {/if}
@@ -168,13 +171,19 @@
     {#if remote.pairing}
       <Modal title={t('remote.pairingTitle')} icon="smartphone" width={420} onclose={cancelPairing}>
         {#if code}
-          <p class="msg">{t('remote.pairingCheck', { name: remote.pairing.name })}</p>
+          <p class="msg">{t(remote.pairing.accepted && !remote.pairing.confirmed ? 'remote.pairingAccepted' : 'remote.pairingCheck', { name: remote.pairing.name })}</p>
           <div class="code">{code}</div>
         {:else}
           <p class="msg"><span class="spin-wrap spin"><Icon name="refresh" size={14} /></span> {t('remote.pairingConnecting', { address: remote.pairing.addr })}</p>
         {/if}
         {#snippet footer()}
-          <button class="btn ghost" onclick={cancelPairing}>{t('common.cancel')}</button>
+          <button class="btn ghost" onclick={cancelPairing}>{t(code && !remote.pairing.confirmed ? 'remote.codeDiffers' : 'common.cancel')}</button>
+          {#if code}
+            <button class="btn primary" onclick={confirmPairing} disabled={remote.pairing.confirmed}>
+              {#if remote.pairing.confirmed}<span class="spin-wrap spin"><Icon name="refresh" size={14} /></span>{/if}
+              {t('remote.codeMatches')}
+            </button>
+          {/if}
         {/snippet}
       </Modal>
     {/if}
@@ -186,12 +195,12 @@
   h4 { margin: 18px 4px 8px; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
   h4.with-btn { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
   h4 .btn { text-transform: none; letter-spacing: 0; }
-  .note { display: flex; align-items: center; gap: 8px; padding: 0 18px 12px 64px; margin-top: -4px; font-size: 12.5px; color: var(--muted); }
+  .note { display: flex; align-items: center; gap: 8px; padding: 0 0 12px; padding-inline: 64px 18px; margin-top: -4px; font-size: 12.5px; color: var(--muted); }
   .note.err { color: var(--err); }
   .note.warn { color: #fbbf24; }
   .urls { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
   .urls code { padding: 4px 8px; border-radius: 7px; background: var(--panel-3); border: 1px solid var(--border-2); user-select: all; }
-  .small { width: 90px; height: 32px; text-align: right; }
+  .small { width: 90px; height: 32px; text-align: end; }
   .icon { width: 32px; padding: 0; justify-content: center; }
   .empty-row, .intro { display: flex; align-items: center; gap: 10px; padding: 14px 18px; font-size: 13px; color: var(--muted); }
   .intro { color: var(--text-2); line-height: 1.45; }

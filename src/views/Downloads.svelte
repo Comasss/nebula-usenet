@@ -15,10 +15,15 @@
   import { ui, queueAdd, toast, d } from '../lib/state.svelte.js';
   import * as f from '../lib/format.js';
   import { usableDebrid } from '../lib/debrid.js';
+  import { pushLayer } from '../lib/layers.js';
 
   let url = $state('');
   let limitOpen = $state(false);
   let customLimit = $state('');
+
+  $effect(() => {
+    if (limitOpen) return pushLayer(() => (limitOpen = false));
+  });
 
   const jobs = $derived(ui.queue.jobs);
   const activeJobs = $derived(jobs.filter((j) => j.status === 'downloading').length);
@@ -249,7 +254,7 @@
   .head-actions { display: flex; gap: 10px; }
   .fab {
     position: fixed;
-    right: 20px;
+    inset-inline-end: 20px;
     bottom: calc(var(--nav-space) + 6px);
     z-index: 57;
     width: 58px; height: 58px;
@@ -274,7 +279,7 @@
     align-items: center;
     gap: 12px;
     height: 52px;
-    padding: 0 8px 0 18px;
+    padding: 0; padding-inline: 18px 8px;
     border-radius: 14px;
     border: 1px solid var(--border-2);
     background: var(--panel);
@@ -288,7 +293,7 @@
   }
   .url-input { flex: 1; height: 100%; border: none; outline: none; background: transparent; color: var(--text); font-size: 14px; user-select: text; }
   .url-input::placeholder { color: var(--muted); }
-  .kbd { font-size: 11px; font-weight: 650; color: var(--muted); border: 1px solid var(--border-2); border-radius: 6px; padding: 3px 7px; margin-right: 8px; }
+  .kbd { font-size: 11px; font-weight: 650; color: var(--muted); border: 1px solid var(--border-2); border-radius: 6px; padding: 3px 7px; margin-inline-end: 8px; }
   .banner { margin-top: 14px; align-items: center; }
 
   .stats { display: grid; grid-template-columns: 2.2fr 1fr 1fr 1fr; gap: 14px; margin-top: 18px; }
@@ -323,13 +328,13 @@
   .limit-btn:hover { color: var(--text); background: var(--panel-3); }
   .limit-btn.on { border-color: rgba(251, 191, 36, 0.4); color: #fcd34d; background: rgba(251, 191, 36, 0.08); }
   .popover {
-    position: absolute; right: 0; top: 34px; z-index: 30;
+    position: absolute; inset-inline-end: 0; top: 34px; z-index: 30;
     width: 200px; padding: 6px;
     max-height: min(360px, calc(100vh - 220px));
     overflow-y: auto;
     background: var(--panel-2);
     box-shadow: var(--shadow);
-    transform-origin: top right;
+    transform-origin: top var(--end);
   }
   .pop-item {
     width: 100%; height: 32px;
@@ -374,7 +379,7 @@
     .head { flex-direction: column; align-items: stretch; gap: 14px; }
     h1 { font-size: 23px; }
     .head-actions { display: grid; grid-template-columns: 1fr 1fr; }
-    .url-bar { margin-top: 14px; height: 50px; padding: 0 6px 0 14px; }
+    .url-bar { margin-top: 14px; height: 50px; padding: 0; padding-inline: 14px 6px; }
     .url-input { font-size: 16px; min-width: 0; }
     .kbd { display: none; }
     .banner { flex-wrap: wrap; }
@@ -385,7 +390,8 @@
     .graph { margin: 6px -14px 0; }
     .st-icon { width: 28px; height: 28px; margin-bottom: 8px; }
     .st-label { font-size: 9.5px; letter-spacing: 0.06em; line-height: 1.25; }
-    .st-value { font-size: 16px; white-space: nowrap; }
+    .st-value { font-size: 16px; line-height: 1.25; }
+    .st-value.big { white-space: nowrap; }
     .st-foot { font-size: 11px; }
     .list { margin-top: 16px; gap: 10px; }
     .empty { padding: 36px 8px 24px; }

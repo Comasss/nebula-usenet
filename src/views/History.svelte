@@ -22,14 +22,15 @@
     const local = !remote.active;
     const actions = [
       ...(ok && local && !isServer ? [{ id: 'open', label: t('common.open'), icon: 'folder' }] : []),
-      ...(!ok && local && h.canRetryExtract ? [{ id: 'extract', label: t('history.retryExtract'), icon: 'key' }] : []),
+      ...(!ok && local && h.canRetryExtract ? [damaged(h) ? { id: 'keep', label: t('history.keepAnyway'), icon: 'package' } : { id: 'extract', label: t('history.retryExtract'), icon: 'key' }] : []),
       ...(!ok && local ? [{ id: 'retry', label: t('common.retry'), icon: 'refresh' }] : []),
       { id: 'details', label: t('common.details'), icon: 'info' },
       { id: 'remove', label: t('history.removeTitle'), icon: 'trash', danger: true },
     ];
     const a = await actionSheet({ title: h.name, subtitle: `${f.bytes(h.size)} · ${f.ago(h.completedAt)}`, actions });
-    if (a === 'open') invoke('open_path', { path: h.dest });
+    if (a === 'open') call('open_path', { path: h.dest });
     else if (a === 'extract') retryExtract(h);
+    else if (a === 'keep') keep(h);
     else if (a === 'retry') retry(h);
     else if (a === 'details') open = h.id;
     else if (a === 'remove') remove(h);
@@ -53,14 +54,23 @@
     completed: ui.history.filter((h) => h.status === 'completed').length,
     failed: ui.history.filter((h) => h.status === 'failed').length,
   });
+  const wanted = $derived(f.fold(search));
   const items = $derived(
-    ui.history.filter(
-      (h) =>
-        (filter === 'all' || h.status === filter) &&
-        (!catFilter || catKey(h) === catFilter) &&
-        (!search || h.name.toLowerCase().includes(search.toLowerCase()))
-    )
+    ui.history.filter((h) => (filter === 'all' || h.status === filter) && (!catFilter || catKey(h) === catFilter) && (!wanted || f.fold(h.name).includes(wanted)))
   );
+
+  // Puede tener miles de entradas: se pintan las primeras, y más según se baja.
+  const STEP = 60;
+  let shown = $state(STEP);
+  $effect(() => {
+    void [filter, catFilter, wanted];
+    shown = STEP;
+  });
+  function more(node) {
+    const seen = new IntersectionObserver((e) => e[0].isIntersecting && (shown += STEP), { rootMargin: '600px' });
+    seen.observe(node);
+    return { destroy: () => seen.disconnect() };
+  }
   const totalSize = $derived(ui.history.filter((h) => h.status === 'completed').reduce((a, h) => a + h.size, 0));
 
   async function retry(h) {
@@ -86,6 +96,22 @@
     if (!r.ok) return;
     try {
       await invoke('retry_extract', { id: h.id, password: r.value || null });
+      await refreshHistory();
+      ui.view = 'downloads';
+    } catch (e) {
+      toast('error', String(e));
+    }
+  }
+
+  // Falló antes de extraer: a lo descargado le falta algo que no se ha podido reparar.
+  const damaged = (h) => ['download', 'verify', 'repair'].includes(h.failedStage);
+
+  /** Entrega lo que haya, sabiendo que está mal. */
+  async function keep(h) {
+    const r = await ask({ title: t('history.keepAnyway'), message: `${h.name}\n\n${t('history.keepAnywayText')}`, confirmLabel: t('common.ok'), icon: 'package' });
+    if (!r.ok) return;
+    try {
+      await invoke('retry_extract', { id: h.id, password: null });
       await refreshHistory();
       ui.view = 'downloads';
     } catch (e) {
@@ -159,13 +185,13 @@
   </div>
 
   <div class="list">
-    {#each items as h (h.id)}
+    {#each items.slice(0, shown) as h (h.id)}
       {@const ok = h.status === 'completed'}
       <article class="hist card" class:failed={!ok} use:longpress={{ enabled: isMobile, onlong: () => menu(h), ms: 520 }} animate:flip={{ duration: d(320), easing: cubicOut }} in:fly={{ y: 12, duration: d(280) }} out:fade={{ duration: d(160) }}>
         <div class="h-top" onclick={() => (open = open === h.id ? null : h.id)} role="presentation">
           <div class="h-icon {ok ? 'ok' : 'err'}"><Icon name={ok ? 'check' : 'x'} size={17} stroke={2.6} /></div>
           <div class="h-main">
-            <div class="h-name truncate" title={h.name}>{h.name}</div>
+            <div class="h-name truncate raw" title={h.name}>{h.name}</div>
             <div class="h-meta">
               <span>{f.bytes(h.size)}</span>
               <span>·</span>
@@ -181,14 +207,16 @@
             {#if remote.active}
               <!-- PC controlado: solo borrar. -->
             {:else if ok}
-              {#if !isServer}<button class="btn sm" onclick={() => invoke('open_path', { path: h.dest })}><Icon name="folder" size={14} /> {t('common.open')}</button>{/if}
+              {#if !isServer}<button class="btn sm" onclick={() => call('open_path', { path: h.dest })}><Icon name="folder" size={14} /> {t('common.open')}</button>{/if}
             {:else}
-              {#if h.canRetryExtract}
+              {#if h.canRetryExtract && damaged(h)}
+                <button class="btn sm" onclick={() => keep(h)}><Icon name="package" size={14} /> {t('history.keepAnyway')}</button>
+              {:else if h.canRetryExtract}
                 <button class="btn sm" onclick={() => retryExtract(h)}><Icon name="key" size={14} /> {t('history.retryExtract')}</button>
               {/if}
               <button class="btn sm" onclick={() => retry(h)}><Icon name="refresh" size={14} /> {t('common.retry')}</button>
             {/if}
-            <button class="icon-btn danger" onclick={() => remove(h)} title={t('history.removeTitle')}><Icon name="trash" size={15} /></button>
+            <button class="icon-btn danger" onclick={() => remove(h)} title={t('history.removeTitle')} aria-label={t('history.removeTitle')}><Icon name="trash" size={15} /></button>
           </div>
         </div>
         {#if !ok && h.error}
@@ -207,10 +235,13 @@
     {:else}
       <div class="empty" in:fade={{ duration: d(250) }}>
         <Icon name="history" size={36} stroke={1.6} />
-        <p>{search ? t('history.noMatch') : t('history.empty')}</p>
+        <p>{ui.history.length ? t('history.noMatch') : t('history.empty')}</p>
       </div>
     {/each}
   </div>
+  {#if items.length > shown}
+    {#key shown}<div class="more" use:more></div>{/key}
+  {/if}
 </div>
 
 <style>
@@ -225,13 +256,13 @@
   .tab:hover { color: var(--text); }
   .tab.sel { color: var(--text); }
   .count { font-size: 11px; background: var(--panel-3); padding: 1px 7px; border-radius: 99px; color: var(--text-2); }
-  .underline { position: absolute; left: 10px; right: 10px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--grad); animation: grow 0.3s var(--ease); }
+  .underline { position: absolute; inset-inline-start: 10px; inset-inline-end: 10px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--grad); animation: grow 0.3s var(--ease); }
   @keyframes grow { from { transform: scaleX(0.3); opacity: 0; } }
   .right { display: flex; align-items: center; gap: 8px; }
   .cat-filter { width: 200px; margin-bottom: 8px; }
   .search { position: relative; width: 240px; margin-bottom: 8px; }
-  .search :global(svg) { position: absolute; left: 11px; top: 11px; color: var(--muted); }
-  .search .input { height: 36px; padding-left: 34px; }
+  .search :global(svg) { position: absolute; inset-inline-start: 11px; top: 11px; color: var(--muted); }
+  .search .input { height: 36px; padding-inline-start: 34px; }
   .list { display: flex; flex-direction: column; gap: 10px; margin-top: 16px; }
   .hist { padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
   .hist.failed { border-color: rgba(248, 113, 113, 0.22); }
@@ -248,6 +279,7 @@
   .h-details .wide { grid-column: 1 / -1; }
   .k { font-size: 11px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); font-weight: 650; }
   .v { font-size: 13px; margin-top: 2px; word-break: break-all; }
+  .more { height: 40px; }
   .empty { text-align: center; padding: 60px 20px; color: var(--muted); display: flex; flex-direction: column; align-items: center; gap: 6px; }
 
   @media (max-width: 720px) {
@@ -267,7 +299,7 @@
     .hist { padding: 12px 14px; }
     .h-top { flex-wrap: wrap; gap: 10px 12px; }
     .h-name { white-space: normal; word-break: break-all; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; }
-    .h-actions { width: 100%; justify-content: flex-end; padding-left: 48px; }
+    .h-actions { width: 100%; justify-content: flex-end; padding-inline-start: 48px; }
     .h-details { grid-template-columns: 1fr 1fr; }
     .h-details > div:first-child { grid-column: 1 / -1; }
   }

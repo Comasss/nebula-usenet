@@ -24,22 +24,29 @@ fn notify_assoc_changed() {
     unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED as _, SHCNF_IDLIST, std::ptr::null(), std::ptr::null()) };
 }
 
-pub fn set_association(enable: bool) -> Result<(), String> {
+/// Qué es un .nzb para Windows y con qué se abre: este ejecutable. No cambia el programa elegido.
+fn register_file_type() -> Result<(), String> {
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let exe = exe_path()?;
     let e = |x: std::io::Error| x.to_string();
+    let (owp, _) = hkcu.create_subkey("Software\\Classes\\.nzb\\OpenWithProgids").map_err(e)?;
+    owp.set_value(PROGID, &"").map_err(e)?;
+    let (prog, _) = hkcu.create_subkey(format!("Software\\Classes\\{}", PROGID)).map_err(e)?;
+    prog.set_value("", &t!("win.nzbFileType")).map_err(e)?;
+    let (icon, _) = hkcu.create_subkey(format!("Software\\Classes\\{}\\DefaultIcon", PROGID)).map_err(e)?;
+    icon.set_value("", &format!("\"{}\",0", exe)).map_err(e)?;
+    let (cmd, _) = hkcu.create_subkey(format!("Software\\Classes\\{}\\shell\\open\\command", PROGID)).map_err(e)?;
+    cmd.set_value("", &format!("\"{}\" \"%1\"", exe)).map_err(e)
+}
+
+pub fn set_association(enable: bool) -> Result<(), String> {
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let e = |x: std::io::Error| x.to_string();
     if enable {
+        register_file_type()?;
         let (ext, _) = hkcu.create_subkey("Software\\Classes\\.nzb").map_err(e)?;
         ext.set_value("", &PROGID).map_err(e)?;
         ext.set_value("Content Type", &"application/x-nzb").map_err(e)?;
-        let (owp, _) = hkcu.create_subkey("Software\\Classes\\.nzb\\OpenWithProgids").map_err(e)?;
-        owp.set_value(PROGID, &"").map_err(e)?;
-        let (prog, _) = hkcu.create_subkey(format!("Software\\Classes\\{}", PROGID)).map_err(e)?;
-        prog.set_value("", &t!("win.nzbFileType")).map_err(e)?;
-        let (icon, _) = hkcu.create_subkey(format!("Software\\Classes\\{}\\DefaultIcon", PROGID)).map_err(e)?;
-        icon.set_value("", &format!("\"{}\",0", exe)).map_err(e)?;
-        let (cmd, _) = hkcu.create_subkey(format!("Software\\Classes\\{}\\shell\\open\\command", PROGID)).map_err(e)?;
-        cmd.set_value("", &format!("\"{}\" \"%1\"", exe)).map_err(e)?;
         linfo!("{}", t!("log.win.associated"));
     } else {
         let _ = hkcu.delete_subkey_all(format!("Software\\Classes\\{}", PROGID));
@@ -68,8 +75,12 @@ pub fn refresh_registrations(associate: bool, autostart: bool) {
             .open_subkey(format!("Software\\Classes\\{}\\shell\\open\\command", PROGID))
             .and_then(|k| k.get_value(""))
             .unwrap_or_default();
-        if current != format!("\"{}\" \"%1\"", exe) {
+        // Si los .nzb se abren ahora con otro programa, se respeta: solo se corrige la ruta de Nebula.
+        if current.is_empty() {
             let _ = set_association(true);
+        } else if current != format!("\"{}\" \"%1\"", exe) {
+            let _ = register_file_type();
+            notify_assoc_changed();
         }
     }
     if autostart {
@@ -225,7 +236,29 @@ pub fn open_path(path: &str) -> Result<(), String> {
         }
         q
     };
-    std::process::Command::new("explorer").arg(target).spawn().map(|_| ()).map_err(|e| e.to_string())
+    // Un archivo se enseña en su carpeta: abrirlo podría ser ejecutar lo que se ha descargado.
+    if target.is_file() {
+        return reveal_path(&target.to_string_lossy());
+    }
+    shell_open(target.as_os_str())
+}
+
+/// Abre una carpeta o un enlace como al hacer doble clic. Con `explorer <enlace>`, los que llevan `=` o una coma
+/// se parten y acaban abriendo Documentos.
+fn shell_open(target: &std::ffi::OsStr) -> Result<(), String> {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    const SW_SHOWNORMAL: i32 = 1;
+    let (verb, file) = (std::ffi::OsStr::new("open").encode_wide_nul(), target.encode_wide_nul());
+    let r = unsafe { ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), file.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) };
+    // Por convenio, hasta 32 son errores.
+    if r as isize <= 32 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    Ok(())
+}
+
+pub fn open_url(url: &str) -> Result<(), String> {
+    shell_open(std::ffi::OsStr::new(url))
 }
 
 pub fn reveal_path(path: &str) -> Result<(), String> {

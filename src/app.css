@@ -12,7 +12,8 @@
   --border-2: #2c3244;
   --text: #e8eaf1;
   --text-2: #a5abbd;
-  --muted: #6c7287;
+  /* Al menos 4,5 a 1 sobre todos los fondos. */
+  --muted: #8a90a6;
   --ok: #34d399;
   --warn: #fbbf24;
   --err: #f87171;
@@ -29,15 +30,21 @@
   --accent: #7c5cff;
   --accent-2: #22d3ee;
   --accent-rgb: 124, 92, 255;
+  /* Sentido de la escritura, para lo que no tiene propiedad lógica (giros, desplazamientos). */
+  --dir: 1;
+  --start: left;
+  --end: right;
   --grad: linear-gradient(90deg, var(--accent), var(--accent-2));
   --grad-diag: linear-gradient(135deg, var(--accent), var(--accent-2));
   color-scheme: dark;
 }
 
+[dir='rtl'] { --dir: -1; --start: right; --end: left; }
+
 [data-accent='ocean'] { --accent: #3b82f6; --accent-2: #2dd4bf; --accent-rgb: 59, 130, 246; }
 [data-accent='emerald'] { --accent: #10b981; --accent-2: #a3e635; --accent-rgb: 16, 185, 129; }
 [data-accent='sunset'] { --accent: #f97316; --accent-2: #ec4899; --accent-rgb: 249, 115, 22; }
-[data-accent='rose'] { --accent: #ec4899; --accent-2: #8b5cf6; --accent-rgb: 236, 72, 153; }
+[data-accent='rose'] { --accent: #ec4899; --accent-2: #9f7af8; --accent-rgb: 236, 72, 153; }
 
 html[data-anim='off'] *,
 html[data-anim='off'] *::before,
@@ -48,6 +55,16 @@ html[data-anim='off'] *::after {
 }
 
 * { box-sizing: border-box; }
+
+:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; }
+
+/* Árabe: lo que no está en el idioma de la interfaz (nombres de archivo, rutas, direcciones, claves) se lee
+   de izquierda a derecha, pegado al lado donde empieza el renglón. */
+[dir='rtl'] :is(.raw, .selectable, code, .input.mono, .input.path, .input.key, .input[type='password'], .input[type='number']) {
+  direction: ltr;
+  unicode-bidi: plaintext;
+  text-align: right;
+}
 
 html, body {
   margin: 0;
@@ -140,9 +157,10 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .input::placeholder { color: var(--muted); }
 .input:hover, .select:hover { border-color: #394058; }
 .input:focus, .select:focus { border-color: rgba(var(--accent-rgb), 0.85); box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.18); }
-.select { appearance: none; padding-right: 32px; cursor: pointer;
+.select { appearance: none; padding-inline-end: 32px; cursor: pointer;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23a5abbd' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
   background-repeat: no-repeat; background-position: right 12px center; }
+[dir='rtl'] .select { background-position: left 12px center; }
 .select option { background: var(--panel-2); }
 textarea.input { height: auto; padding: 10px 12px; resize: vertical; }
 

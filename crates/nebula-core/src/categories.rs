@@ -179,7 +179,7 @@ pub fn for_newznab(s: &Settings, ids: &[u32]) -> Option<String> {
         for (a, b) in parse_ranges(&c.newznab) {
             if ids.iter().any(|id| *id >= a && *id <= b) {
                 let width = b - a;
-                if best.map_or(true, |(w, _)| width < w) {
+                if best.is_none_or(|(w, _)| width < w) {
                     best = Some((width, c));
                 }
             }
@@ -189,7 +189,7 @@ pub fn for_newznab(s: &Settings, ids: &[u32]) -> Option<String> {
 }
 
 /// Revisa y limpia las categorías antes de guardarlas: nombres únicos y válidos.
-pub fn validate(list: &mut Vec<Category>) -> Result<(), String> {
+pub fn validate(list: &mut [Category]) -> Result<(), String> {
     let mut seen: Vec<String> = Vec::new();
     for c in list.iter_mut() {
         c.name = c.name.trim().to_string();
@@ -316,7 +316,7 @@ mod tests {
         let mut dup = vec![Category { name: "tv".into(), ..Default::default() }, Category { name: " TV ".into(), ..Default::default() }];
         assert!(validate(&mut dup).is_err());
         for bad in ["", "*", "Default", "a/b"] {
-            assert!(validate(&mut vec![Category { name: bad.into(), ..Default::default() }]).is_err(), "{bad}");
+            assert!(validate(&mut [Category { name: bad.into(), ..Default::default() }]).is_err(), "{bad}");
         }
         let mut fix = vec![Category { name: "x".into(), priority: 9, pp: 7, ..Default::default() }];
         validate(&mut fix).unwrap();

@@ -71,6 +71,10 @@ pub fn restart(e: &Arc<Engine>) {
             let s = e.settings.read();
             (s.api_enabled, if s.api_port == 0 { DEFAULT_PORT } else { s.api_port }, s.api_lan)
         };
+        if e.platform.serves_api() {
+            set_status(ApiStatus { running: enabled, ..Default::default() });
+            return;
+        }
         if !enabled {
             if was_running {
                 crate::linfo!("{}", t!("log.api.stopped"));
@@ -261,11 +265,13 @@ fn dechunk(raw: &[u8]) -> Option<Vec<u8>> {
         if size == 0 {
             return Some(out);
         }
-        if raw.len() < pos + size + 2 {
+        // El tamaño lo dice quien envía: puede ser cualquier número.
+        let end = pos.checked_add(size)?;
+        out.extend_from_slice(raw.get(pos..end)?);
+        pos = end + 2;
+        if raw.len() < pos {
             return None;
         }
-        out.extend_from_slice(&raw[pos..pos + size]);
-        pos += size + 2;
     }
 }
 
@@ -311,6 +317,12 @@ async fn handle(e: Arc<Engine>, mut sock: TcpStream, peer: IpAddr) {
         let _ = write(&mut sock, false, plain(413, "Payload Too Large")).await;
         return;
     }
+    // Sin la clave por delante, los cuerpos se reciben de uno en uno: si no, cualquiera de la red podría
+    // llenar la memoria a base de subidas que luego se rechazan.
+    let _alone = match knows_key(&e, &req) || length.is_some_and(|l| l <= SMALL_BODY) {
+        true => None,
+        false => STRANGERS.acquire().await.ok(),
+    };
     if chunked || length.is_some_and(|l| l > 0) {
         if req.header("Expect").is_some_and(|v| v.eq_ignore_ascii_case("100-continue")) {
             let _ = sock.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").await;
@@ -320,7 +332,8 @@ async fn handle(e: Arc<Engine>, mut sock: TcpStream, peer: IpAddr) {
                 body.truncate(length.unwrap_or(0));
                 break;
             }
-            if chunked {
+            // El último trozo acaba en un salto de línea: mientras no lo haya, no merece la pena recorrerlo todo.
+            if chunked && body.ends_with(b"\r\n") {
                 if let Some(b) = dechunk(&body) {
                     body = b;
                     break;
@@ -345,6 +358,24 @@ async fn handle(e: Arc<Engine>, mut sock: TcpStream, peer: IpAddr) {
     let _ = write(&mut sock, req.method == "HEAD", resp).await;
 }
 
+/// Cuerpos que no hace falta guardar por turnos (un formulario, una orden).
+const SMALL_BODY: usize = 64 * 1024;
+static STRANGERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+
+/// ¿Trae la clave de la API en la dirección o en las cabeceras, antes de leer el cuerpo?
+fn knows_key(e: &Engine, req: &Request) -> bool {
+    let key = e.settings.read().api_key.trim().to_string();
+    let given = req.param("apikey").or_else(|| req.header("X-Api-Key")).unwrap_or("").trim();
+    !key.is_empty() && same_key(given, &key)
+}
+
+/// Lo mismo, para quien sirve las APIs con su propio servidor HTTP: decide si ya puede recibir un cuerpo
+/// grande.
+pub fn key_first(e: &Engine, query: &str, api_key_header: Option<&str>) -> bool {
+    let headers = api_key_header.map(|v| ("X-Api-Key".to_string(), v.to_string())).into_iter().collect();
+    knows_key(e, &Request { method: String::new(), path: String::new(), query: parse_query(query), headers, files: Vec::new() })
+}
+
 /// Respuesta de las APIs Newznab y SABnzbd para quien las sirva con su propio servidor HTTP
 /// (nebula-server las monta en su puerto).
 pub struct HttpReply {
@@ -359,8 +390,16 @@ pub struct HttpReply {
 pub async fn handle_http(e: &Arc<Engine>, method: &str, path: &str, query: &str, headers: Vec<(String, String)>, body: &[u8], peer: IpAddr) -> HttpReply {
     let mut req = Request { method: method.to_ascii_uppercase(), path: decode(path), query: parse_query(query), headers, files: Vec::new() };
     parse_body(&mut req, body);
-    let r = route(e, &req, peer).await;
+    let r = if e.settings.read().api_enabled { route(e, &req, peer).await } else { disabled(&req) };
     HttpReply { status: r.status, content_type: r.content_type, body: r.body, headers: r.headers }
+}
+
+/// Con la API desactivada en los ajustes. En la app no hay ni puerto; aquí es el de la interfaz.
+fn disabled(req: &Request) -> Response {
+    if req.param("mode").is_some() {
+        return json_response(200, &serde_json::json!({ "status": false, "error": "API disabled" }));
+    }
+    error(910, "API disabled")
 }
 
 fn plain(status: u16, text: &str) -> Response {
@@ -548,6 +587,7 @@ async fn search(e: &Arc<Engine>, req: &Request, func: &str, peer: IpAddr) -> Res
     let mut order = Vec::new();
     let mut errors = Vec::new();
     let mut asked = 0;
+    let mut full_page = false;
     while let Some(Ok((ix, res, ms))) = set.join_next().await {
         asked += 1;
         e.record_indexer(IndexerEvent {
@@ -564,6 +604,7 @@ async fn search(e: &Arc<Engine>, req: &Request, func: &str, peer: IpAddr) -> Res
         match res {
             Ok(r) => {
                 total += r.total.unwrap_or(offset as u64 + r.items.len() as u64);
+                full_page |= r.items.len() >= limit as usize;
                 items.extend(r.items);
             }
             Err(err) => {
@@ -580,17 +621,23 @@ async fn search(e: &Arc<Engine>, req: &Request, func: &str, peer: IpAddr) -> Res
     let s_order: Vec<String> = e.settings.read().indexers.iter().map(|i| i.id.clone()).collect();
     let rank = |id: &str| s_order.iter().position(|x| x == id).unwrap_or(usize::MAX);
     items.sort_by(|a, b| rank(&a.indexer_id).cmp(&rank(&b.indexer_id)).then(b.grabs.unwrap_or(0).cmp(&a.grabs.unwrap_or(0))));
-    if dedup {
-        let before = items.len();
-        items = dedupe(items);
-        total = total.saturating_sub((before - items.len()) as u64);
+    let mut found = if dedup { dedupe(items) } else { items.into_iter().map(|i| (i, Vec::new())).collect() };
+    let repeated: usize = found.iter().map(|(_, same)| same.len()).sum();
+    // Sonarr y Radarr dejan de pedir páginas en cuanto una trae menos de lo que cabe: si detrás hay más,
+    // se devuelven los repetidos que hagan falta para llenarla.
+    if full_page && found.len() < limit as usize {
+        let extra: Vec<SearchItem> = found.iter().flat_map(|(_, same)| same.iter().cloned()).take(limit as usize - found.len()).collect();
+        total = total.saturating_sub((repeated - extra.len()) as u64);
+        found.extend(extra.into_iter().map(|i| (i, Vec::new())));
+    } else {
+        total = total.saturating_sub(repeated as u64);
     }
-    items.sort_by(|a, b| b.date.cmp(&a.date));
+    found.sort_by_key(|(i, _)| std::cmp::Reverse(i.date));
     let what = req.param("q").or_else(|| req.param("imdbid")).or_else(|| req.param("tvdbid")).unwrap_or("").to_string();
-    crate::linfo!("{}", t!("log.api.search", query = what, from = peer, results = items.len()));
+    crate::linfo!("{}", t!("log.api.search", query = what, from = peer, results = found.len()));
     let base = base_url(e, req);
     let key = e.settings.read().api_key.trim().to_string();
-    Response::xml(rss(&items, offset, total, &base, &key))
+    Response::xml(rss(&found, offset, total, &base, &key))
 }
 
 static REPOST_TAG: LazyLock<Regex> =
@@ -610,7 +657,14 @@ pub(crate) fn normalize_title(title: &str) -> String {
         }
         s = next;
     }
-    s.chars().filter(|c| c.is_ascii_alphanumeric()).collect()
+    // Letras de cualquier alfabeto: si solo contaran las latinas, dos películas rusas del mismo año serían la
+    // misma.
+    let key: String = s.chars().filter(|c| c.is_alphanumeric()).collect();
+    if key.is_empty() {
+        s
+    } else {
+        key
+    }
 }
 
 fn same_size(a: u64, b: u64) -> bool {
@@ -618,17 +672,20 @@ fn same_size(a: u64, b: u64) -> bool {
 }
 
 /// Deja un resultado por release (nombre normalizado y tamaño ±3 %): el primero de la lista,
-/// que ya viene ordenada por prioridad del indexador y descargas.
-fn dedupe(items: Vec<SearchItem>) -> Vec<SearchItem> {
-    let mut seen: HashMap<String, Vec<u64>> = HashMap::new();
-    let mut out = Vec::with_capacity(items.len());
+/// que ya viene ordenada por prioridad del indexador y descargas. Con cada uno van los repetidos, por si
+/// al ir a descargarlo su indexador falla.
+fn dedupe(items: Vec<SearchItem>) -> Vec<(SearchItem, Vec<SearchItem>)> {
+    let mut seen: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut out: Vec<(SearchItem, Vec<SearchItem>)> = Vec::with_capacity(items.len());
     for it in items {
-        let sizes = seen.entry(normalize_title(&it.title)).or_default();
-        if sizes.iter().any(|s| same_size(*s, it.size)) {
-            continue;
+        let same = seen.entry(normalize_title(&it.title)).or_default();
+        match same.iter().find(|&&i| same_size(out[i].0.size, it.size)) {
+            Some(&i) => out[i].1.push(it),
+            None => {
+                same.push(out.len());
+                out.push((it, Vec::new()));
+            }
         }
-        sizes.push(it.size);
-        out.push(it);
     }
     out
 }
@@ -639,29 +696,30 @@ fn base_url(e: &Engine, req: &Request) -> String {
         .filter(|h| !h.is_empty() && h.chars().all(|c| c.is_ascii_alphanumeric() || ".-:[]_".contains(c)))
         .map(|h| h.to_string())
         .unwrap_or_else(|| format!("localhost:{}", e.settings.read().api_port));
-    format!("http://{}", host)
+    // Los enlaces llevan la clave de la API: si se entra por un proxy con HTTPS, que también vayan por ahí.
+    let secure = req.header("X-Forwarded-Proto").is_some_and(|p| p.split(',').next().unwrap_or("").trim().eq_ignore_ascii_case("https"));
+    format!("{}://{}", if secure { "https" } else { "http" }, host)
 }
 
 // ---- Enlaces de descarga ----
 
 struct Link {
-    url: String,
+    /// El enlace y su indexador, y los de la misma publicación en otros.
+    from: Vec<(String, String)>,
     title: String,
-    indexer_id: String,
     at: u64,
 }
 
 static LINKS: LazyLock<Mutex<HashMap<String, Link>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// Identificador estable del resultado: el mismo enlace da siempre el mismo id.
-fn remember(it: &SearchItem) -> String {
+fn remember(it: &SearchItem, same: &[SearchItem]) -> String {
     use md5::{Digest, Md5};
     let id: String = Md5::digest(format!("{}\n{}", it.indexer_id, it.link)).iter().map(|b| format!("{:02x}", b)).collect();
     let mut links = LINKS.lock();
-    links.insert(
-        id.clone(),
-        Link { url: it.link.clone(), title: it.title.clone(), indexer_id: it.indexer_id.clone(), at: crate::util::now_ms() },
-    );
+    let mut from: Vec<(String, String)> = std::iter::once(it).chain(same).map(|i| (i.link.clone(), i.indexer_id.clone())).collect();
+    from.dedup();
+    links.insert(id.clone(), Link { from, title: it.title.clone(), at: crate::util::now_ms() });
     if links.len() > MAX_LINKS {
         let mut ages: Vec<u64> = links.values().map(|l| l.at).collect();
         ages.sort_unstable();
@@ -672,11 +730,19 @@ fn remember(it: &SearchItem) -> String {
 }
 
 async fn get_nzb(e: &Arc<Engine>, id: &str) -> Response {
-    let found = LINKS.lock().get(id.trim()).map(|l| (l.url.clone(), l.title.clone(), l.indexer_id.clone()));
-    let Some((url, title, indexer_id)) = found else {
+    let found = LINKS.lock().get(id.trim()).map(|l| (l.from.clone(), l.title.clone()));
+    let Some((from, title)) = found else {
         return error(300, "No such item (search again)");
     };
-    match e.grab_nzb( &url, Some(&indexer_id)).await {
+    let mut got = Err(String::new());
+    for (url, indexer_id) in &from {
+        got = e.grab_nzb(url, Some(indexer_id)).await;
+        match &got {
+            Err(err) if from.len() > 1 => crate::lwarn!("API · {}", err),
+            _ => break,
+        }
+    }
+    match got {
         Ok((data, f)) => {
             let mut name = f.filename.filter(|n| !n.trim().is_empty()).unwrap_or(title);
             if !name.to_ascii_lowercase().ends_with(".nzb") {
@@ -718,15 +784,15 @@ fn esc(s: &str) -> String {
     o
 }
 
-fn rss(items: &[SearchItem], offset: u32, total: u64, base: &str, key: &str) -> String {
+fn rss(items: &[(SearchItem, Vec<SearchItem>)], offset: u32, total: u64, base: &str, key: &str) -> String {
     let mut x = String::with_capacity(1024 + items.len() * 1024);
     x.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     x.push_str("<rss version=\"2.0\" xmlns:atom=\"http://www.w3.org/2005/Atom\" xmlns:newznab=\"http://www.newznab.com/DTD/2010/feeds/attributes/\">\n<channel>\n");
     let _ = writeln!(x, "<atom:link href=\"{}/api\" rel=\"self\" type=\"application/rss+xml\"/>", esc(base));
     let _ = writeln!(x, "<title>Nebula</title>\n<description>Nebula · Newznab API</description>\n<link>{}</link>", esc(base));
     let _ = writeln!(x, "<newznab:response offset=\"{}\" total=\"{}\"/>", offset, total.max(offset as u64 + items.len() as u64));
-    for it in items {
-        let id = remember(it);
+    for (it, same) in items {
+        let id = remember(it, same);
         let link = format!("{}/api?t=get&id={}&apikey={}", base, id, pct(key));
         x.push_str("<item>\n");
         let _ = writeln!(x, " <title>{}</title>", esc(&it.title));
@@ -758,6 +824,9 @@ fn rss(items: &[SearchItem], offset: u32, total: u64, base: &str, key: &str) -> 
         }
         if it.date > 0 {
             let _ = writeln!(x, " <newznab:attr name=\"usenetdate\" value=\"{}\"/>", rfc2822(it.date));
+        }
+        for (k, v) in &it.attrs {
+            let _ = writeln!(x, " <newznab:attr name=\"{}\" value=\"{}\"/>", k, esc(v));
         }
         let _ = writeln!(x, " <newznab:attr name=\"hydraIndexerName\" value=\"{}\"/>", esc(&it.indexer_name));
         x.push_str("</item>\n");
@@ -813,6 +882,7 @@ mod tests {
             indexer_name: format!("Idx {}", indexer),
             published: 0,
             guid: String::new(),
+            attrs: vec![("tvdbid".into(), "81189".into())],
         }
     }
 
@@ -853,12 +923,26 @@ mod tests {
             item("Other", 1000, "a", "https://a/2"),
         ];
         let out = dedupe(list);
-        assert_eq!(out.iter().map(|i| i.link.as_str()).collect::<Vec<_>>(), ["https://a/1", "https://b/2", "https://a/2"]);
+        assert_eq!(out.iter().map(|(i, _)| i.link.as_str()).collect::<Vec<_>>(), ["https://a/1", "https://b/2", "https://a/2"]);
+        assert_eq!(out[0].1.iter().map(|i| i.link.as_str()).collect::<Vec<_>>(), ["https://b/1"]);
+        // Sin letras latinas también son títulos distintos.
+        assert_ne!(normalize_title("Брат 2 (1997)"), normalize_title("Сестра 2 (1997)"));
+        assert_ne!(normalize_title("七人の侍"), normalize_title("東京物語"));
+        assert_ne!(normalize_title("???"), normalize_title("!!!"));
+    }
+
+    #[test]
+    fn links_follow_the_proxy() {
+        let e = Engine::new(Arc::new(crate::Headless), crate::config::AppPaths::with(std::env::temp_dir(), std::env::temp_dir()), Default::default());
+        let base = |h: &str| base_url(&e, &parse_request(&format!("GET /api HTTP/1.1\r\nHost: nas.example\r\n{}", h)).unwrap());
+        assert_eq!(base(""), "http://nas.example");
+        assert_eq!(base("X-Forwarded-Proto: https"), "https://nas.example");
+        assert_eq!(base("X-Forwarded-Proto: http, https"), "http://nas.example");
     }
 
     #[test]
     fn feed_is_valid_newznab() {
-        let items = vec![item("A & B <x>", 1_500_000_000, "i1", "https://idx.example/getnzb/1?r=SECRET")];
+        let items = vec![(item("A & B <x>", 1_500_000_000, "i1", "https://idx.example/getnzb/1?r=SECRET"), Vec::new())];
         let xml = rss(&items, 0, 1, "http://127.0.0.1:5077", "k");
         assert!(!xml.contains("SECRET"), "la API key del indexador no debe salir");
         let (parsed, total) = indexer::parse_rss(&xml, "nebula", "Nebula").unwrap();
@@ -867,9 +951,10 @@ mod tests {
         assert_eq!(it.title, "A & B <x>");
         assert_eq!(it.size, 1_500_000_000);
         assert_eq!(it.category_ids, vec![5000, 5040]);
+        assert_eq!(it.attrs, [("tvdbid".to_string(), "81189".to_string())]);
         assert_eq!(it.date, 1_790_000_000);
         let id = it.link.split("id=").nth(1).unwrap().split('&').next().unwrap();
-        assert_eq!(LINKS.lock().get(id).unwrap().url, "https://idx.example/getnzb/1?r=SECRET");
+        assert_eq!(LINKS.lock().get(id).unwrap().from[0].0, "https://idx.example/getnzb/1?r=SECRET");
         assert!(it.link.starts_with("http://127.0.0.1:5077/api?t=get&id="));
         assert!(it.link.ends_with("&apikey=k"));
         assert!(roxmltree::Document::parse(&caps()).is_ok());
@@ -1013,5 +1098,9 @@ mod tests {
         assert_eq!(parts[1].2, b"\r\nline\r\n");
         assert_eq!(dechunk(b"3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n").unwrap(), b"abcde");
         assert!(dechunk(b"3\r\nab").is_none());
+        assert!(dechunk(b"3\r\nabc").is_none());
+        for size in ["ffffffffffffffff", "fffffffffffffffd", "7fffffffffffffff", "-1", ""] {
+            assert!(dechunk(format!("{size}\r\nabc\r\n").as_bytes()).is_none());
+        }
     }
 }

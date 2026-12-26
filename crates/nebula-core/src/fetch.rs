@@ -62,6 +62,22 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).to_string()
 }
 
+/// Lo que puede ocupar un NZB que se baja.
+const MAX_NZB: usize = 200 * 1024 * 1024;
+
+/// Lee el cuerpo de una respuesta, o nada si pasa de `max` bytes ya descomprimidos: unos pocos KB comprimidos pueden
+/// ser gigas.
+pub async fn body(mut resp: reqwest::Response, max: usize) -> Result<Option<Vec<u8>>, reqwest::Error> {
+    let mut out = Vec::new();
+    while let Some(part) = resp.chunk().await? {
+        if out.len() + part.len() > max {
+            return Ok(None);
+        }
+        out.extend_from_slice(&part);
+    }
+    Ok(Some(out))
+}
+
 pub async fn fetch(url: &str) -> Result<Fetched, String> {
     let url = url.trim();
     if !(url.starts_with("http://") || url.starts_with("https://")) {
@@ -86,7 +102,7 @@ pub async fn fetch(url: &str) -> Result<Fetched, String> {
         });
     }
     if let Some(len) = resp.content_length() {
-        if len > 200 * 1024 * 1024 {
+        if len > MAX_NZB as u64 {
             return Err(t!("fetch.tooLarge"));
         }
     }
@@ -96,7 +112,7 @@ pub async fn fetch(url: &str) -> Result<Fetched, String> {
         .and_then(|v| v.to_str().ok())
         .and_then(content_disposition_name);
     let final_url = resp.url().clone();
-    let data = resp.bytes().await.map_err(describe)?.to_vec();
+    let data = body(resp, MAX_NZB).await.map_err(describe)?.ok_or_else(|| t!("fetch.tooLarge"))?;
     let (filename, strong) = match cd {
         Some(n) => (Some(n), true),
         None => (
@@ -140,16 +156,6 @@ pub fn explain_not_nzb(data: &[u8]) -> String {
     t!("fetch.invalid")
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn cd() {
-        assert_eq!(content_disposition_name("attachment; filename=\"My.Release.nzb\"").as_deref(), Some("My.Release.nzb"));
-        assert_eq!(content_disposition_name("attachment; filename*=UTF-8''Caf%C3%A9.nzb").as_deref(), Some("Café.nzb"));
-    }
-}
-
 /// Guarda un NZB en `dir` con un nombre único a partir de `name`. Devuelve la ruta final.
 pub fn save_nzb_file(data: &[u8], dir: &str, name: &str) -> Result<String, String> {
     let dir = std::path::PathBuf::from(dir.trim());
@@ -168,4 +174,41 @@ pub fn save_nzb_file(data: &[u8], dir: &str, name: &str) -> Result<String, Strin
     std::fs::write(&path, data).map_err(|e| t!("err.saveNzb", error = e))?;
     crate::linfo!("{}", t!("log.nzbSaved", path = path.display()));
     Ok(path.to_string_lossy().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Una respuesta comprimida se mide por lo que ocupa al abrirla.
+    #[tokio::test]
+    async fn a_body_has_a_limit() {
+        use std::io::Write;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        gz.write_all(&vec![0u8; 5_000_000]).unwrap();
+        let gz = gz.finish().unwrap();
+        assert!(gz.len() < 10_000);
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", l.local_addr().unwrap());
+        tokio::spawn(async move {
+            loop {
+                let (mut s, _) = l.accept().await.unwrap();
+                let _ = s.read(&mut [0u8; 4096]).await;
+                let head = format!("HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", gz.len());
+                s.write_all(head.as_bytes()).await.unwrap();
+                s.write_all(&gz).await.unwrap();
+            }
+        });
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        for (max, fits) in [(4_999_999, false), (5_000_000, true)] {
+            let resp = client.get(&url).send().await.unwrap();
+            assert_eq!(body(resp, max).await.unwrap().map(|b| b.len()), fits.then_some(5_000_000));
+        }
+    }
+    #[test]
+    fn cd() {
+        assert_eq!(content_disposition_name("attachment; filename=\"My.Release.nzb\"").as_deref(), Some("My.Release.nzb"));
+        assert_eq!(content_disposition_name("attachment; filename*=UTF-8''Caf%C3%A9.nzb").as_deref(), Some("Café.nzb"));
+    }
 }

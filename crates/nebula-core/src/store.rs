@@ -8,6 +8,8 @@
 //!   la versión anterior en `<nombre>.bak`.
 //! - Al leer, «no existe» no es lo mismo que «no se puede leer»: un archivo dañado no se trata como
 //!   un primer arranque ni se sobrescribe con valores por defecto.
+//! - En Unix solo los puede leer su dueño (600): llevan contraseñas y direcciones con claves.
+//! - Un solo proceso a la vez por carpeta (`lock_dir`).
 use parking_lot::Mutex;
 use serde::de::{DeserializeOwned, IgnoredAny};
 use std::collections::HashMap;
@@ -54,12 +56,11 @@ fn lock_of(path: &Path) -> Arc<Mutex<()>> {
 pub fn write_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
     let lock = lock_of(path);
     let _g = lock.lock();
-    replace(path, data, false)
+    replace(path, data)
 }
 
-/// Como `write_atomic`, guardando antes la versión anterior en `<nombre>.bak`. Con `private`, en
-/// Unix solo puede leerlos su dueño (600).
-pub fn write_backed(path: &Path, data: &[u8], private: bool) -> Result<(), String> {
+/// Como `write_atomic`, guardando antes la versión anterior en `<nombre>.bak`.
+pub fn write_backed(path: &Path, data: &[u8]) -> Result<(), String> {
     let lock = lock_of(path);
     let _g = lock.lock();
     if let Ok(old) = std::fs::read(path) {
@@ -68,38 +69,97 @@ pub fn write_backed(path: &Path, data: &[u8], private: bool) -> Result<(), Strin
         }
         // Una versión rota no pisa la copia buena.
         if serde_json::from_slice::<IgnoredAny>(&old).is_ok() {
-            replace(&sibling(path, "bak"), &old, private)?;
+            replace(&sibling(path, "bak"), &old)?;
         }
     }
-    replace(path, data, private)
+    replace(path, data)
 }
 
-fn replace(path: &Path, data: &[u8], private: bool) -> Result<(), String> {
+fn replace(path: &Path, data: &[u8]) -> Result<(), String> {
     let tmp = sibling(path, "tmp");
-    let write = || -> std::io::Result<()> {
-        let mut opts = std::fs::OpenOptions::new();
-        opts.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        if private {
-            std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
-        }
-        #[cfg(not(unix))]
-        let _ = private;
-        let mut f = opts.open(&tmp)?;
-        f.write_all(data)?;
-        // Sin esto, tras un corte de luz el nombre nuevo puede apuntar a un archivo vacío.
-        f.sync_all()
-    };
-    if let Err(e) = write() {
+    if let Err(e) = write_private(&tmp, data) {
         let _ = std::fs::remove_file(&tmp);
         return Err(t!("err.writeFile", path = tmp.display(), error = e));
     }
     rename(&tmp, path).map_err(|e| t!("err.saveFile", path = path.display(), error = e))?;
+    sync_parent(path);
+    Ok(())
+}
+
+/// Escribe un archivo nuevo que solo puede leer su dueño, y fuerza su paso al disco.
+fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    // Uno que sobró de antes podría tener otros permisos.
+    let _ = std::fs::remove_file(path);
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    let mut f = opts.open(path)?;
+    f.write_all(data)?;
+    // Sin esto, tras un corte de luz el nombre nuevo puede apuntar a un archivo vacío.
+    f.sync_all()
+}
+
+fn sync_parent(path: &Path) {
     #[cfg(unix)]
     if let Some(dir) = path.parent().and_then(|d| std::fs::File::open(d).ok()) {
         let _ = dir.sync_all();
     }
-    Ok(())
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
+/// Crea un archivo entero o ninguno, sin pisar el que hubiera (devuelve `false`).
+pub fn create_private(path: &Path, data: &[u8]) -> std::io::Result<bool> {
+    let tmp = sibling(path, &format!("{}.tmp", std::process::id()));
+    write_private(&tmp, data)?;
+    // Un enlace falla si el nombre ya existe. Donde no los hay (exFAT, algunas carpetas de red), se renombra.
+    let made = match std::fs::hard_link(&tmp, path) {
+        Ok(()) => Ok(true),
+        Err(_) if path.exists() => Ok(false),
+        Err(_) => std::fs::rename(&tmp, path).map(|_| true),
+    };
+    let _ = std::fs::remove_file(&tmp);
+    sync_parent(path);
+    made
+}
+
+/// Los guardados por versiones anteriores los podía leer cualquiera.
+fn make_private(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if std::fs::metadata(path).is_ok_and(|m| m.permissions().mode() & 0o077 != 0) {
+            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
+/// Reserva la carpeta de datos: con dos procesos en ella, cada uno pisaría la cola y los ajustes del otro.
+/// Vale mientras no se suelte lo que devuelve (nada si esa carpeta no admite bloqueos, como algunas de red).
+pub fn lock_dir(data: &Path) -> Result<Option<std::fs::File>, String> {
+    let path = data.join("nebula.lock");
+    let file = match std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path) {
+        Ok(f) => f,
+        Err(e) => {
+            crate::lwarn!("{}", t!("store.noLock", path = path.display(), error = e));
+            return Ok(None);
+        }
+    };
+    // Al actualizar o reiniciar, el anterior puede estar acabando de guardar.
+    for _ in 0..20 {
+        match file.try_lock() {
+            Ok(()) => return Ok(Some(file)),
+            Err(std::fs::TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(500)),
+            Err(std::fs::TryLockError::Error(e)) => {
+                crate::lwarn!("{}", t!("store.noLock", path = path.display(), error = e));
+                return Ok(None);
+            }
+        }
+    }
+    Err(t!("store.inUse", path = data.display()))
 }
 
 /// Renombra. En Windows un antivirus puede tener el archivo abierto un instante: se insiste un poco.
@@ -151,6 +211,8 @@ pub fn peek<T: DeserializeOwned>(path: &Path) -> Option<T> {
 /// recupera de ella.
 pub fn read_backed<T: DeserializeOwned>(path: &Path) -> Stored<T> {
     let bak = sibling(path, "bak");
+    make_private(path);
+    make_private(&bak);
     let error = match read_json(path) {
         Ok(v) => {
             // Uno que aún no tenía copia (de una versión anterior, o guardado una sola vez).
@@ -213,6 +275,7 @@ impl<T> Stored<T> {
 
 /// Lee un archivo sin copia (cola, historial, estadísticas…). Si está dañado se aparta y se avisa.
 pub fn read_or_aside<T: DeserializeOwned>(path: &Path) -> Option<T> {
+    make_private(path);
     match read_json(path) {
         Ok(v) => Stored::Ok(v),
         Err(ReadError::Missing) => Stored::Missing,
@@ -247,16 +310,54 @@ mod tests {
     }
 
     #[test]
+    fn one_process_per_folder() {
+        let dir = dir();
+        let held = lock_dir(&dir).unwrap();
+        assert!(held.is_some());
+        // Otra apertura del archivo es como otro proceso: no puede hasta que el primero lo suelta.
+        let other = dir.clone();
+        let t = std::thread::spawn(move || lock_dir(&other));
+        std::thread::sleep(Duration::from_millis(1200));
+        assert!(!t.is_finished());
+        drop(held);
+        assert!(t.join().unwrap().unwrap().is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_new_file_never_replaces_another() {
+        let dir = dir();
+        let path = dir.join("secret.key");
+        assert!(create_private(&path, b"uno").unwrap());
+        assert!(!create_private(&path, b"dos").unwrap());
+        assert_eq!(std::fs::read(&path).unwrap(), b"uno");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no quedan temporales");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(&path), 0o600);
+            // Lo que dejó abierto una versión anterior se cierra al leerlo.
+            let old = dir.join("queue.json");
+            std::fs::write(&old, b"[1]").unwrap();
+            std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o644)).unwrap();
+            assert_eq!(read_or_aside::<Vec<u32>>(&old), Some(vec![1]));
+            assert_eq!(mode(&old), 0o600);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_damaged_file_comes_back_from_its_copy() {
         let dir = dir();
         let path = dir.join("config.json");
         assert!(matches!(read_backed::<Vec<u32>>(&path), Stored::Missing));
-        write_backed(&path, b"[0]", false).unwrap();
+        write_backed(&path, b"[0]").unwrap();
         // Aunque solo se haya guardado una vez, al leerlo ya tiene copia.
         assert!(matches!(read_backed::<Vec<u32>>(&path), Stored::Ok(v) if v == [0]));
         assert!(sibling(&path, "bak").exists());
-        write_backed(&path, b"[1]", false).unwrap();
-        write_backed(&path, b"[1,2]", false).unwrap();
+        write_backed(&path, b"[1]").unwrap();
+        write_backed(&path, b"[1,2]").unwrap();
         assert!(matches!(read_backed::<Vec<u32>>(&path), Stored::Ok(v) if v == [1, 2]));
         // Un corte de luz a mitad de escritura (o un disco que devuelve ceros).
         for broken in [&b"[1,"[..], b"", b"\0\0\0\0"] {
@@ -268,9 +369,9 @@ mod tests {
             assert!(matches!(read_backed::<Vec<u32>>(&path), Stored::Ok(v) if v == [1]));
         }
         // Guardar encima de un archivo roto no estropea la copia buena.
-        write_backed(&path, b"[5]", false).unwrap();
+        write_backed(&path, b"[5]").unwrap();
         std::fs::write(&path, b"{roto").unwrap();
-        write_backed(&path, b"[6]", false).unwrap();
+        write_backed(&path, b"[6]").unwrap();
         std::fs::write(&path, b"{roto").unwrap();
         assert!(matches!(read_backed::<Vec<u32>>(&path), Stored::Restored(v, _) if v == [1]));
         let _ = std::fs::remove_dir_all(&dir);
@@ -317,8 +418,8 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = dir();
         let path = dir.join("auth.json");
-        write_backed(&path, b"1", true).unwrap();
-        write_backed(&path, b"2", true).unwrap();
+        write_backed(&path, b"1").unwrap();
+        write_backed(&path, b"2").unwrap();
         for p in [path.clone(), sibling(&path, "bak")] {
             assert_eq!(std::fs::metadata(p).unwrap().permissions().mode() & 0o777, 0o600);
         }

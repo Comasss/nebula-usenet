@@ -3,6 +3,7 @@
 <script>
   // Pasar los ajustes a otro dispositivo: QR para enviar o recibir, pegar el código y confirmar.
   import { t } from '../lib/i18n.svelte.js';
+  import { settingsPath } from '../lib/settingsNav.js';
   import { isWindows } from '../lib/platform.js';
   import Modal from './Modal.svelte';
   import Icon from './Icon.svelte';
@@ -40,7 +41,7 @@
           {@render swap()}
         {:else if qr?.svg && !tr.error}
           <div class="qr-box"><div class="qr" class:big>{@html qr.svg}</div></div>
-          <p class="hint">{big ? t('transfer.sendHint') : t('transfer.receiveHint')}</p>
+          <p class="hint">{t(big ? 'transfer.sendHint' : 'transfer.receiveHint', { path: settingsPath('devices', t('settings.section.transfer'), t('transfer.scanLabel')) })}</p>
           {#if big}<p class="hint small">{t('transfer.fullHint')}</p>{/if}
           {@render swap()}
           {#if tr.mode === 'send'}
@@ -128,8 +129,8 @@
   .swap { display: block; margin: 6px auto 0; padding: 6px 10px; border: none; background: none; color: var(--accent-2); font-size: 13px; cursor: pointer; }
   .swap:hover { text-decoration: underline; }
   .hint { margin: 14px 0 0; text-align: center; color: var(--text-2); font-size: 13px; }
-  .hint.left { text-align: left; margin: 0 0 12px; }
-  .hint.tip { text-align: left; }
+  .hint.left { text-align: start; margin: 0 0 12px; }
+  .hint.tip { text-align: start; }
   .hint.small { font-size: 12px; color: var(--muted); margin-top: 6px; }
   .alert { margin-top: 12px; }
   .waiting { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 10px 0 0; font-size: 13px; color: var(--accent-2); }

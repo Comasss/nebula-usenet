@@ -11,7 +11,7 @@ use crate::categories::{Category, PP_GLOBAL, PRIO_FORCE, PRIO_HIGH, PRIO_LOW, PR
 use crate::config::{DebridConfig, IndexerConfig, ScheduleRule, ServerConfig, Settings};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(default, rename_all = "camelCase")]
@@ -22,9 +22,21 @@ pub struct Imported {
     pub categories: Vec<Category>,
     /// Ajustes sueltos con su nombre en `Settings` (camelCase): carpetas, velocidad, opciones…
     pub settings: Map<String, Value>,
+    /// Los de `settings` que no conviene cambiar sin que lo pida el usuario (ver `review`).
+    pub kept: BTreeMap<String, Kept>,
     pub schedule: Vec<ScheduleRule>,
     /// Lo que no se puede importar, explicado.
     pub warnings: Vec<String>,
+}
+
+/// Un ajuste que se queda como está si no se elige cambiarlo.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Kept {
+    /// Lo que tiene ahora Nebula.
+    pub current: Value,
+    /// La carpeta importada no existe en este equipo.
+    pub no_folder: bool,
 }
 
 /// Qué aplicar de lo importado.
@@ -49,6 +61,23 @@ pub struct Applied {
     pub schedule: usize,
     /// Servidores y categorías que ya estaban y no se han añadido.
     pub skipped: usize,
+}
+
+/// Compara los ajustes sueltos con los de Nebula. Quita los que ya son iguales y aparta los que pisarían
+/// algo que ha elegido el usuario, o que llevan a una carpeta que aquí no existe (la de otro equipo, o la de
+/// fuera de un contenedor).
+pub fn review(current: &Settings, mut imp: Imported) -> Imported {
+    let (Ok(Value::Object(now)), Ok(Value::Object(fresh))) = (serde_json::to_value(current), serde_json::to_value(Settings::default())) else { return imp };
+    imp.settings.retain(|k, v| now.get(k) != Some(v));
+    for (k, v) in &imp.settings {
+        let Some(value) = now.get(k) else { continue };
+        let folder = matches!(k.as_str(), "downloadDir" | "incompleteDir").then(|| v.as_str().unwrap_or("")).filter(|d| !d.is_empty());
+        let no_folder = folder.is_some_and(|d| !std::path::Path::new(d).is_dir());
+        if no_folder || fresh.get(k) != Some(value) {
+            imp.kept.insert(k.clone(), Kept { current: value.clone(), no_folder });
+        }
+    }
+    imp
 }
 
 /// Lee un archivo de configuración. `kind`: "sabnzbd", "nzbget" o vacío para adivinarlo.
@@ -110,7 +139,7 @@ pub fn parse_size(v: &str) -> Option<u64> {
         _ => (v, 1),
     };
     let n: f64 = num.trim().parse().ok()?;
-    (n >= 0.0 && n.is_finite()).then(|| (n * mult as f64) as u64)
+    (n >= 0.0 && n.is_finite()).then_some((n * mult as f64) as u64)
 }
 
 fn is_absolute(p: &str) -> bool {
@@ -196,7 +225,8 @@ pub fn parse_sabnzbd(text: &str) -> Imported {
                     connections: f("connections").parse::<u32>().unwrap_or(8).clamp(1, 200),
                     pipelining: f("pipelining_requests").parse::<u32>().unwrap_or(2).clamp(1, 20),
                     priority: f("priority").parse().unwrap_or(0),
-                    enabled: m.get("enable").map_or(true, |v| truthy(v)),
+                    optional: truthy(&f("optional")),
+                    enabled: m.get("enable").is_none_or(|v| truthy(v)),
                     retention_days: f("retention").parse().unwrap_or(0),
                     ..Default::default()
                 };
@@ -211,7 +241,15 @@ pub fn parse_sabnzbd(text: &str) -> Imported {
                 if !valid_category(&name) {
                     continue;
                 }
+                // Un `*` al final es «sin subcarpeta para cada descarga», no parte del nombre.
                 let dir = f("dir");
+                let dir = match dir.strip_suffix('*') {
+                    Some(d) => {
+                        imp.warnings.push(t!("imp.noJobFolder", name = name));
+                        d.trim_end_matches(['/', '\\']).to_string()
+                    }
+                    None => dir,
+                };
                 let pp = match f("pp").as_str() {
                     "" => PP_GLOBAL,
                     v => v.parse::<i32>().ok().filter(|p| (0..=3).contains(p)).unwrap_or(PP_GLOBAL),
@@ -247,7 +285,10 @@ pub fn parse_sabnzbd(text: &str) -> Imported {
     }
     if let Some(v) = g("unwanted_extensions") {
         let list: Vec<String> = v.split(',').map(|e| e.trim().trim_start_matches('.').to_ascii_lowercase()).filter(|e| !e.is_empty()).collect();
-        if !list.is_empty() {
+        if !list.is_empty() && g("unwanted_extensions_mode").as_deref() == Some("1") {
+            // Es la lista de las únicas que admite: tomarla por las no deseadas sería justo lo contrario.
+            imp.warnings.push(t!("imp.whitelist"));
+        } else if !list.is_empty() {
             set.insert("unwantedExtensions".into(), json!(list));
             let action = match g("action_on_unwanted_extensions").as_deref() {
                 Some("2") => "fail",
@@ -378,10 +419,15 @@ pub fn parse_nzbget(text: &str) -> Imported {
             let Some(a) = s.find("${") else { break };
             let Some(b) = s[a..].find('}') else { break };
             let name = s[a + 2..a + b].to_ascii_lowercase();
-            let val = kv.get(&name).cloned().unwrap_or_default();
+            // `${AppDir}` y las demás que pone NZBGet no están en el archivo: se dejan, y así se ve
+            // que esa ruta no sirve.
+            let Some(val) = kv.get(&name).cloned() else { break };
             s.replace_range(a..a + b + 1, &val);
         }
-        s
+        match s.strip_prefix('~').filter(|r| r.is_empty() || r.starts_with('/')) {
+            Some(rest) => dirs::home_dir().map_or_else(|| s.clone(), |h| format!("{}{}", h.to_string_lossy().trim_end_matches('/'), rest)),
+            None => s,
+        }
     };
     let g = |k: &str| kv.get(k).map(|v| expand(v, &kv)).filter(|v| !v.is_empty());
 
@@ -400,18 +446,25 @@ pub fn parse_nzbget(text: &str) -> Imported {
             password: f("password"),
             connections: f("connections").parse::<u32>().unwrap_or(4).clamp(1, 200),
             priority: f("level").parse().unwrap_or(0),
-            enabled: g(&format!("server{}.active", n)).map_or(true, |v| truthy(&v)),
+            optional: truthy(&f("optional")),
+            enabled: g(&format!("server{}.active", n)).is_none_or(|v| truthy(&v)),
             retention_days: f("retention").parse().unwrap_or(0),
             ..Default::default()
         });
         n += 1;
     }
+    // Sin carpeta propia, NZBGet usa una con el nombre de la categoría (salvo que se apague).
+    let own_dirs = g("appendcategorydir").is_none_or(|v| truthy(&v));
     let mut n = 1;
     while let Some(name) = g(&format!("category{}.name", n)) {
         let f = |k: &str| g(&format!("category{}.{}", n, k)).unwrap_or_default();
         if valid_category(&name) {
             let pp = if f("unpack").eq_ignore_ascii_case("no") { 1 } else { PP_GLOBAL };
-            imp.categories.push(Category { name, dir: f("destdir"), pp, ..Default::default() });
+            let dir = match f("destdir") {
+                d if d.is_empty() && own_dirs => name.clone(),
+                d => d,
+            };
+            imp.categories.push(Category { name, dir, pp, ..Default::default() });
         }
         n += 1;
     }
@@ -419,7 +472,7 @@ pub fn parse_nzbget(text: &str) -> Imported {
     let set = &mut imp.settings;
     for (key, target) in [("destdir", "downloadDir"), ("interdir", "incompleteDir")] {
         if let Some(d) = g(key) {
-            if is_absolute(&d) || d.starts_with('~') {
+            if is_absolute(&d) {
                 set.insert(target.into(), json!(d));
             } else {
                 imp.warnings.push(t!("imp.relativeDir", key = key, dir = d));
@@ -686,6 +739,23 @@ priority = -100
 "#;
 
     #[test]
+    fn review_keeps_what_the_user_chose() {
+        let dir = std::env::temp_dir();
+        let mut imp = Imported::default();
+        for (k, v) in [("downloadDir", Value::from("/no/existe/aqui")), ("incompleteDir", Value::from(dir.to_string_lossy().to_string())), ("precheck", Value::from(true)), ("speedLimitKbps", Value::from(500)), ("deobfuscate", Value::from(false))] {
+            imp.settings.insert(k.into(), v);
+        }
+        let now = Settings { precheck: true, speed_limit_kbps: 900, ..Default::default() };
+        let r = review(&now, imp);
+        // Lo que ya es igual no se ofrece; lo que sigue de serie se cambia sin más.
+        assert_eq!(r.settings.keys().collect::<Vec<_>>().len(), 4);
+        assert!(!r.settings.contains_key("precheck"));
+        assert_eq!(r.kept.keys().map(String::as_str).collect::<Vec<_>>(), ["downloadDir", "speedLimitKbps"]);
+        assert!(r.kept["downloadDir"].no_folder);
+        assert_eq!(r.kept["speedLimitKbps"], Kept { current: Value::from(900), no_folder: false });
+    }
+
+    #[test]
     fn sabnzbd() {
         assert_eq!(detect(SAB), Some("sabnzbd"));
         let imp = parse("", SAB).unwrap();
@@ -771,7 +841,10 @@ Task4.Command=Script
         let s = &imp.servers[0];
         assert_eq!((s.name.as_str(), s.host.as_str(), s.port, s.ssl, s.connections, s.retention_days), ("Main", "news.example.com", 563, true, 20, 3000));
         assert_eq!((imp.servers[1].port, imp.servers[1].enabled, imp.servers[1].priority), (119, false, 1));
-        assert_eq!(imp.categories.iter().map(|c| (c.name.as_str(), c.pp)).collect::<Vec<_>>(), vec![("Movies", PP_GLOBAL), ("Software", 1)]);
+        assert_eq!(
+            imp.categories.iter().map(|c| (c.name.as_str(), c.dir.as_str(), c.pp)).collect::<Vec<_>>(),
+            vec![("Movies", "Movies", PP_GLOBAL), ("Software", "/srv/soft", 1)]
+        );
         assert_eq!(imp.settings["downloadDir"], "/srv/nzb/dst");
         assert_eq!(imp.settings["incompleteDir"], "/srv/nzb/inter");
         assert_eq!(imp.settings["speedLimitKbps"], 2048);
@@ -789,6 +862,28 @@ Task4.Command=Script
         );
         // "*:00" y la tarea de script.
         assert_eq!(imp.warnings.len(), 2, "{:?}", imp.warnings);
+    }
+
+    /// Como viene de serie en Linux: rutas a partir de la carpeta del usuario y categorías sin carpeta.
+    #[test]
+    fn nzbget_as_installed() {
+        let conf = "MainDir=~/downloads\nDestDir=${MainDir}/completed\nInterDir=${AppDir}/inter\nCategory1.Name=Movies\nCategory1.DestDir=\n\
+                    Server1.Host=news.example.com\nServer1.Optional=yes\n";
+        let imp = parse("", conf).unwrap();
+        let home = dirs::home_dir().unwrap();
+        // En Windows, `C:\\Users\\x/downloads` y `C:\\Users\\x\\downloads` son la misma carpeta.
+        assert_eq!(std::path::Path::new(imp.settings["downloadDir"].as_str().unwrap()), home.join("downloads").join("completed"));
+        assert!(!imp.settings.contains_key("incompleteDir"));
+        assert_eq!((imp.warnings.len(), imp.categories[0].dir.as_str(), imp.servers[0].optional), (1, "Movies", true));
+        let imp = parse("", &format!("{}AppendCategoryDir=no\n", conf)).unwrap();
+        assert_eq!(imp.categories[0].dir, "");
+    }
+
+    #[test]
+    fn sabnzbd_details() {
+        let imp = parse("", "[misc]\nunwanted_extensions = mkv, mp4\nunwanted_extensions_mode = 1\n[categories]\n[[tv]]\nname = tv\ndir = series/*\n").unwrap();
+        assert!(!imp.settings.contains_key("unwantedExtensions"));
+        assert_eq!((imp.categories[0].dir.as_str(), imp.warnings.len()), ("series", 2));
     }
 
     #[test]

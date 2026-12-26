@@ -64,7 +64,7 @@
     display: grid;
     grid-template-columns: 1fr auto 1fr;
     align-items: center;
-    padding-left: 14px;
+    padding-inline-start: 14px;
     background: var(--bg);
     border-bottom: 1px solid rgba(255, 255, 255, 0.03);
     flex-shrink: 0;

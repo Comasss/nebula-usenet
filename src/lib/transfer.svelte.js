@@ -12,6 +12,7 @@ import { ui, toast } from './state.svelte.js';
 import { haptic } from './feedback.js';
 import { isServer } from './platform.js';
 import { ensureLan } from './lan.js';
+import { copyText } from './clipboard.js';
 
 /** mode: 'send' | 'receive' | 'paste' | 'fetch' (bajando) | 'import' (confirmar) | 'push' (confirmar el envío por la Wi-Fi).
  *  qr: el de la Wi-Fi; full: el que lleva los ajustes enteros; big: se está enseñando el completo. */
@@ -45,8 +46,8 @@ async function whenClosed() {
 }
 
 export async function showSend() {
-  // En el navegador se enseña el QR completo: nebula-server suele estar en Docker, donde el móvil
-  // no llega a un puerto abierto sobre la marcha. En Android, el pequeño necesita permiso de red.
+  // En el navegador se enseña el QR completo, que no necesita que el móvil llegue al servidor. En Android,
+  // el pequeño necesita permiso de red.
   const lan = !isServer && (await ensureLan({ auto: true }));
   reset('send');
   try {
@@ -78,6 +79,8 @@ export async function showSend() {
 }
 
 export async function showReceive() {
+  // En Docker el móvil no llega: queda pegar el código.
+  if (ui.info?.privateNetwork) return showPaste();
   if (!(await ensureLan())) return;
   reset('receive');
   try {
@@ -160,7 +163,7 @@ export async function confirmImport() {
     const before = $state.snapshot(ui.settings);
     const s = await invoke('transfer_import', { code: tr.code });
     ui.settings = s;
-    setLanguage(s.language);
+    await setLanguage(s.language);
     ui.setupOpen = false;
     tr.busy = false;
     tr.mode = null;
@@ -189,12 +192,7 @@ export async function confirmPush() {
 }
 
 export async function copyCode() {
-  try {
-    await navigator.clipboard.writeText(tr.full.code);
-    toast('success', t('transfer.copied'), 2500);
-  } catch (e) {
-    toast('error', String(e));
-  }
+  if (await copyText(tr.full.code)) toast('success', t('transfer.copied'), 2500);
 }
 
 /** Android: escanea con la cámara. La imagen queda detrás de la interfaz, que se vuelve transparente. */

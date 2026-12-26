@@ -8,6 +8,7 @@
   import { t } from '../lib/i18n.svelte.js';
   import { ui, d } from '../lib/state.svelte.js';
   import { haptic } from '../lib/feedback.js';
+  import { holdFocus, pushLayer } from '../lib/layers.js';
 
   const m = $derived(ui.actionSheet);
 
@@ -16,19 +17,14 @@
     haptic(a.danger ? 'long' : 'tap');
     m.resolve(a.id);
   }
-  function onkey(e) {
-    if (m && e.key === 'Escape') {
-      e.stopPropagation();
-      m.resolve(null);
-    }
-  }
+  $effect(() => {
+    if (m) return pushLayer(() => m.resolve(null));
+  });
 </script>
-
-<svelte:window onkeydown={onkey} />
 
 {#if m}
   <div class="backdrop" transition:fade={{ duration: d(160) }} onclick={() => m.resolve(null)} role="presentation"></div>
-  <div class="sheet" role="dialog" transition:fly={{ y: 320, duration: d(320), easing: cubicOut }}>
+  <div class="sheet" role="dialog" aria-modal="true" aria-label={m.title} tabindex="-1" use:holdFocus transition:fly={{ y: 320, duration: d(320), easing: cubicOut }}>
     <div class="panel glass">
       <div class="grip"></div>
       {#if m.title}
@@ -53,7 +49,7 @@
 <style>
   .backdrop { position: fixed; inset: 0; z-index: 300; background: rgba(5, 6, 10, 0.5); backdrop-filter: blur(3px); }
   .sheet {
-    position: fixed; left: 10px; right: 10px;
+    position: fixed; inset-inline-start: 10px; inset-inline-end: 10px;
     bottom: calc(10px + env(safe-area-inset-bottom, 0px));
     z-index: 301;
     display: flex; flex-direction: column; gap: 8px;
@@ -69,7 +65,7 @@
     display: flex; align-items: center; gap: 14px;
     width: 100%; min-height: 52px; padding: 0 12px;
     border: none; border-radius: 14px; background: transparent;
-    color: var(--text); font-size: 15px; font-weight: 560; text-align: left; cursor: pointer;
+    color: var(--text); font-size: 15px; font-weight: 560; text-align: start; cursor: pointer;
     transition: background 0.15s, transform 0.15s var(--ease);
     animation: rise 0.32s var(--ease) backwards;
     animation-delay: calc(var(--i) * 30ms);

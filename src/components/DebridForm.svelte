@@ -103,8 +103,8 @@
   .grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 14px; }
   .span2 { grid-column: span 2; }
   .pw { position: relative; }
-  .pw .input { padding-right: 40px; }
-  .eye { position: absolute; right: 3px; top: 3px; }
+  .pw .input { padding-inline-end: 40px; }
+  .eye { position: absolute; inset-inline-end: 3px; top: 3px; }
   .hint { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .link { display: inline-flex; align-items: center; gap: 3px; border: none; background: none; color: var(--accent-2); cursor: pointer; font-weight: 600; padding: 0; font-size: inherit; }
   .opt { display: flex; align-items: center; gap: 9px; font-size: 13px; color: var(--text-2); cursor: pointer; align-self: flex-start; }

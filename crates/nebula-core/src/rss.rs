@@ -9,17 +9,19 @@
 //! - Reglas: palabras o regex obligatorias, palabras excluidas, tamaño, categorías, método de
 //!   descarga y carpeta. Por defecto solo cogen lo publicado después de crear la regla.
 //! - Duplicados: un elemento ya cogido no se vuelve a coger, y una release cuyo título ya está en
-//!   la cola o en el historial se salta.
+//!   la cola o completado en el historial se salta.
 //! - Las capturas siguen el flujo normal (NZB → vista previa → cola). Si un indexador no da el NZB,
-//!   se prueba la misma release en los demás.
-//! - Con la cola en pausa no se consulta nada.
+//!   se prueba la misma release en los demás y, si ninguno lo da, se vuelve a intentar más tarde: puede ser
+//!   el límite de peticiones o un corte.
+//! - Con la cola en pausa también se consulta. Lo que se coge espera en la cola.
+//! - Si entre dos consultas ha salido más de lo que cabe en una página, se piden las siguientes.
 use crate::config::{IndexerConfig, RssFeed, RssRule, Settings};
-use crate::engine::{AddRequest, Engine};
+use crate::engine::{AddRequest, Engine, Refused};
 use crate::indexer::{self, SearchItem};
 use crate::stats::IndexerEvent;
 use crate::{lerror, linfo, lwarn, util};
 use parking_lot::Mutex;
-use regex::Regex;
+use fancy_regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,6 +35,11 @@ const MAX_SEEN: usize = 5000;
 const MAX_LOG: usize = 300;
 /// Cada cuánto se mira si toca consultar algún feed.
 const TICK: Duration = Duration::from_secs(20);
+/// Minutos hasta el siguiente intento cuando no se consigue un NZB. En total, algo más de un día: es lo que
+/// tarda en renovarse el límite diario de un indexador.
+const RETRY_MIN: [u64; 8] = [5, 15, 30, 60, 120, 240, 480, 720];
+/// Páginas que se piden como mucho para ponerse al día.
+const MAX_PAGES: u32 = 10;
 
 /// Captura automática (o intento fallido) para el registro.
 #[derive(Clone, Serialize, Deserialize, Default, Debug)]
@@ -54,6 +61,69 @@ struct FeedMark {
     last_check: u64,
     last_error: Option<String>,
     items: usize,
+    /// Fecha de lo más nuevo que se vio en la última consulta completa.
+    newest: u64,
+}
+
+/// Un elemento que cumple una regla y cuyo NZB aún no se ha conseguido.
+#[derive(Clone, Serialize, Deserialize, Default, Debug)]
+#[serde(default, rename_all = "camelCase")]
+struct Waiting {
+    key: String,
+    feed: String,
+    rule_id: String,
+    title: String,
+    link: String,
+    size: u64,
+    category: String,
+    category_ids: Vec<u32>,
+    indexer_id: String,
+    indexer_name: String,
+    published: u64,
+    guid: String,
+    tries: u32,
+    /// Cuándo se vuelve a intentar.
+    next: u64,
+}
+
+impl Waiting {
+    fn new(key: &str, feed: &str, rule: &RssRule, it: &SearchItem) -> Self {
+        Waiting {
+            key: key.into(),
+            feed: feed.into(),
+            rule_id: rule.id.clone(),
+            title: it.title.clone(),
+            link: it.link.clone(),
+            size: it.size,
+            category: it.category.clone(),
+            category_ids: it.category_ids.clone(),
+            indexer_id: it.indexer_id.clone(),
+            indexer_name: it.indexer_name.clone(),
+            published: it.published,
+            guid: it.guid.clone(),
+            ..Default::default()
+        }
+    }
+
+    fn item(&self) -> SearchItem {
+        SearchItem {
+            title: self.title.clone(),
+            link: self.link.clone(),
+            details: None,
+            size: self.size,
+            date: self.published,
+            grabs: None,
+            files: None,
+            category: self.category.clone(),
+            category_ids: self.category_ids.clone(),
+            password: None,
+            indexer_id: self.indexer_id.clone(),
+            indexer_name: self.indexer_name.clone(),
+            published: self.published,
+            guid: self.guid.clone(),
+            attrs: Vec::new(),
+        }
+    }
 }
 
 /// Lo que se guarda en `rss.json`.
@@ -66,13 +136,14 @@ struct Saved {
     first_seen: HashMap<String, u64>,
     log: Vec<Capture>,
     feeds: HashMap<String, FeedMark>,
+    waiting: Vec<Waiting>,
 }
 
 struct Inner {
     saved: Saved,
     seen: HashSet<String>,
-    /// Últimos elementos leídos de cada feed.
-    items: HashMap<String, Vec<SearchItem>>,
+    /// Últimos elementos leídos de cada feed, y las categorías que se pidieron (vacío = todas).
+    items: HashMap<String, (String, Vec<SearchItem>)>,
     path: Option<std::path::PathBuf>,
 }
 
@@ -103,7 +174,9 @@ impl Inner {
             }
         }
     }
+    /// Apunta el resultado de un intento. Si ya había uno fallido de lo mismo, ocupa su lugar.
     fn push_log(&mut self, c: Capture) {
+        self.saved.log.retain(|x| x.ok || x.rule_id != c.rule_id || x.title != c.title);
         self.saved.log.push(c);
         if self.saved.log.len() > MAX_LOG {
             let extra = self.saved.log.len() - MAX_LOG;
@@ -130,10 +203,10 @@ pub fn feeds(s: &Settings) -> Vec<RssFeed> {
             out.push(RssFeed {
                 id,
                 name: ix.label(),
-                url: String::new(),
                 indexer: ix.id.clone(),
                 interval_min: saved.map_or(DEFAULT_INTERVAL, |f| f.interval_min),
-                enabled: saved.map_or(true, |f| f.enabled),
+                enabled: saved.is_none_or(|f| f.enabled),
+                ..Default::default()
             });
         }
     }
@@ -165,31 +238,67 @@ fn item_key(it: &SearchItem) -> String {
     }
 }
 
-/// Lee un feed. Las consultas a indexadores se anotan en sus estadísticas como una búsqueda.
-async fn fetch(e: &Engine, feed: &RssFeed) -> Result<Vec<SearchItem>, String> {
+/// Lo que hay que pedirle a un indexador para que sirva a todas estas reglas: sus categorías, si todas las
+/// tienen y son números. Vacío = todas.
+fn wanted_categories<'a>(rules: impl Iterator<Item = &'a RssRule>) -> String {
+    let mut out: Vec<u32> = Vec::new();
+    for r in rules {
+        let cats: Vec<&str> = r.categories.split(',').map(str::trim).filter(|c| !c.is_empty()).collect();
+        let nums: Vec<u32> = cats.iter().filter_map(|c| c.parse().ok()).collect();
+        if nums.is_empty() || nums.len() != cats.len() {
+            return String::new();
+        }
+        out.extend(nums);
+    }
+    out.sort_unstable();
+    out.dedup();
+    out.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(",")
+}
+
+/// Lee un feed, hasta llegar a lo más nuevo de la vez anterior (`newest`; 0 = solo la primera página).
+/// Devuelve los elementos y si ha podido llegar. Las consultas a indexadores se anotan en sus
+/// estadísticas como una búsqueda.
+async fn fetch(e: &Engine, feed: &RssFeed, cats: &str, newest: u64) -> Result<(Vec<SearchItem>, bool), String> {
     if feed.indexer.is_empty() {
         let name = if feed.name.trim().is_empty() { host(&feed.url) } else { feed.name.clone() };
-        return indexer::fetch_feed(&feed.url, &name).await;
+        return indexer::fetch_feed(&feed.url, &name).await.map(|items| (items, true));
     }
     let (ix, limit) = {
         let s = e.settings.read();
         let ix = s.indexers.iter().find(|i| i.id == feed.indexer).cloned().ok_or_else(|| t!("err.indexerNotFound"))?;
         (ix, s.search_limit)
     };
-    let start = std::time::Instant::now();
-    let res = indexer::search(&ix, "", None, 0, limit).await;
-    e.record_indexer(IndexerEvent {
-        at: util::now_secs(),
-        id: ix.id.clone(),
-        name: ix.label(),
-        kind: "search".into(),
-        ms: res.as_ref().map(|r| r.ms).unwrap_or_else(|_| start.elapsed().as_millis() as u64),
-        ok: res.is_ok(),
-        results: res.as_ref().map(|r| r.items.len() as u64).unwrap_or(0),
-        offset: 0,
-        search: Some(format!("rss-{}", util::new_id())),
-    });
-    res.map(|r| r.items)
+    let search_id = format!("rss-{}", util::new_id());
+    let mut all: Vec<SearchItem> = Vec::new();
+    for page in 0..MAX_PAGES {
+        let start = std::time::Instant::now();
+        let offset = all.len() as u32;
+        let res = indexer::search(&ix, "", Some(cats), offset, limit).await;
+        e.record_indexer(IndexerEvent {
+            at: util::now_secs(),
+            id: ix.id.clone(),
+            name: ix.label(),
+            kind: "search".into(),
+            ms: res.as_ref().map(|r| r.ms).unwrap_or_else(|_| start.elapsed().as_millis() as u64),
+            ok: res.is_ok(),
+            results: res.as_ref().map(|r| r.items.len() as u64).unwrap_or(0),
+            offset,
+            search: Some(search_id.clone()),
+        });
+        match res {
+            Ok(r) => {
+                let oldest = r.items.iter().map(|i| i.published).filter(|&d| d > 0).min();
+                all.extend(r.items);
+                if newest == 0 || oldest.is_none_or(|d| d <= newest) {
+                    return Ok((all, true));
+                }
+            }
+            Err(err) if page == 0 => return Err(err),
+            // Lo que falta se pide la próxima vez.
+            Err(_) => return Ok((all, false)),
+        }
+    }
+    Ok((all, true))
 }
 
 fn host(url: &str) -> String {
@@ -227,6 +336,8 @@ fn words(text: &str) -> String {
 fn terms(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut rest = text;
+    // Un signo suelto no es una palabra: `hevc | x265` son dos.
+    let real = |t: &String| t.chars().any(char::is_alphanumeric);
     while let Some(i) = rest.find('"') {
         out.extend(rest[..i].split([',', ' ', ';']).filter(|t| !t.trim().is_empty()).map(|t| t.trim().to_string()));
         let after = &rest[i + 1..];
@@ -243,21 +354,23 @@ fn terms(text: &str) -> Vec<String> {
         }
     }
     out.extend(rest.split([',', ' ', ';']).filter(|t| !t.trim().is_empty()).map(|t| t.trim().to_string()));
+    out.retain(real);
     out
 }
 
 fn contains_term(title_words: &str, term: &str) -> bool {
-    let w = words(term);
-    w.trim().is_empty() || title_words.contains(&w)
+    title_words.contains(&words(term))
 }
 
+/// Las expresiones admiten lo mismo que las de Sonarr y las del navegador, también mirar alrededor
+/// (`(?!…)`, `(?<=…)`).
 pub fn compile(rule: &RssRule) -> Result<Option<Regex>, String> {
     if !rule.regex || rule.must.trim().is_empty() {
         return Ok(None);
     }
-    regex::RegexBuilder::new(rule.must.trim())
-        .case_insensitive(true)
-        .size_limit(1 << 20)
+    fancy_regex::RegexBuilder::new(&format!("(?i){}", rule.must.trim()))
+        .delegate_size_limit(1 << 20)
+        .backtrack_limit(100_000)
         .build()
         .map(Some)
         .map_err(|e| t!("rss.badRegex", error = e.to_string().lines().last().unwrap_or("").trim()))
@@ -290,7 +403,7 @@ pub fn evaluate(rule: &RssRule, re: Option<&Regex>, it: &SearchItem, date: u64) 
     let mut checks = Vec::new();
     let tw = words(&it.title);
     if let Some(re) = re {
-        checks.push(Check { key: "regex", ok: re.is_match(&it.title), detail: rule.must.trim().to_string() });
+        checks.push(Check { key: "regex", ok: re.is_match(&it.title).unwrap_or(false), detail: rule.must.trim().to_string() });
     } else {
         let must = terms(&rule.must);
         if !must.is_empty() {
@@ -324,13 +437,14 @@ pub fn evaluate(rule: &RssRule, re: Option<&Regex>, it: &SearchItem, date: u64) 
     (ok, checks)
 }
 
-/// Títulos (normalizados) que ya están en la cola o en el historial.
+/// Títulos (normalizados) que ya están en la cola o completados. Los que fallaron no: si se vuelve a
+/// publicar, hay que cogerlo.
 fn known_titles(e: &Engine) -> HashSet<String> {
     let st = e.st.lock();
     st.jobs
         .iter()
         .map(|j| j.name.as_str())
-        .chain(st.history.iter().map(|h| h.name.as_str()))
+        .chain(st.history.iter().filter(|h| h.status == "completed").map(|h| h.name.as_str()))
         .map(crate::api::normalize_title)
         .filter(|t| !t.is_empty())
         .collect()
@@ -350,9 +464,7 @@ pub fn start(e: Arc<Engine>) {
         // Se deja arrancar la app antes de la primera consulta.
         tokio::time::sleep(Duration::from_secs(8)).await;
         loop {
-            if !e.st.lock().paused {
-                let _ = run(&e, false).await;
-            }
+            let _ = run(&e, false).await;
             tokio::time::sleep(TICK).await;
         }
     });
@@ -366,34 +478,53 @@ pub struct CheckSummary {
     pub errors: usize,
 }
 
+/// Libera el turno pase lo que pase.
+struct Turn;
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        BUSY.store(false, Ordering::SeqCst);
+        crate::bus::emit(crate::bus::Event::Rss);
+    }
+}
+
 /// Consulta los feeds a los que les toca (o todos con `force`) y coge lo que coincida.
 pub async fn run(e: &Arc<Engine>, force: bool) -> Result<CheckSummary, String> {
-    if e.st.lock().paused {
-        return Err(t!("rss.paused"));
+    if !force && !anything_due(e) {
+        return Ok(CheckSummary::default());
     }
     if BUSY.swap(true, Ordering::SeqCst) {
         return Err(t!("rss.busy"));
     }
-    let res = run_inner(e, force).await;
-    BUSY.store(false, Ordering::SeqCst);
-    crate::bus::emit(crate::bus::Event::Rss);
-    Ok(res)
+    let turn = Turn;
+    let e = e.clone();
+    // En su propia tarea: si quien lo ha pedido se va (se cierra la pestaña del navegador), acaba igual.
+    let task = crate::rt::spawn(async move {
+        let _turn = turn;
+        run_inner(&e, force).await
+    });
+    task.await.map_err(|_| t!("err.internal"))
+}
+
+fn due_feeds(e: &Engine, force: bool) -> Vec<RssFeed> {
+    let feeds = active_feeds(&e.settings.read());
+    let now = util::now_secs();
+    let st = STATE.lock();
+    // Con el reloj atrasado, `last_check` queda en el futuro: que no espere hasta entonces.
+    let due = |f: &RssFeed| st.saved.feeds.get(&f.id).is_none_or(|m| now >= m.last_check + interval_secs(f) || m.last_check > now + 60);
+    feeds.into_iter().filter(|f| force || due(f)).collect()
+}
+
+fn anything_due(e: &Engine) -> bool {
+    let now = util::now_secs();
+    let retry = STATE.lock().saved.waiting.iter().any(|w| w.next <= now);
+    retry || !due_feeds(e, false).is_empty()
 }
 
 async fn run_inner(e: &Arc<Engine>, force: bool) -> CheckSummary {
     let mut sum = CheckSummary::default();
     let settings = e.settings.read().clone();
     let now = util::now_secs();
-    let due: Vec<RssFeed> = {
-        let st = STATE.lock();
-        active_feeds(&settings)
-            .into_iter()
-            .filter(|f| force || st.saved.feeds.get(&f.id).map_or(true, |m| now >= m.last_check + interval_secs(f)))
-            .collect()
-    };
-    if due.is_empty() {
-        return sum;
-    }
     let rules: Vec<(RssRule, Option<Regex>)> = settings
         .rss_rules
         .iter()
@@ -406,23 +537,29 @@ async fn run_inner(e: &Arc<Engine>, force: bool) -> CheckSummary {
             }
         })
         .collect();
-    for feed in due {
+    retry_waiting(e, &settings, &rules, force, &mut sum).await;
+    for feed in due_feeds(e, force) {
         sum.feeds += 1;
-        let res = fetch(e, &feed).await;
-        let items = {
+        let cats = wanted_categories(rules.iter().map(|(r, _)| r).filter(|r| applies(r, &feed.id)));
+        let newest = STATE.lock().saved.feeds.get(&feed.id).map_or(0, |m| m.newest);
+        let res = fetch(e, &feed, &cats, newest).await;
+        let mut items = {
             let mut st = STATE.lock();
+            let st = &mut *st;
             let mark = st.saved.feeds.entry(feed.id.clone()).or_default();
             mark.last_check = util::now_secs();
             match res {
-                Ok(items) => {
+                Ok((items, whole)) => {
                     mark.last_error = None;
                     mark.items = items.len();
-                    for it in &items {
-                        if it.published == 0 {
-                            st.saved.first_seen.entry(item_key(it)).or_insert(now);
-                        }
+                    if whole {
+                        // Una fecha del futuro (hay feeds con la hora mal) escondería lo que venga después.
+                        mark.newest = items.iter().map(|i| i.published).filter(|&d| d <= now).max().unwrap_or(0).max(mark.newest.min(now));
                     }
-                    st.items.insert(feed.id.clone(), items.clone());
+                    for it in items.iter().filter(|it| it.published == 0) {
+                        st.saved.first_seen.entry(item_key(it)).or_insert(now);
+                    }
+                    st.items.insert(feed.id.clone(), (cats, items.clone()));
                     items
                 }
                 Err(err) => {
@@ -434,16 +571,12 @@ async fn run_inner(e: &Arc<Engine>, force: bool) -> CheckSummary {
             }
         };
         // Lo más antiguo primero, para respetar el orden de publicación.
-        let mut items = items;
         items.sort_by_key(|i| i.published);
         for it in items {
-            if e.st.lock().paused {
-                break;
-            }
             let key = item_key(&it);
             let date = {
                 let st = STATE.lock();
-                if st.seen.contains(&key) {
+                if st.seen.contains(&key) || st.saved.waiting.iter().any(|w| w.key == key) {
                     continue;
                 }
                 item_date(&it, &st.saved.first_seen)
@@ -451,33 +584,7 @@ async fn run_inner(e: &Arc<Engine>, force: bool) -> CheckSummary {
             let Some((rule, _)) = rules.iter().find(|(r, re)| applies(r, &feed.id) && evaluate(r, re.as_ref(), &it, date).0) else {
                 continue;
             };
-            STATE.lock().mark_seen(&key);
-            let norm = crate::api::normalize_title(&it.title);
-            if known_titles(e).contains(&norm) {
-                linfo!("{}", t!("rss.skippedDupe", name = it.title));
-                continue;
-            }
-            let capture = match grab(e, &settings, rule, &it, &feed.id).await {
-                Ok(source) => {
-                    sum.grabbed += 1;
-                    linfo!("{}", t!("rss.grabbed", rule = rule.name, name = it.title, source = source));
-                    Capture { at: util::now_secs(), rule_id: rule.id.clone(), rule: rule.name.clone(), title: it.title.clone(), indexer: source, ok: true, error: None }
-                }
-                Err(err) => {
-                    sum.errors += 1;
-                    lwarn!("{}", t!("rss.grabFailed", name = it.title, error = err));
-                    Capture {
-                        at: util::now_secs(),
-                        rule_id: rule.id.clone(),
-                        rule: rule.name.clone(),
-                        title: it.title.clone(),
-                        indexer: it.indexer_name.clone(),
-                        ok: false,
-                        error: Some(err),
-                    }
-                }
-            };
-            STATE.lock().push_log(capture);
+            take(e, &settings, rule, &it, Waiting::new(&key, &feed.id, rule, &it), &mut sum).await;
         }
     }
     {
@@ -490,16 +597,76 @@ async fn run_inner(e: &Arc<Engine>, force: bool) -> CheckSummary {
     sum
 }
 
+/// Coge un elemento que cumple una regla. Si no se consigue por algo pasajero, queda en espera.
+async fn take(e: &Arc<Engine>, s: &Settings, rule: &RssRule, it: &SearchItem, mut w: Waiting, sum: &mut CheckSummary) {
+    if known_titles(e).contains(&crate::api::normalize_title(&it.title)) {
+        linfo!("{}", t!("rss.skippedDupe", name = it.title));
+        STATE.lock().mark_seen(&w.key);
+        return;
+    }
+    let mut capture = Capture { at: util::now_secs(), rule_id: rule.id.clone(), rule: rule.name.clone(), title: it.title.clone(), ..Default::default() };
+    match grab(e, s, rule, it, &w.feed).await {
+        Ok(source) => {
+            sum.grabbed += 1;
+            linfo!("{}", t!("rss.grabbed", rule = rule.name, name = it.title, source = source));
+            capture.indexer = source;
+            capture.ok = true;
+            STATE.lock().mark_seen(&w.key);
+        }
+        Err(refused) => {
+            sum.errors += 1;
+            lwarn!("{}", t!("rss.grabFailed", name = it.title, error = refused.error));
+            capture.indexer = it.indexer_name.clone();
+            let mut st = STATE.lock();
+            capture.error = Some(match RETRY_MIN.get(w.tries as usize) {
+                Some(&min) if !refused.rejected => {
+                    w.tries += 1;
+                    w.next = util::now_secs() + min * 60;
+                    st.saved.waiting.push(w);
+                    format!("{} {}", refused.error, t!("rss.willRetry", n = min))
+                }
+                _ => {
+                    st.mark_seen(&w.key);
+                    refused.error
+                }
+            });
+        }
+    }
+    STATE.lock().push_log(capture);
+}
+
+/// Vuelve a intentar lo que no se consiguió, si ya le toca (o todo con `force`).
+async fn retry_waiting(e: &Arc<Engine>, s: &Settings, rules: &[(RssRule, Option<Regex>)], force: bool, sum: &mut CheckSummary) {
+    let now = util::now_secs();
+    let ready: Vec<Waiting> = {
+        let mut st = STATE.lock();
+        // De una regla borrada o apagada ya no se quiere nada.
+        st.saved.waiting.retain(|w| s.rss_rules.iter().any(|r| r.id == w.rule_id && r.enabled));
+        let (ready, rest) = std::mem::take(&mut st.saved.waiting).into_iter().partition(|w| force || w.next <= now || w.next > now + 86_400);
+        st.saved.waiting = rest;
+        ready
+    };
+    for w in ready {
+        match rules.iter().find(|(r, _)| r.id == w.rule_id) {
+            Some((rule, _)) => {
+                let it = w.item();
+                take(e, s, rule, &it, w, sum).await;
+            }
+            None => STATE.lock().saved.waiting.push(w),
+        }
+    }
+}
+
 /// Coge una release: pide el NZB al indexador del feed y, si falla, prueba la misma release en
 /// los demás (primero en lo que ya se leyó de sus feeds y luego buscándola).
-async fn grab(e: &Arc<Engine>, s: &Settings, rule: &RssRule, it: &SearchItem, feed_id: &str) -> Result<String, String> {
+async fn grab(e: &Arc<Engine>, s: &Settings, rule: &RssRule, it: &SearchItem, feed_id: &str) -> Result<String, Refused> {
     let norm = crate::api::normalize_title(&it.title);
     let mut tried: HashSet<String> = HashSet::new();
-    let mut last_err = String::new();
+    let mut last_err = Refused::default();
     let mut candidates = vec![it.clone()];
     {
         let st = STATE.lock();
-        for (fid, items) in &st.items {
+        for (fid, (_, items)) in &st.items {
             if fid == feed_id {
                 continue;
             }
@@ -512,8 +679,10 @@ async fn grab(e: &Arc<Engine>, s: &Settings, rule: &RssRule, it: &SearchItem, fe
         }
         match add(e, s, rule, c).await {
             Ok(()) => return Ok(c.indexer_name.clone()),
+            // No la quiere la cola: de otro indexador sería la misma.
+            Err(err) if err.rejected => return Err(err),
             Err(err) => {
-                lwarn!("{}", t!("rss.sourceFailed", source = c.indexer_name, error = err));
+                lwarn!("{}", t!("rss.sourceFailed", source = c.indexer_name, error = err.error));
                 last_err = err;
             }
         }
@@ -543,8 +712,10 @@ async fn grab(e: &Arc<Engine>, s: &Settings, rule: &RssRule, it: &SearchItem, fe
         let Some(c) = r.items.into_iter().find(|x| crate::api::normalize_title(&x.title) == norm) else { continue };
         match add(e, s, rule, &c).await {
             Ok(()) => return Ok(c.indexer_name.clone()),
+            // No la quiere la cola: de otro indexador sería la misma.
+            Err(err) if err.rejected => return Err(err),
             Err(err) => {
-                lwarn!("{}", t!("rss.sourceFailed", source = c.indexer_name, error = err));
+                lwarn!("{}", t!("rss.sourceFailed", source = c.indexer_name, error = err.error));
                 last_err = err;
             }
         }
@@ -553,7 +724,7 @@ async fn grab(e: &Arc<Engine>, s: &Settings, rule: &RssRule, it: &SearchItem, fe
 }
 
 /// Flujo normal de descarga: NZB → vista previa → cola, con las opciones de la regla.
-async fn add(e: &Arc<Engine>, s: &Settings, rule: &RssRule, it: &SearchItem) -> Result<(), String> {
+async fn add(e: &Arc<Engine>, s: &Settings, rule: &RssRule, it: &SearchItem) -> Result<(), Refused> {
     let ix = (!it.indexer_id.is_empty()).then(|| it.indexer_id.clone());
     let (data, f) = e.grab_nzb( &it.link, ix.as_deref()).await?;
     let engine = e.clone();
@@ -573,7 +744,13 @@ async fn add(e: &Arc<Engine>, s: &Settings, rule: &RssRule, it: &SearchItem) -> 
         newznab: it.category_ids.clone(),
         ..AddRequest::with_defaults(&preview, s.add_paused)
     };
-    e.add_job(req).map(|_| ())
+    let token = req.token.clone();
+    let added = e.try_add(req);
+    if added.is_err() {
+        // Nadie va a volver a por esta vista previa.
+        e.discard_pending(&token);
+    }
+    added.map(|_| ())
 }
 
 // ---- Interfaz ----
@@ -667,6 +844,14 @@ pub struct Preview {
 
 /// Qué elementos de los feeds actuales coincidirían con una regla (aún sin guardar) y por qué.
 /// Los feeds que todavía no se han leído se leen ahora.
+///
+/// Lo publicado antes de crear la regla no se descargaría, pero aquí cuenta como coincidencia: casi todo lo
+/// que hay en los feeds es de antes, y lo que se quiere saber es si la regla está bien.
+/// Comprueba lo que se ha escrito en una regla antes de guardarla.
+pub fn check_rule(rule: &RssRule) -> Result<(), String> {
+    compile(rule).map(|_| ())
+}
+
 pub async fn preview(e: &Arc<Engine>, rule: RssRule) -> Result<Preview, String> {
     let re = compile(&rule)?;
     let s = e.settings.read().clone();
@@ -676,11 +861,12 @@ pub async fn preview(e: &Arc<Engine>, rule: RssRule) -> Result<Preview, String> 
     }
     let mut errors = Vec::new();
     for f in &feeds {
-        if STATE.lock().items.contains_key(&f.id) {
+        let cats = wanted_categories(s.rss_rules.iter().filter(|r| r.enabled && r.id != rule.id && applies(r, &f.id)).chain([&rule]));
+        if STATE.lock().items.get(&f.id).is_some_and(|(had, _)| had.is_empty() || *had == cats) {
             continue;
         }
-        match fetch(e, f).await {
-            Ok(items) => {
+        match fetch(e, f, &cats, 0).await {
+            Ok((items, _)) => {
                 let now = util::now_secs();
                 let mut st = STATE.lock();
                 for it in &items {
@@ -688,7 +874,7 @@ pub async fn preview(e: &Arc<Engine>, rule: RssRule) -> Result<Preview, String> 
                         st.saved.first_seen.entry(item_key(it)).or_insert(now);
                     }
                 }
-                st.items.insert(f.id.clone(), items);
+                st.items.insert(f.id.clone(), (cats, items));
             }
             Err(err) => errors.push((f.name.clone(), err)),
         }
@@ -697,9 +883,10 @@ pub async fn preview(e: &Arc<Engine>, rule: RssRule) -> Result<Preview, String> 
     let st = STATE.lock();
     let mut out = Vec::new();
     for f in &feeds {
-        for it in st.items.get(&f.id).map(|v| v.as_slice()).unwrap_or(&[]) {
+        for it in st.items.get(&f.id).map(|(_, v)| v.as_slice()).unwrap_or(&[]) {
             let date = item_date(it, &st.saved.first_seen);
-            let (matched, checks) = evaluate(&rule, re.as_ref(), it, date);
+            let (_, checks) = evaluate(&rule, re.as_ref(), it, date);
+            let matched = checks.iter().all(|c| c.ok || c.key == "date");
             out.push(PreviewItem {
                 title: it.title.clone(),
                 feed: f.name.clone(),
@@ -739,6 +926,7 @@ mod tests {
             indexer_name: "A".into(),
             published,
             guid: title.into(),
+            attrs: Vec::new(),
         }
     }
 
@@ -811,6 +999,40 @@ mod tests {
         assert_eq!(active_feeds(&s).iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), vec!["f1"]);
         s.rss_rules[0].feeds.clear();
         assert_eq!(active_feeds(&s).len(), 2);
+    }
+
+    /// Lo que el navegador da por bueno, aquí también: antes la regla se guardaba y no cogía nada.
+    #[test]
+    fn regex_like_in_the_browser() {
+        let mut r = rule();
+        r.regex = true;
+        r.must = r"^(?!.*\bcam\b).*1080p".into();
+        let re = compile(&r).unwrap();
+        assert!(evaluate(&r, re.as_ref(), &item("Peli.2026.1080p.WEB", 1, &[], 2000), 2000).0);
+        assert!(!evaluate(&r, re.as_ref(), &item("Peli.2026.CAM.1080p", 1, &[], 2000), 2000).0);
+        // Una que se atasca no cuelga nada: no coincide.
+        r.must = r"^(a+)+$(?!x)".into();
+        let re = compile(&r).unwrap();
+        assert!(!evaluate(&r, re.as_ref(), &item(&format!("{}b", "a".repeat(200)), 1, &[], 2000), 2000).0);
+    }
+
+    #[test]
+    fn a_loose_sign_is_not_a_word() {
+        let mut r = rule();
+        r.must = "some & show".into();
+        r.exclude = "hevc | x265 -".into();
+        assert!(evaluate(&r, None, &item("Some.Show.S01E01.1080p", 1, &[], 2000), 2000).0);
+        assert!(!evaluate(&r, None, &item("Some.Show.S01E01.x265", 1, &[], 2000), 2000).0);
+    }
+
+    #[test]
+    fn categories_asked_to_the_indexer() {
+        let with = |c: &str| RssRule { categories: c.into(), ..rule() };
+        let ask = |rules: &[RssRule]| wanted_categories(rules.iter());
+        assert_eq!(ask(&[with("5040, 5045"), with("2000,5040")]), "2000,5040,5045");
+        // Una regla sin categorías, o con una escrita con letras, necesita verlo todo.
+        assert_eq!(ask(&[with("5040"), with("")]), "");
+        assert_eq!(ask(&[with("5040, tv")]), "");
     }
 
     #[test]

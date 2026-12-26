@@ -8,7 +8,7 @@
 //! - `nebula get` descarga un NZB sin servidor, con el motor dentro del propio programa.
 //!
 //! Códigos de salida (docs/CLI.md): 0 bien, 1 error, 2 uso incorrecto, 3 falló la descarga,
-//! 4 falló la verificación o la reparación, 5 falló la extracción, 130 cancelado (Ctrl+C).
+//! 4 falló la verificación o la reparación, 5 falló la extracción, 130 cancelado (Ctrl+C), 143 terminado (kill).
 #[macro_use]
 extern crate nebula_core;
 
@@ -28,6 +28,8 @@ pub const EXIT_DOWNLOAD: i32 = 3;
 pub const EXIT_REPAIR: i32 = 4;
 pub const EXIT_EXTRACT: i32 = 5;
 pub const EXIT_INTERRUPTED: i32 = 130;
+#[cfg(unix)]
+pub const EXIT_TERMINATED: i32 = 143;
 
 /// Un error para el usuario y el código con el que sale el programa.
 #[derive(Debug)]
@@ -82,7 +84,7 @@ pub enum Command {
         /// low, normal, high or force (default: the category's).
         #[arg(long, short)]
         priority: Option<String>,
-        /// Download method: nntp, debrid, or the id of a server or debrid service.
+        /// Download method: nntp, debrid, or the name or id of a server or debrid service.
         #[arg(long)]
         via: Option<String>,
         /// Name of the download (only with a single source).
@@ -108,17 +110,17 @@ pub enum Command {
     },
     /// Pause the whole queue, or one download.
     Pause {
-        /// Id (or its start) or position in `nebula queue`.
+        /// Id (or at least its first 4 characters) or position in `nebula queue`.
         id: Option<String>,
     },
     /// Resume the whole queue, or one download.
     Resume {
-        /// Id (or its start) or position in `nebula queue`.
+        /// Id (or at least its first 4 characters) or position in `nebula queue`.
         id: Option<String>,
     },
     /// Remove downloads from the queue or entries from the history.
     Rm {
-        /// Ids (or their start) or positions in `nebula queue`.
+        /// Ids (or at least their first 4 characters) or positions in `nebula queue`.
         #[arg(required = true)]
         ids: Vec<String>,
         /// Also delete the downloaded files.
@@ -138,7 +140,7 @@ pub enum Command {
         /// Newznab categories (5000 = TV, 2000 = Movies…; comma separated).
         #[arg(long)]
         newznab: Option<String>,
-        /// Add the result with this number to the queue.
+        /// Add the result with this number of the same search to the queue.
         #[arg(long, short)]
         grab: Option<usize>,
         /// Category for the grabbed result (default: from its Newznab category).
@@ -157,6 +159,9 @@ pub enum Command {
         /// Only show what would be imported.
         #[arg(long)]
         dry_run: bool,
+        /// Also replace settings you have already changed in Nebula, and folders that don't exist here.
+        #[arg(long)]
+        replace: bool,
     },
     /// Download an NZB without a server and wait until it finishes.
     Get {
@@ -165,21 +170,28 @@ pub enum Command {
         /// Folder for the download (a folder with its name is created inside).
         #[arg(long, short, default_value = ".")]
         output: PathBuf,
-        /// Usenet server: nntps://user:password@host:563?conns=20 (repeatable; the first is the main one).
+        /// Usenet server: nntps://user@host:563?conns=20 (repeatable; the first is the main one). The password is
+        /// asked for, or taken from NEBULA_SERVER_PASSWORD; it can also go in the URL (user:password@host).
         /// Default: the servers of the local Nebula.
-        #[arg(long, short)]
+        #[arg(long, short, env = "NEBULA_SERVER", value_delimiter = ' ', hide_env_values = true)]
         server: Vec<String>,
         /// Archive password.
-        #[arg(long)]
+        #[arg(long, env = "NEBULA_ARCHIVE_PASSWORD", hide_env_values = true)]
         password: Option<String>,
         /// Don't verify, repair or extract.
         #[arg(long)]
         no_pp: bool,
+        /// Start over instead of resuming an unfinished download of the same NZB.
+        #[arg(long)]
+        fresh: bool,
+        /// Give up after this many seconds without receiving anything (0 = never).
+        #[arg(long, default_value_t = 120)]
+        timeout: u64,
         /// Print the log as it happens.
         #[arg(long, short)]
         verbose: bool,
     },
-    /// The queue in the terminal (arrows, p pause, space pause all, d remove, q quit).
+    /// The queue in the terminal (arrows, p pause, space pause all, d twice remove, q quit).
     #[cfg(feature = "tui")]
     Tui,
     /// Shell completion script: bash, zsh, fish, powershell or elvish.
@@ -204,8 +216,19 @@ async fn run(cli: Cli) -> Res {
             clap_complete::generate(*shell, &mut Cli::command(), "nebula", &mut std::io::stdout());
             Ok(())
         }
-        Command::Get { nzb, output, server, password, no_pp, verbose } => {
-            get::run(nzb, output, server, password.clone(), *no_pp, *verbose, cli.json).await
+        Command::Get { nzb, output, server, password, no_pp, fresh, timeout, verbose } => {
+            get::run(get::Get {
+                nzb: nzb.clone(),
+                output: output.clone(),
+                servers: server.clone(),
+                password: password.clone(),
+                no_pp: *no_pp,
+                fresh: *fresh,
+                timeout: *timeout,
+                verbose: *verbose,
+                json: cli.json,
+            })
+            .await
         }
         #[cfg(feature = "tui")]
         Command::Tui => tui::run(config::connect(&cli)?).await,
@@ -225,7 +248,7 @@ mod tests {
     #[test]
     fn parses_import() {
         let c = Cli::try_parse_from(["nebula", "import", "sabnzbd.ini", "--dry-run"]).unwrap();
-        assert!(matches!(c.command, Command::Import { dry_run: true, .. }));
+        assert!(matches!(c.command, Command::Import { dry_run: true, replace: false, .. }));
     }
 
     #[test]

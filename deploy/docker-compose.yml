@@ -1,5 +1,6 @@
 # Nebula con Sonarr y Radarr. Copia este archivo a una carpeta, ajusta PUID/PGID (los de `id`
 # del usuario dueño de tus carpetas), TZ y las rutas, y arranca con `docker compose up -d`.
+# El enlace para crear tu usuario de Nebula sale en `docker compose logs nebula`.
 #
 # Las tres usan la misma carpeta de descargas montada en /downloads: así la ruta que Nebula
 # le da a Sonarr/Radarr existe también dentro de sus contenedores y no hace falta ningún
@@ -21,6 +22,9 @@ services:
     container_name: nebula
     ports:
       - "5080:5080"
+      # Para controlarlo con la app de Android (docs/DOCKER.md):
+      # - "5078:5078/tcp"
+      # - "5078:5078/udp"
     volumes:
       - ./nebula:/config
       - ./downloads:/downloads

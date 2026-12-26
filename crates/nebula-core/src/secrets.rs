@@ -11,6 +11,7 @@
 //!   La app de escritorio guarda esa clave en el llavero del sistema (Llavero de macOS, libsecret
 //!   en Linux) con [`set_key_store`]; el archivo queda solo como reserva si el llavero no funciona.
 //!   Un llavero que falla (bloqueado) no es un llavero vacío: su clave no se sustituye.
+//!   Si la clave no se puede leer ni crear, no se guarda nada en claro: `protect` falla.
 use base64::Engine as _;
 #[cfg(not(any(windows, target_os = "android")))]
 use std::path::{Path, PathBuf};
@@ -115,6 +116,16 @@ pub fn set_key_store(store: Box<dyn KeyStore>) {
     let _ = store;
 }
 
+/// Usar las claves que haya sin crear ninguna ni tocar el llavero: los ajustes son de otro programa (la línea de
+/// comandos lee los de la app).
+pub fn read_only() {
+    #[cfg(not(any(windows, target_os = "android")))]
+    let _ = BORROWED.set(());
+}
+
+#[cfg(not(any(windows, target_os = "android")))]
+static BORROWED: OnceLock<()> = OnceLock::new();
+
 /// Las claves: con `main` se cifra; `old` solo sirve para descifrar.
 #[cfg(not(any(windows, target_os = "android")))]
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -129,11 +140,22 @@ fn keys() -> Option<Keys> {
     static KEYS: OnceLock<Option<Keys>> = OnceLock::new();
     *KEYS.get_or_init(|| {
         let file = KEY_DIR.get()?.join("secret.key");
+        if BORROWED.get().is_some() {
+            return borrowed(STORE.get().map(|s| s.as_ref()), &file);
+        }
         match STORE.get() {
             Some(store) => with_store(store.as_ref(), &file),
             None => Some(Keys { main: load_or_create(&file)?, old: None }),
         }
     })
+}
+
+/// Las que ya hay, en el llavero y en el archivo.
+#[cfg(not(any(windows, target_os = "android")))]
+fn borrowed(store: Option<&dyn KeyStore>, file: &Path) -> Option<Keys> {
+    let on_file = std::fs::read(file).ok().and_then(|v| <[u8; 32]>::try_from(v).ok());
+    let kept = store.and_then(|s| s.get().ok()?).and_then(|v| <[u8; 32]>::try_from(v).ok());
+    Some(Keys { main: kept.or(on_file)?, old: on_file })
 }
 
 /// La clave con llavero: la del llavero si hay; si no, la del archivo (o una nueva) pasa al
@@ -164,8 +186,21 @@ fn with_store(store: &dyn KeyStore, file: &Path) -> Option<Keys> {
 
 #[cfg(not(any(windows, target_os = "android")))]
 fn load_or_create(path: &Path) -> Option<[u8; 32]> {
-    if let Ok(v) = std::fs::read(path) {
-        return v.try_into().ok();
+    match std::fs::read(path) {
+        Ok(v) => match <[u8; 32]>::try_from(v) {
+            Ok(k) => return Some(k),
+            // Vacío o cortado (un corte de luz al crearlo): con él no se puede descifrar nada. Se aparta
+            // y se empieza con otra, avisando de que hay que volver a escribir las contraseñas.
+            Err(_) => {
+                let kept = crate::store::set_aside(path)?;
+                crate::store::notice(t!("store.keyDamaged", kept = crate::util::file_name(&kept)));
+            }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => {
+            crate::lerror!("{}", t!("store.unreadable", file = path.display(), error = e));
+            return None;
+        }
     }
     use sha2::{Digest, Sha256};
     let mut h = Sha256::new();
@@ -173,18 +208,14 @@ fn load_or_create(path: &Path) -> Option<[u8; 32]> {
     h.update(uuid::Uuid::new_v4().as_bytes());
     let key: [u8; 32] = h.finalize().into();
     let _ = std::fs::create_dir_all(path.parent()?);
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
-    use std::io::Write;
-    match opts.open(path) {
-        Ok(mut f) => {
-            f.write_all(&key).ok()?;
-            Some(key)
-        }
+    match crate::store::create_private(path, &key) {
+        Ok(true) => Some(key),
         // Otro proceso la creó a la vez: se usa la suya.
-        Err(_) => std::fs::read(path).ok()?.try_into().ok(),
+        Ok(false) => std::fs::read(path).ok()?.try_into().ok(),
+        Err(e) => {
+            crate::lerror!("{}", t!("err.saveFile", path = path.display(), error = e));
+            None
+        }
     }
 }
 
@@ -193,7 +224,12 @@ pub fn protect(plain: &str) -> Option<String> {
     use chacha20poly1305::aead::{Aead, KeyInit};
     use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
     let b64 = base64::engine::general_purpose::STANDARD;
-    let Some(k) = keys() else { return Some(b64.encode(plain.as_bytes())) };
+    if KEY_DIR.get().is_none() {
+        // Sin carpeta de datos no hay dónde guardar una clave.
+        return Some(b64.encode(plain.as_bytes()));
+    }
+    // Sin clave es mejor no guardar que hacerlo en claro sin decirlo.
+    let k = keys()?;
     let nonce: [u8; 12] = uuid::Uuid::new_v4().as_bytes()[..12].try_into().ok()?;
     let ct = ChaCha20Poly1305::new(Key::from_slice(&k.main)).encrypt(Nonce::from_slice(&nonce), plain.as_bytes()).ok()?;
     let mut out = nonce.to_vec();
@@ -234,6 +270,18 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         }
+        // Vacío o cortado: se aparta y se crea otra, no se guarda sin cifrar.
+        for broken in [&b""[..], &b"corta"[..]] {
+            std::fs::write(&path, broken).unwrap();
+            let k2 = load_or_create(&path).unwrap();
+            assert_ne!(k2, k);
+            assert_eq!(std::fs::read(&path).unwrap(), k2);
+            assert!(std::fs::read_dir(&dir).unwrap().flatten().any(|f| std::fs::read(f.path()).unwrap() == broken));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        // Si no se puede leer ni crear, no hay clave.
+        std::fs::create_dir_all(&path).unwrap();
+        assert_eq!(load_or_create(&path), None);
         let _ = std::fs::remove_dir_all(&dir);
         // Con llavero: el archivo pasa al llavero y se borra; después sale del llavero.
         struct Mem {
@@ -257,7 +305,13 @@ mod tests {
             }
         }
         let only = |main| Some(Keys { main, old: None });
+        // Desde otro programa se leen las que haya, sin crear nada.
+        assert!(borrowed(None, &path).is_none() && borrowed(Some(&mem(true, true)), &path).is_none() && !dir.exists());
         let k = load_or_create(&path).unwrap();
+        let mut app = mem(true, false);
+        app.key = std::sync::Mutex::new(Some(vec![7; 32]));
+        assert_eq!(borrowed(Some(&app), &path), Some(Keys { main: [7; 32], old: Some(k) }));
+        assert_eq!(borrowed(None, &path).unwrap().main, k);
         let mut ok = mem(true, false);
         assert_eq!(with_store(&ok, &path), only(k));
         assert!(!path.exists());

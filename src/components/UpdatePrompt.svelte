@@ -66,7 +66,7 @@
       <div class="progress" in:scale={{ start: 0.97, duration: d(200) }}>
         <div class="p-row">
           <strong>{upd.phase === 'downloading' ? t('update.downloading') : t('update.downloadedReady')}</strong>
-          <span>{Math.round(upd.phase === 'downloading' ? pct : 100)}%</span>
+          <span>{f.percent(upd.phase === 'downloading' ? pct : 100, 0)}</span>
         </div>
         <ProgressBar value={upd.phase === 'downloading' ? pct : 100} active={upd.phase === 'downloading'} kind={upd.phase === 'downloading' ? 'accent' : 'ok'} />
         {#if upd.phase === 'downloading'}
@@ -77,8 +77,8 @@
       </div>
       {#if upd.phase === 'permission'}
         <div class="alert warn"><Icon name="shield" size={16} /><div>{t('update.permission')}</div></div>
-      {:else if upd.phase === 'ready' && isAndroid}
-        <p class="hint">{t('update.androidHint')}</p>
+      {:else if upd.phase === 'ready'}
+        <p class="hint">{isAndroid ? t('update.androidHint') : t('update.willRestart')}</p>
       {/if}
     {:else if upd.phase === 'installing'}
       <p class="installing">{isAndroid ? t('update.openingInstaller') : t('update.restarting')}</p>
@@ -98,7 +98,7 @@
     {#if upd.phase === 'error'}
       <div class="alert err"><Icon name="alert-triangle" size={16} /><div>{upd.error}</div></div>
     {/if}
-    {#if !isAndroid && activeJobs && (upd.phase === 'idle' || upd.phase === 'error' || upd.phase === 'downloading')}
+    {#if !isAndroid && activeJobs && upd.phase !== 'installing' && upd.phase !== 'permission'}
       <p class="hint"><Icon name="info" size={13} /> {t('update.activeDownloads')}</p>
     {/if}
     {#if !info.kind}
@@ -139,7 +139,7 @@
     border-bottom: 1px solid var(--border);
   }
   .glow {
-    position: absolute; right: -60px; top: -80px; width: 220px; height: 220px; border-radius: 50%;
+    position: absolute; inset-inline-end: -60px; top: -80px; width: 220px; height: 220px; border-radius: 50%;
     background: radial-gradient(circle, rgba(var(--accent-rgb), 0.35), transparent 70%);
     filter: blur(10px); pointer-events: none;
     animation: float 6s ease-in-out infinite alternate;
@@ -158,8 +158,8 @@
   .versions { display: flex; align-items: center; gap: 6px; margin-top: 8px; color: var(--muted); }
   .versions .chip { font-family: var(--mono); font-size: 12px; }
   .meta { margin: 8px 0 0; font-size: 12.5px; color: var(--muted); }
-  .close { position: absolute; top: 12px; right: 12px; }
-  :global([dir='rtl']) .close { right: auto; left: 12px; }
+  .close { position: absolute; top: 12px; inset-inline-end: 12px; }
+  :global([dir='rtl']) .close { inset-inline-end: auto; inset-inline-start: 12px; }
 
   .notes { margin-top: 16px; }
   .n-title { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin-bottom: 8px; }

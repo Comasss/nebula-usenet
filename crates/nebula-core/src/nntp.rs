@@ -66,11 +66,17 @@ enum Inner {
     Tls(tokio_native_tls::TlsStream<TcpStream>),
 }
 
+/// Lo que se acepta como respuesta a una petición. Un artículo no llega a 1 MB: esto es para que un servidor que no
+/// calle no llene la memoria.
+const MAX_ANSWER: u64 = 64 * 1024 * 1024;
+
 /// Stream con timeout de inactividad: si no llega nada en `idle`, la lectura falla.
 struct TimedStream {
     inner: Inner,
     sleep: Pin<Box<Sleep>>,
     idle: Duration,
+    /// Bytes que puede traer aún la respuesta que se está leyendo.
+    left: u64,
 }
 
 impl TimedStream {
@@ -83,6 +89,10 @@ impl TimedStream {
 impl AsyncRead for TimedStream {
     fn poll_read(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
         let this = self.get_mut();
+        if this.left == 0 {
+            return Poll::Ready(Err(io::Error::new(io::ErrorKind::InvalidData, t!("nntp.badResponse", detail = "> 64 MB"))));
+        }
+        let before = buf.filled().len();
         let r = match &mut this.inner {
             Inner::Plain(s) => Pin::new(s).poll_read(cx, buf),
             Inner::Tls(s) => Pin::new(s).poll_read(cx, buf),
@@ -90,6 +100,7 @@ impl AsyncRead for TimedStream {
         match r {
             Poll::Ready(res) => {
                 this.bump();
+                this.left = this.left.saturating_sub((buf.filled().len() - before) as u64);
                 Poll::Ready(res)
             }
             Poll::Pending => {
@@ -171,6 +182,7 @@ impl NntpConn {
             inner,
             sleep: Box::pin(tokio::time::sleep(idle)),
             idle,
+            left: MAX_ANSWER,
         };
         let mut conn = NntpConn {
             r: BufReader::with_capacity(256 * 1024, stream),
@@ -266,7 +278,9 @@ impl NntpConn {
     /// Lee la primera línea de la respuesta a un artículo. `Ok` si es `want`.
     async fn article_status(&mut self, want: u16) -> Result<(), NntpError> {
         // El tiempo de espera cuenta desde ahora: puede que se pidiera hace rato.
-        self.r.get_mut().bump();
+        let stream = self.r.get_mut();
+        stream.bump();
+        stream.left = MAX_ANSWER;
         let (code, msg) = self.read_status().await?;
         let served = std::mem::replace(&mut self.served, true);
         let id = self.asked.pop_front().unwrap_or_default();
@@ -288,7 +302,7 @@ impl NntpConn {
             411 | 420 | 423 | 430 | 451 | 501 => Err(NntpError::NotFound),
             // La sesión ha caducado: con una conexión nueva se vuelve a entrar.
             480 if served && !self.user.is_empty() => Err(NntpError::Io(t!("nntp.closed"))),
-            480 | 481 | 482 => Err(classify_auth(code, msg)),
+            480..=482 => Err(classify_auth(code, msg)),
             400 | 502 | 503 if is_too_many(&msg) => Err(NntpError::TooMany(msg)),
             400 | 502 => Err(NntpError::Unavailable(msg)),
             _ => Err(NntpError::Protocol(format!("{} {}", code, msg))),
@@ -416,6 +430,24 @@ fn classify_auth(code: u16, msg: String) -> NntpError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Un servidor que contesta sin acabar nunca, ni siquiera la línea, no llena la memoria.
+    #[tokio::test]
+    async fn an_endless_answer_is_cut() {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let cfg = ServerConfig { host: "127.0.0.1".into(), port: l.local_addr().unwrap().port(), ssl: false, username: String::new(), ..Default::default() };
+        tokio::spawn(async move {
+            let (mut s, _) = l.accept().await.unwrap();
+            s.write_all(b"200 hola\r\n222 0 <a@x>\r\n=ybegin line=128 size=9 name=x\r\n").await.unwrap();
+            let zeros = vec![b'x'; 1 << 20];
+            while s.write_all(&zeros).await.is_ok() {}
+        });
+        let mut c = NntpConn::connect(&cfg, Duration::from_secs(5)).await.unwrap();
+        c.request("a@x", false);
+        c.flush().await.unwrap();
+        assert!(matches!(c.read_body(&mut YencDecoder::new()).await, Err(NntpError::Io(_))));
+        assert!(c.line.len() as u64 <= MAX_ANSWER + (1 << 20));
+    }
 
     /// Sondeo real sin credenciales: NEBULA_PROBE=host:puerto[:ssl] cargo test probe -- --ignored --nocapture
     #[tokio::test]

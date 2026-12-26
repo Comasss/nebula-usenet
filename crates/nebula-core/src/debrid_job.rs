@@ -7,14 +7,19 @@
 //! conexiones a la vez y se escriben directamente en su posición. Los fragmentos reutilizan los
 //! segmentos del motor, así que el progreso, la pausa y la reanudación tras cerrar Nebula funcionan
 //! igual que con NNTP. Al terminar se pasa por el mismo post-procesado (PAR2, extracción y mover).
+//!
+//! Cada descarga avanza por su cuenta, menos al enviar el NZB: de eso va una cada vez por servicio, en el
+//! orden de la cola, y lo que el servicio pida esperar lo esperan todas (`Gate`).
+use crate::categories::PRIO_FORCE;
 use crate::config::{DebridConfig, Settings};
-use crate::debrid::{self, DebridError, ErrKind, RemoteFile, RemoteState, Upload};
-use crate::engine::{write_all_at, Cancel, Engine, Job, JobFile, JobOptions, JobStatus, PostInfo, SegState, Segment};
+use crate::debrid::{self, DebridError, ErrKind, Remote, RemoteFile, RemoteState, Submitted, Upload};
+use crate::disk::OutFile;
+use crate::engine::{Cancel, Engine, Job, JobFile, JobOptions, JobStatus, PostInfo, SegState, Segment};
+use crate::postproc::Failure;
 use crate::{lerror, linfo, lwarn, nzb, util};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
-use std::fs::{File, OpenOptions};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -36,6 +41,18 @@ const CONFIRM_WAIT: Duration = Duration::from_secs(15 * 60);
 const MAX_UNCONFIRMED: u32 = 3;
 /// Con el NZB ya subido, cada cuánto se mira si el servicio lo ha añadido sin esperar a su respuesta.
 const LOOKUP_EVERY: Duration = Duration::from_secs(5);
+/// Lo que se espera a que aparezca una descarga enviada, o los archivos de una terminada.
+const LIMBO: Duration = Duration::from_secs(5 * 60);
+/// Con un servicio que no funciona, cuándo se pasa a otro método si lo hay.
+const PATIENCE: Duration = Duration::from_secs(3600);
+/// Y cuándo se da por fallida si no hay otro, siempre que el servicio conteste. Sin conexión se espera lo
+/// que haga falta, como con NNTP.
+const LAST_RESORT: Duration = Duration::from_secs(12 * 3600);
+/// Veces seguidas que se vuelve a preguntar qué archivos hay cuando no son como decía el servicio.
+const RECHECKS: u32 = 4;
+/// Código de los errores en los que merece la pena volver a preguntarlo.
+const RECHECK: &str = "RECHECK";
+const HOUR: Duration = Duration::from_secs(3600);
 
 // ---------------------------------------------------------------------------
 // Modelo
@@ -61,7 +78,20 @@ pub struct DebridJob {
     pub phase: DebridPhase,
     pub remote_id: String,
     pub remote_hash: String,
+    /// Carpeta creada en el servicio solo para esta descarga.
     pub remote_folder: String,
+    /// Los archivos no están en una carpeta propia.
+    pub loose: bool,
+    /// El servicio ya lo tenía al enviarlo.
+    pub existing: bool,
+    /// Veces que se ha vuelto a enviar porque ya no estaba en el servicio.
+    pub resent: u32,
+    /// Veces seguidas que se ha vuelto a preguntar qué archivos hay.
+    pub rechecks: u32,
+    /// Desde cuándo no aparece en el servicio, o aparece terminado y sin archivos.
+    pub limbo_since: Option<Instant>,
+    /// Espera tras un error al enviar: entretanto pueden pasar otras.
+    pub resting: bool,
     /// Elegido por defecto (no a mano): si falla se puede probar el siguiente servicio.
     pub auto: bool,
     /// Servicios que ya fallaron con este NZB.
@@ -100,6 +130,12 @@ impl DebridJob {
             remote_id: String::new(),
             remote_hash: String::new(),
             remote_folder: String::new(),
+            loose: false,
+            existing: false,
+            resent: 0,
+            rechecks: 0,
+            limbo_since: None,
+            resting: false,
             auto,
             tried: Vec::new(),
             estimate,
@@ -128,6 +164,9 @@ impl DebridJob {
             remote_id: self.remote_id.clone(),
             remote_hash: self.remote_hash.clone(),
             remote_folder: self.remote_folder.clone(),
+            loose: self.loose,
+            existing: self.existing,
+            resent: self.resent,
             auto: self.auto,
             tried: self.tried.clone(),
             estimate: self.estimate,
@@ -150,6 +189,12 @@ impl DebridJob {
             remote_id: s.remote_id,
             remote_hash: s.remote_hash,
             remote_folder: s.remote_folder,
+            loose: s.loose,
+            existing: s.existing,
+            resent: s.resent,
+            rechecks: 0,
+            limbo_since: None,
+            resting: false,
             auto: s.auto,
             tried: s.tried,
             estimate: s.estimate,
@@ -168,6 +213,12 @@ impl DebridJob {
             unconfirmed: s.unconfirmed,
             wait_since: s.confirming.then(Instant::now),
         }
+    }
+
+    /// Lo que hay de esta descarga en el servicio.
+    pub fn remote(&self, files: &[JobFile]) -> Remote {
+        let loose = if self.loose { files.iter().filter_map(|f| f.remote.clone()).collect() } else { Vec::new() };
+        Remote { id: self.remote_id.clone(), hash: self.remote_hash.clone(), folder: self.remote_folder.clone(), loose }
     }
 
     /// Porcentaje subido del NZB.
@@ -205,6 +256,9 @@ pub struct SavedDebrid {
     pub remote_id: String,
     pub remote_hash: String,
     pub remote_folder: String,
+    pub loose: bool,
+    pub existing: bool,
+    pub resent: u32,
     pub auto: bool,
     pub tried: Vec<String>,
     pub estimate: u64,
@@ -249,6 +303,7 @@ pub fn job_file(name: String, size: u64, remote: String) -> JobFile {
         is_vol: nzb::vol_blocks_of(&name).is_some(),
         vol_blocks: nzb::vol_blocks_of(&name).unwrap_or(0),
         remaining: segments.len() as u32,
+        subject: name.clone(),
         name,
         bytes: size,
         segments,
@@ -260,6 +315,7 @@ pub fn job_file(name: String, size: u64, remote: String) -> JobFile {
         yenc_name: None,
         handle: None,
         remote: Some(remote),
+        synced: String::new(),
     }
 }
 
@@ -312,11 +368,22 @@ pub fn resolve(s: &Settings, via: Option<&str>) -> Option<(DebridConfig, bool)> 
     let first = || s.debrid.iter().find(|d| d.usable()).cloned().map(|d| (d, true));
     let default = || if s.download_via == "debrid" || !has_nntp(s) { first() } else { None };
     match via.map(str::trim).filter(|v| !v.is_empty()) {
-        Some(v) if v == "nntp" || v.starts_with("nntp:") => None,
+        Some(v) if v == "nntp" || v.starts_with("nntp:") || crate::engine::pinned_server(s, Some(v)).is_some() => None,
         Some("debrid") => first(),
         Some(id) => s.debrid.iter().find(|d| d.id == id && d.usable()).cloned().map(|d| (d, false)).or_else(default),
         None => default(),
     }
+}
+
+/// ¿Puede avanzar? Con la cola en pausa, solo lo que se ha forzado.
+fn moves(paused: bool, j: &Job) -> bool {
+    j.status.is_download() && !j.cancel.is() && (!paused || j.priority >= PRIO_FORCE)
+}
+
+/// Otro método para una descarga cuyo servicio no puede con ella.
+enum Other {
+    Service(DebridConfig),
+    Nntp,
 }
 
 fn with_label(msg: &str, label: &str) -> String {
@@ -324,6 +391,85 @@ fn with_label(msg: &str, label: &str) -> String {
         msg.to_string()
     } else {
         format!("{}: {}", label, msg)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Turnos para enviar
+// ---------------------------------------------------------------------------
+
+/// Envíos por hora que admite cada servicio (0: sin tope conocido). TorBox corta a los 60.
+fn hourly(kind: &str) -> usize {
+    if kind == "torbox" {
+        55
+    } else {
+        0
+    }
+}
+
+/// Lo que comparten las descargas de un mismo servicio al enviar su NZB: va una subida a la vez, y si el
+/// servicio pide esperar, esperan todas en vez de subir cada una el suyo para que lo rechace.
+#[derive(Default)]
+pub struct Gate(Mutex<GateState>);
+
+#[derive(Default)]
+struct GateState {
+    busy: bool,
+    until: Option<Instant>,
+    reason: String,
+    /// Veces seguidas que el servicio ha pedido esperar.
+    holds: u32,
+    /// Envíos de la última hora.
+    sent: VecDeque<Instant>,
+}
+
+impl Gate {
+    /// Ocupa el turno. Si no se puede, dice por qué y cuánto falta (nada si solo es que hay otro enviando).
+    fn enter(&self, kind: &str, label: &str) -> Result<(), Option<(String, Duration)>> {
+        let mut g = self.0.lock();
+        let now = Instant::now();
+        if let Some(t) = g.until.filter(|t| *t > now) {
+            return Err(Some((g.reason.clone(), t - now)));
+        }
+        while g.sent.front().is_some_and(|t| now.duration_since(*t) >= HOUR) {
+            g.sent.pop_front();
+        }
+        let max = hourly(kind);
+        if max > 0 && g.sent.len() >= max {
+            let left = HOUR.saturating_sub(now.duration_since(g.sent[0]));
+            return Err(Some((t!("dj.hourly", name = label, n = max), left)));
+        }
+        if g.busy {
+            return Err(None);
+        }
+        g.busy = true;
+        Ok(())
+    }
+
+    /// Apunta cómo ha ido un envío.
+    fn sent(&self, res: &Result<Submitted, DebridError>) {
+        let mut g = self.0.lock();
+        match res {
+            Err(e) if e.offline() => return,
+            Err(e) if e.kind == ErrKind::Busy => {
+                // 1, 2, 4, 8 y 15 minutos, si el servicio no dice cuánto.
+                let wait = e.after.unwrap_or(Duration::from_secs((60u64 << g.holds.min(4)).min(900)));
+                g.holds += 1;
+                g.until = Some(Instant::now() + wait);
+                g.reason = e.msg.clone();
+            }
+            _ => g.holds = 0,
+        }
+        g.sent.push_back(Instant::now());
+    }
+}
+
+/// El turno para enviar: se deja al soltarlo.
+struct Turn(Arc<Gate>);
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        self.0 .0.lock().busy = false;
     }
 }
 
@@ -336,13 +482,14 @@ struct Snap {
     phase: DebridPhase,
     provider: String,
     label: String,
-    remote_id: String,
-    remote_hash: String,
+    remote: Remote,
     name: String,
     password: Option<String>,
     options: JobOptions,
     nzb_path: PathBuf,
     cancel: Arc<Cancel>,
+    /// Bytes ya bajados.
+    done: u64,
 }
 
 enum Next {
@@ -376,7 +523,8 @@ async fn sleep_or_cancel(cancel: &Cancel, d: Duration) {
 
 async fn drive(e: Arc<Engine>, id: String) {
     let _running = Running { e: e.clone(), id: id.clone() };
-    let mut failures = 0u32;
+    // Desde cuándo falla sin avanzar nada, cuántas veces seguidas y cuánto se llevaba bajado.
+    let mut trouble: Option<(Instant, u32, u64)> = None;
     loop {
         let Some(s) = e.debrid_snap(&id) else { return };
         let cfg = e.settings.read().debrid.iter().find(|d| d.id == s.provider).cloned();
@@ -389,47 +537,77 @@ async fn drive(e: Arc<Engine>, id: String) {
             DebridPhase::Remote => poll(&e, &id, &cfg, &s).await,
             DebridPhase::Fetch => fetch(&e, &id, &cfg, &s).await,
         };
-        match res {
-            Ok(Next::Now) => failures = 0,
+        let err = match res {
+            Ok(Next::Now) => {
+                trouble = None;
+                continue;
+            }
             Ok(Next::After(d)) => {
-                failures = 0;
+                trouble = None;
                 sleep_or_cancel(&s.cancel, d).await;
+                continue;
             }
             Ok(Next::Stop) => return,
-            Err(err) => match err.kind {
-                ErrKind::Transient | ErrKind::Busy => {
-                    failures += 1;
-                    if err.kind == ErrKind::Transient && failures > 30 {
-                        e.debrid_failed(&id, err.msg).await;
-                        return;
-                    }
-                    let wait = if err.kind == ErrKind::Busy { 60 } else { (5u64 << failures.min(5)).min(120) };
-                    if failures == 1 || failures % 10 == 0 {
-                        lwarn!("«{}»: {}", s.name, with_label(&err.msg, &s.label));
-                    }
-                    e.debrid_mut(&id, |_, d| d.notice = Some(format!("{} {}", err.msg, t!("dj.retryIn", secs = wait))));
-                    sleep_or_cancel(&s.cancel, Duration::from_secs(wait)).await;
-                }
-                ErrKind::Auth | ErrKind::Fatal => {
+            Err(err) => err,
+        };
+        match err.kind {
+            ErrKind::Transient | ErrKind::Busy => {
+                let (since, n) = match trouble {
+                    Some((since, n, done)) if done >= s.done => (since, n + 1),
+                    _ => (Instant::now(), 1),
+                };
+                trouble = Some((since, n, s.done));
+                if err.kind == ErrKind::Transient && e.debrid_gives_up(&id, &err, since.elapsed()).await {
                     e.debrid_failed(&id, err.msg).await;
                     return;
                 }
-            },
+                let wait = err.after.map_or(if err.kind == ErrKind::Busy { 60 } else { (5u64 << n.min(5)).min(120) }, |d| d.as_secs().min(900));
+                if n == 1 || n % 10 == 0 {
+                    lwarn!("«{}»: {}", s.name, with_label(&err.msg, &s.label));
+                }
+                let notice = format!("{} {}", with_label(&err.msg, &s.label), t!("dj.retryIn", secs = wait));
+                e.debrid_mut(&id, |_, d| {
+                    d.notice = Some(notice);
+                    d.resting = true;
+                });
+                sleep_or_cancel(&s.cancel, Duration::from_secs(wait)).await;
+                e.debrid_mut(&id, |_, d| d.resting = false);
+            }
+            // Con una clave mala no fallan todas las de la cola: se quedan en pausa hasta que se arregle.
+            ErrKind::Auth if e.debrid_other(&id).is_none() => {
+                e.debrid_hold(&id, err.msg);
+                return;
+            }
+            ErrKind::Auth | ErrKind::Fatal => {
+                e.debrid_failed(&id, err.msg).await;
+                return;
+            }
         }
     }
 }
 
 async fn submit(e: &Arc<Engine>, id: &str, cfg: &DebridConfig, s: &Snap) -> Result<Next, DebridError> {
+    let Some(turn) = e.debrid_turn(id, cfg, s).await else { return Ok(Next::Stop) };
     let raw = tokio::fs::read(&s.nzb_path)
         .await
         .map_err(|err| DebridError::new(ErrKind::Fatal, t!("dj.readNzb", error = err)))?;
     let data = nzb::maybe_gunzip(&raw).map_err(|m| DebridError::new(ErrKind::Fatal, m))?;
     let total = data.len() as u64;
+    let mut folder = s.remote.folder.clone();
+    if folder.is_empty() {
+        folder = debrid::prepare(cfg, &s.name).await?;
+        if e.debrid_mut(id, |_, d| d.remote_folder = folder.clone()).is_none() {
+            // Se quitó de la cola mientras se creaba.
+            let _ = debrid::remove(cfg, &Remote { folder, ..Default::default() }).await;
+            return Ok(Next::Stop);
+        }
+    }
     let Some(sent) = e.debrid_mut(id, |_, d| {
         d.upload_sent.store(0, Ordering::Relaxed);
         d.upload_total = total;
         d.upload_speed = 0;
         d.wait_since = None;
+        d.notice = None;
         d.remote_state = t!("dj.uploading", name = s.label, done = util::fmt_bytes(0), total = util::fmt_bytes(total));
         d.upload_sent.clone()
     }) else {
@@ -439,10 +617,11 @@ async fn submit(e: &Arc<Engine>, id: &str, cfg: &DebridConfig, s: &Snap) -> Resu
         nzb: &data,
         name: &s.name,
         password: s.password.as_deref(),
+        folder: &folder,
         post_processing: pp_mode(&s.options),
         sent: sent.clone(),
     };
-    let hash = debrid::nzb_hash(&data);
+    let sent_as = Remote { hash: debrid::nzb_hash(&data), folder: folder.clone(), ..Default::default() };
     let send = debrid::submit(cfg, &up);
     tokio::pin!(send);
     // Mientras se sube se actualizan el progreso, la velocidad y el estado una vez por segundo.
@@ -453,7 +632,13 @@ async fn submit(e: &Arc<Engine>, id: &str, cfg: &DebridConfig, s: &Snap) -> Resu
     let res = loop {
         tokio::select! {
             r = &mut send => break r,
-            _ = s.cancel.wait() => return Ok(Next::Now),
+            _ = s.cancel.wait() => {
+                // Puede que lo haya recibido entero y lo añada aunque ya nadie lo espere.
+                if sent.load(Ordering::Relaxed) >= total {
+                    e.debrid_discard(&s.name, &cfg.id, sent_as);
+                }
+                return Ok(Next::Stop);
+            }
             _ = tick.tick() => {
                 let now = sent.load(Ordering::Relaxed);
                 speed.push(now);
@@ -477,15 +662,17 @@ async fn submit(e: &Arc<Engine>, id: &str, cfg: &DebridConfig, s: &Snap) -> Resu
                 // pero lo añade a la cuenta en cuanto termina: se busca por su hash para seguir sin esperar a la respuesta.
                 if uploaded.is_some() && Instant::now() >= next_lookup && debrid::finds_by_hash(cfg) {
                     next_lookup = Instant::now() + LOOKUP_EVERY;
-                    if let Ok(st) = debrid::status(cfg, "", &hash).await {
-                        if !st.missing {
-                            break Ok(debrid::Submitted { id: st.id.unwrap_or_default(), hash: hash.clone(), unconfirmed: false });
+                    if let Ok(st) = debrid::status(cfg, &sent_as).await {
+                        if st.state != RemoteState::Missing {
+                            break Ok(Submitted { id: st.id.unwrap_or_default(), hash: sent_as.hash.clone(), ..Default::default() });
                         }
                     }
                 }
             }
         }
     };
+    turn.0.sent(&res);
+    drop(turn);
     e.debrid_mut(id, |_, d| {
         d.upload_speed = 0;
         d.wait_since = None;
@@ -497,6 +684,7 @@ async fn submit(e: &Arc<Engine>, id: &str, cfg: &DebridConfig, s: &Snap) -> Resu
     let updated = e.debrid_mut(id, |_, d| {
         d.remote_id = r.id.clone();
         d.remote_hash = r.hash.clone();
+        d.existing = r.existing;
         d.phase = DebridPhase::Remote;
         d.remote_state = if r.unconfirmed {
             t!("dj.confirming", name = s.label, time = fmt_wait(Duration::ZERO))
@@ -504,6 +692,7 @@ async fn submit(e: &Arc<Engine>, id: &str, cfg: &DebridConfig, s: &Snap) -> Resu
             t!("dj.queuedAt", name = s.label)
         };
         d.remote_percent = 0.0;
+        d.limbo_since = None;
         d.notice = None;
         if r.unconfirmed {
             d.confirm_until = Some(Instant::now() + CONFIRM_WAIT);
@@ -516,9 +705,7 @@ async fn submit(e: &Arc<Engine>, id: &str, cfg: &DebridConfig, s: &Snap) -> Resu
     });
     if updated.is_none() {
         // Se quitó de la cola mientras se enviaba.
-        if e.settings.read().debrid_delete_after && !r.id.is_empty() {
-            let _ = debrid::remove(cfg, &r.id, "").await;
-        }
+        e.debrid_discard(&s.name, &cfg.id, Remote { id: r.id, hash: r.hash, folder: folder.clone(), loose: Vec::new() });
         return Ok(Next::Stop);
     }
     linfo!("{}", t!("log.dj.sent", name = s.name, provider = s.label));
@@ -533,17 +720,33 @@ fn fmt_wait(d: Duration) -> String {
 }
 
 async fn poll(e: &Arc<Engine>, id: &str, cfg: &DebridConfig, s: &Snap) -> Result<Next, DebridError> {
-    let st = debrid::status(cfg, &s.remote_id, &s.remote_hash).await?;
-    let new_id = st.id;
-    // Subida sin confirmar: mientras no aparezca se sigue buscando y, pasado el plazo, se vuelve a subir.
-    let confirm = e.debrid_mut(id, |_, d| {
-        if !st.missing {
+    let st = debrid::status(cfg, &s.remote).await?;
+    let missing = st.state == RemoteState::Missing;
+    let limbo = match st.state {
+        RemoteState::Missing => Some(t!("debrid.gone", name = s.label)),
+        RemoteState::Empty => Some(t!("debrid.empty", name = s.label)),
+        _ => None,
+    };
+    let Some((confirm, waited, again)) = e.debrid_mut(id, |j, d| {
+        if let Some(i) = &st.id {
+            d.remote_id = i.clone();
+        }
+        if !missing {
             d.confirm_until = None;
             d.wait_since = None;
         }
-        d.confirm_until.map(|t| (t, d.unconfirmed))
-    });
-    if let Some(Some((until, rounds))) = confirm {
+        if limbo.is_none() {
+            d.limbo_since = None;
+        }
+        let confirm = d.confirm_until.map(|t| (t, d.unconfirmed));
+        let waited = if limbo.is_some() && confirm.is_none() { d.limbo_since.get_or_insert_with(Instant::now).elapsed() } else { Duration::ZERO };
+        // Volver a enviarlo tiene sentido si lo que hay es un intento anterior, o si ya se estaba bajando.
+        (confirm, waited, d.resent == 0 && (d.existing || !j.files.is_empty()))
+    }) else {
+        return Ok(Next::Stop);
+    };
+    // Subida sin confirmar: mientras no aparezca se sigue buscando y, pasado el plazo, se vuelve a subir.
+    if let Some((until, rounds)) = confirm {
         if Instant::now() < until {
             e.debrid_mut(id, |_, d| {
                 let waited = d.wait_since.map(|t| t.elapsed()).unwrap_or_default();
@@ -566,35 +769,59 @@ async fn poll(e: &Arc<Engine>, id: &str, cfg: &DebridConfig, s: &Snap) -> Result
         e.save_queue();
         return Ok(Next::Now);
     }
-    match st.state {
+    let every = e.debrid_every(&cfg.id);
+    let failed = match st.state {
         RemoteState::Working { percent, speed, eta, state } => {
             e.debrid_mut(id, |_, d| {
-                if let Some(i) = new_id {
-                    d.remote_id = i;
-                }
                 d.remote_percent = percent;
                 d.remote_speed = speed;
                 d.remote_eta = eta;
                 d.remote_state = t!("dj.stateAt", state = state, name = s.label);
                 d.notice = None;
             });
-            Ok(Next::After(POLL))
+            return Ok(Next::After(every));
         }
-        RemoteState::Ready { files, folder } => {
+        RemoteState::Ready { files, loose } => {
             let n = files.len();
             let total: u64 = files.iter().map(|f| f.size).sum();
-            e.debrid_ready(id, new_id, files, folder);
+            let old = e.debrid_ready(id, files, loose);
+            // Lo que se bajó antes y ya no es lo mismo.
+            let _ = tokio::task::spawn_blocking(move || old.iter().for_each(|p| drop(std::fs::remove_file(p)))).await;
             linfo!("{}", t!("log.dj.ready", name = s.name, provider = s.label, n = n, size = util::fmt_bytes(total)));
             e.save_queue();
-            Ok(Next::Now)
+            return Ok(Next::Now);
         }
-        RemoteState::Failed(msg) => Err(DebridError::new(ErrKind::Fatal, msg)),
+        RemoteState::Missing | RemoteState::Empty if waited < LIMBO => return Ok(Next::After(every)),
+        RemoteState::Missing | RemoteState::Empty => limbo.unwrap_or_default(),
+        RemoteState::Failed(msg) => msg,
+    };
+    if !again {
+        return Err(DebridError::new(ErrKind::Fatal, failed));
     }
+    lwarn!("{}", t!("log.dj.resend", name = s.name, error = failed.trim_end_matches('.'), provider = s.label));
+    // Si sigue ahí, el servicio volvería a contestar que ya lo tiene.
+    if !e.debrid_shared(id, &cfg.id, &s.remote) {
+        let _ = debrid::remove(cfg, &s.remote).await;
+    }
+    e.debrid_mut(id, |_, d| {
+        d.resent += 1;
+        d.phase = DebridPhase::Submit;
+        d.remote_id.clear();
+        d.remote_hash.clear();
+        d.remote_folder.clear();
+        d.loose = false;
+        d.existing = false;
+        d.limbo_since = None;
+        d.links.clear();
+        d.remote_state = t!("dj.willSend", name = s.label);
+    });
+    e.save_queue();
+    Ok(Next::Now)
 }
 
 async fn fetch(e: &Arc<Engine>, id: &str, cfg: &DebridConfig, s: &Snap) -> Result<Next, DebridError> {
     if e.debrid_done(id) {
-        e.debrid_finish(id, cfg, s);
+        e.debrid_finish(id, s);
         return Ok(Next::Stop);
     }
     let permit = match e.debrid_fetch.try_acquire() {
@@ -628,6 +855,23 @@ async fn fetch(e: &Arc<Engine>, id: &str, cfg: &DebridConfig, s: &Snap) -> Resul
     drop(permit);
     let failure = failure.lock().take();
     match failure {
+        // Lo que hay en el servicio ya no es lo que decía: se le vuelve a preguntar. Lo bajado sigue valiendo.
+        Some(ChunkErr::Api(err)) if err.is_gone() || err.code == RECHECK => {
+            let n = e.debrid_mut(id, |_, d| {
+                d.rechecks += 1;
+                d.links.clear();
+                if d.rechecks <= RECHECKS {
+                    d.phase = DebridPhase::Remote;
+                }
+                d.rechecks
+            });
+            let Some(n) = n else { return Ok(Next::Stop) };
+            if n > RECHECKS {
+                return Err(DebridError { kind: ErrKind::Fatal, ..err });
+            }
+            lwarn!("«{}»: {}", s.name, with_label(&err.msg, &s.label));
+            return Ok(Next::After(backoff(n)));
+        }
         Some(ChunkErr::Api(err)) => return Err(err),
         Some(ChunkErr::Disk(err)) => {
             e.debrid_write_error(id, err);
@@ -636,7 +880,7 @@ async fn fetch(e: &Arc<Engine>, id: &str, cfg: &DebridConfig, s: &Snap) -> Resul
         _ => {}
     }
     if e.debrid_done(id) {
-        e.debrid_finish(id, cfg, s);
+        e.debrid_finish(id, s);
         return Ok(Next::Stop);
     }
     Ok(Next::Now)
@@ -651,6 +895,8 @@ pub struct ChunkTask {
     ci: u32,
     offset: u64,
     len: u64,
+    /// Tamaño del archivo entero, según el servicio.
+    size: u64,
     remote: String,
     name: String,
 }
@@ -658,6 +904,8 @@ pub struct ChunkTask {
 enum ChunkErr {
     /// Pausa, cancelación o fallo de otra conexión.
     Stop,
+    /// El archivo ocupa más de lo que decía el servicio: se ha vuelto a trocear.
+    Resized,
     Api(DebridError),
     Disk(std::io::Error),
 }
@@ -678,6 +926,7 @@ async fn worker(
         let mut written = 0u64;
         match chunk(&e, &id, &cfg, &t, &cancel, &run, &mut written).await {
             Ok(()) => e.debrid_chunk_done(&id, &t, written),
+            Err(ChunkErr::Resized) => {}
             Err(err) => {
                 e.debrid_chunk_back(&id, &t, written);
                 if matches!(err, ChunkErr::Stop) {
@@ -700,6 +949,45 @@ fn backoff(tries: u32) -> Duration {
     Duration::from_secs((1u64 << tries.min(5)).min(30))
 }
 
+#[derive(Debug, PartialEq)]
+enum Body {
+    /// Trae lo pedido, tras `skip` bytes de más (un servidor sin rangos manda el archivo desde el principio).
+    Good { skip: u64 },
+    /// Es otra cosa: otro trozo, o la página de error de un enlace que ya no vale.
+    Wrong,
+    /// El archivo no ocupa lo que decía el servicio.
+    OtherSize(u64),
+}
+
+/// Comprueba qué trae una respuesta correcta antes de escribirla. `len` es lo que ocupa el cuerpo.
+fn check_body(h: &reqwest::header::HeaderMap, partial: bool, len: Option<u64>, t: &ChunkTask, start: u64) -> Body {
+    let text = |name| h.get(name).and_then(|v: &reqwest::header::HeaderValue| v.to_str().ok()).unwrap_or("").trim().to_ascii_lowercase();
+    let page = text(reqwest::header::CONTENT_TYPE).starts_with("text/html");
+    if page && !t.name.to_ascii_lowercase().contains(".htm") {
+        return Body::Wrong;
+    }
+    if !partial {
+        return match len {
+            Some(n) if n != t.size => Body::OtherSize(n),
+            _ => Body::Good { skip: start },
+        };
+    }
+    // «bytes 0-99/1234», o «bytes 0-99/*» si no sabe el total.
+    let range = text(reqwest::header::CONTENT_RANGE);
+    let parsed = range.strip_prefix("bytes").and_then(|r| {
+        let (span, total) = r.trim().split_once('/')?;
+        let from: u64 = span.split_once('-')?.0.trim().parse().ok()?;
+        Some((from, total.trim().parse::<u64>().ok()))
+    });
+    match parsed {
+        Some((_, Some(total))) if total != t.size => Body::OtherSize(total),
+        Some((from, _)) if from == start => Body::Good { skip: 0 },
+        // Sin la cabecera, que al menos ocupe lo pedido.
+        None if len == Some(t.offset + t.len - start) => Body::Good { skip: 0 },
+        _ => Body::Wrong,
+    }
+}
+
 /// Baja un fragmento (reanudando dentro de él si se corta la conexión).
 async fn chunk(
     e: &Arc<Engine>,
@@ -710,13 +998,24 @@ async fn chunk(
     run: &Cancel,
     written: &mut u64,
 ) -> Result<(), ChunkErr> {
-    let file = match e.debrid_file(id, t.fi) {
-        Ok(Some(f)) => f,
-        Ok(None) => return Err(ChunkErr::Stop),
-        Err(err) => return Err(ChunkErr::Disk(err)),
-    };
-    if t.len == 0 {
-        return Ok(());
+    let Some(file) = e.debrid_file(id, t.fi) else { return Err(ChunkErr::Stop) };
+    let recheck = |msg: String| ChunkErr::Api(DebridError::new(ErrKind::Transient, msg).with_code(RECHECK));
+    if t.size == 0 {
+        // O está vacío, o el servicio no ha dicho cuánto ocupa.
+        let url = e.debrid_link(id, cfg, t, false).await.map_err(ChunkErr::Api)?;
+        let resp = tokio::time::timeout(READ_TIMEOUT, debrid::FILES.get(&url).send()).await;
+        return match resp {
+            Ok(Ok(r)) if r.status().is_success() => match r.content_length() {
+                Some(n) if n > 0 => {
+                    e.debrid_resize(id, t.fi, n);
+                    Err(ChunkErr::Resized)
+                }
+                // Un archivo vacío también hay que crearlo.
+                _ => e.debrid_write(id, t.fi, &file, Vec::new(), 0).await.map(|_| ()).map_err(ChunkErr::Disk),
+            },
+            Ok(Ok(r)) => Err(recheck(t!("dj.badLink", file = t.name, status = r.status().as_u16()))),
+            _ => Err(ChunkErr::Api(DebridError::new(ErrKind::Transient, t!("dj.noResponse", name = cfg.label(), file = t.name)).with_code("NET"))),
+        };
     }
     let mut tries = 0u32;
     let mut refresh = false;
@@ -744,8 +1043,8 @@ async fn chunk(
                 if tries > 6 {
                     return Err(ChunkErr::Api(DebridError::new(
                         ErrKind::Transient,
-                        t!("dj.fetchFailed", file = t.name, error = err.without_url()),
-                    )));
+                        t!("dj.fetchFailed", file = t.name, error = util::error_chain(&err.without_url())),
+                    ).with_code("NET")));
                 }
                 sleep_or_cancel(cancel, backoff(tries)).await;
                 continue;
@@ -753,33 +1052,35 @@ async fn chunk(
             Err(_) => {
                 tries += 1;
                 if tries > 6 {
-                    return Err(ChunkErr::Api(DebridError::new(ErrKind::Transient, t!("dj.noResponse", name = cfg.label(), file = t.name))));
+                    return Err(ChunkErr::Api(DebridError::new(ErrKind::Transient, t!("dj.noResponse", name = cfg.label(), file = t.name)).with_code("NET")));
                 }
                 continue;
             }
         };
         let status = resp.status().as_u16();
-        // Si el servidor no admite rangos (200), se descartan los bytes anteriores al fragmento.
         let skip = match status {
-            206 => 0,
-            200 => start,
+            200 | 206 => match check_body(resp.headers(), status == 206, resp.content_length(), t, start) {
+                Body::Good { skip } => skip,
+                Body::Wrong => {
+                    tries += 1;
+                    if tries > 4 {
+                        return Err(recheck(t!("dj.wrongData", file = t.name, name = cfg.label())));
+                    }
+                    refresh = true;
+                    sleep_or_cancel(cancel, backoff(tries)).await;
+                    continue;
+                }
+                Body::OtherSize(_) => return Err(recheck(t!("dj.sizeMismatch", file = t.name, name = cfg.label()))),
+            },
             401 | 403 | 404 | 410 => {
                 tries += 1;
                 if tries > 4 {
-                    return Err(ChunkErr::Api(DebridError::new(
-                        ErrKind::Transient,
-                        t!("dj.badLink", file = t.name, status = status),
-                    )));
+                    return Err(recheck(t!("dj.badLink", file = t.name, status = status)));
                 }
                 refresh = true;
                 continue;
             }
-            416 => {
-                return Err(ChunkErr::Api(DebridError::new(
-                    ErrKind::Fatal,
-                    t!("dj.sizeMismatch", file = t.name, name = cfg.label()),
-                )))
-            }
+            416 => return Err(recheck(t!("dj.sizeMismatch", file = t.name, name = cfg.label()))),
             429 | 500..=599 => {
                 tries += 1;
                 if tries > 6 {
@@ -791,18 +1092,16 @@ async fn chunk(
                 sleep_or_cancel(cancel, backoff(tries)).await;
                 continue;
             }
-            c => {
-                return Err(ChunkErr::Api(DebridError::new(ErrKind::Fatal, t!("dj.httpError", status = c, file = t.name))))
-            }
+            c => return Err(recheck(t!("dj.httpError", status = c, file = t.name))),
         };
-        match stream(e, id, resp, &file, start, end + 1 - start, skip, cancel, run, written).await {
+        match stream(e, id, t.fi, resp, &file, start, end + 1 - start, skip, cancel, run, written).await {
             Ok(()) => return Ok(()),
             Err(StreamErr::Stop) => return Err(ChunkErr::Stop),
             Err(StreamErr::Disk(err)) => return Err(ChunkErr::Disk(err)),
             Err(StreamErr::Net(msg)) => {
                 tries += 1;
                 if tries > 6 {
-                    return Err(ChunkErr::Api(DebridError::new(ErrKind::Transient, format!("{} ({})", msg, t.name))));
+                    return Err(ChunkErr::Api(DebridError::new(ErrKind::Transient, format!("{} ({})", msg, t.name)).with_code("NET")));
                 }
                 sleep_or_cancel(cancel, backoff(tries)).await;
             }
@@ -816,12 +1115,12 @@ enum StreamErr {
     Disk(std::io::Error),
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn stream(
     e: &Arc<Engine>,
     id: &str,
+    fi: u32,
     mut resp: reqwest::Response,
-    file: &Arc<File>,
+    file: &Arc<OutFile>,
     mut off: u64,
     want: u64,
     mut skip: u64,
@@ -839,7 +1138,7 @@ async fn stream(
         };
         let bytes = match next {
             Err(_) => return Err(StreamErr::Net(t!("dj.stalled"))),
-            Ok(Err(err)) => return Err(StreamErr::Net(t!("dj.interrupted", error = err.without_url()))),
+            Ok(Err(err)) => return Err(StreamErr::Net(t!("dj.interrupted", error = util::error_chain(&err.without_url())))),
             Ok(Ok(None)) => return Err(StreamErr::Net(t!("dj.closedEarly"))),
             Ok(Ok(Some(b))) => b,
         };
@@ -863,13 +1162,7 @@ async fn stream(
         if buf.len() >= FLUSH || remaining == 0 {
             let len = buf.len() as u64;
             let data = std::mem::take(&mut buf);
-            let f = file.clone();
-            let at = off;
-            let back = tokio::task::spawn_blocking(move || write_all_at(&f, &data, at).map(|_| data))
-                .await
-                .map_err(|_| StreamErr::Disk(std::io::Error::other(t!("dj.writeInterrupted"))))?
-                .map_err(StreamErr::Disk)?;
-            buf = back;
+            buf = e.debrid_write(id, fi, file, data, off).await.map_err(StreamErr::Disk)?;
             buf.clear();
             off += len;
             *written += len;
@@ -891,15 +1184,16 @@ impl Engine {
     pub fn debrid_schedule(self: &Arc<Self>) {
         let ids: Vec<String> = {
             let mut st = self.st.lock();
-            if st.paused {
-                return;
-            }
+            let paused = st.paused;
+            // Enviar va de uno en uno: de los que esperan para eso solo se pone en marcha el primero.
+            let mut sending: HashSet<String> = HashSet::new();
             st.jobs
                 .iter_mut()
-                .filter(|j| j.status.is_download() && !j.cancel.is())
+                .filter(|j| moves(paused, j))
                 .filter_map(|j| {
                     let d = j.debrid.as_mut()?;
-                    if d.running {
+                    let turn = d.phase != DebridPhase::Submit || d.resting || sending.insert(d.provider.clone());
+                    if d.running || !turn {
                         return None;
                     }
                     d.running = true;
@@ -911,6 +1205,44 @@ impl Engine {
             let e = self.clone();
             crate::rt::spawn(async move { drive(e, id).await });
         }
+    }
+
+    /// ¿Es el primero de la cola de los que esperan para enviar su NZB a este servicio?
+    fn debrid_first(&self, id: &str, provider: &str) -> bool {
+        let st = self.st.lock();
+        let waits = |j: &&Job| moves(st.paused, j) && j.debrid.as_ref().is_some_and(|d| d.phase == DebridPhase::Submit && !d.resting && d.provider == provider);
+        st.jobs.iter().find(waits).is_some_and(|j| j.id == id)
+    }
+
+    /// Espera el turno para enviar un NZB a un servicio. None si entretanto deja de tocarle: en pausa,
+    /// quitado de la cola u otro por delante.
+    async fn debrid_turn(&self, id: &str, cfg: &DebridConfig, s: &Snap) -> Option<Turn> {
+        let gate = self.debrid_gates.lock().entry(cfg.id.clone()).or_default().clone();
+        loop {
+            if s.cancel.is() || !self.debrid_first(id, &cfg.id) {
+                return None;
+            }
+            match gate.enter(&cfg.kind, &s.label) {
+                Ok(()) => return Some(Turn(gate)),
+                Err(Some((reason, left))) => {
+                    let notice = format!("{} {}", reason, t!("dj.retryIn", secs = left.as_secs().max(1)));
+                    self.debrid_mut(id, |_, d| {
+                        d.remote_state = t!("dj.willSend", name = s.label);
+                        d.notice = Some(notice);
+                    });
+                }
+                Err(None) => {}
+            }
+            sleep_or_cancel(&s.cancel, Duration::from_millis(500)).await;
+        }
+    }
+
+    /// Cada cuánto se pregunta por una descarga: con muchas a la vez, menos a menudo, para no pasarse de
+    /// las peticiones que admite el servicio.
+    fn debrid_every(&self, provider: &str) -> Duration {
+        let st = self.st.lock();
+        let n = st.jobs.iter().filter(|j| j.debrid.as_ref().is_some_and(|d| d.provider == provider && d.phase == DebridPhase::Remote)).count();
+        POLL * (n as u32).div_ceil(10).max(1)
     }
 
     /// Modifica el estado debrid de un trabajo. None si ya no existe.
@@ -927,7 +1259,7 @@ impl Engine {
         let mut st = self.st.lock();
         let paused = st.paused;
         let j = st.jobs.iter_mut().find(|j| j.id == id)?;
-        if paused || !j.status.is_download() || j.cancel.is() {
+        if !moves(paused, j) {
             return None;
         }
         if j.status == JobStatus::Queued {
@@ -941,20 +1273,20 @@ impl Engine {
             phase: d.phase,
             provider: d.provider.clone(),
             label: d.label.clone(),
-            remote_id: d.remote_id.clone(),
-            remote_hash: d.remote_hash.clone(),
+            remote: d.remote(&j.files),
             name: j.name.clone(),
             password: j.password.clone(),
             options: j.options.clone(),
             nzb_path: j.nzb_path.clone(),
             cancel: j.cancel.clone(),
+            done: j.done_bytes,
         })
     }
 
     /// ¿Debe seguir descargándose? (no pausado, no eliminado)
     fn debrid_active(&self, id: &str) -> bool {
         let st = self.st.lock();
-        !st.paused && st.jobs.iter().any(|j| j.id == id && j.debrid.is_some() && j.status.is_download() && !j.cancel.is())
+        st.jobs.iter().any(|j| j.id == id && j.debrid.is_some() && moves(st.paused, j))
     }
 
     fn debrid_done(&self, id: &str) -> bool {
@@ -962,37 +1294,69 @@ impl Engine {
         st.jobs.iter().any(|j| j.id == id && j.debrid.is_some() && j.download_done())
     }
 
-    fn debrid_ready(&self, id: &str, new_id: Option<String>, files: Vec<RemoteFile>, folder: String) {
+    /// El servicio ha terminado: estos son los archivos que hay que bajar. Lo que ya se hubiera bajado de
+    /// ellos (si se ha vuelto a enviar a mitad) sigue valiendo. Devuelve lo que sobra en la carpeta temporal.
+    fn debrid_ready(&self, id: &str, files: Vec<RemoteFile>, loose: bool) -> Vec<PathBuf> {
         let names = local_names(&files);
-        self.debrid_mut(id, |j, d| {
-            if let Some(i) = new_id {
-                d.remote_id = i;
-            }
-            d.remote_folder = folder;
+        let left = self.debrid_mut(id, |j, d| {
+            d.loose = loose;
             d.phase = DebridPhase::Fetch;
             d.remote_percent = 100.0;
             d.remote_speed = 0;
             d.remote_eta = 0;
+            d.limbo_since = None;
             d.notice = None;
             d.links.clear();
-            j.files = files.into_iter().zip(names).map(|(f, name)| job_file(name, f.size, f.id)).collect();
-        });
-        let mut st = self.st.lock();
-        if let Some(j) = st.jobs.iter_mut().find(|j| j.id == id) {
+            let mut old: HashMap<(String, u64), JobFile> = std::mem::take(&mut j.files).into_iter().map(|f| ((f.name.clone(), f.bytes), f)).collect();
+            j.files = files
+                .into_iter()
+                .zip(names)
+                .map(|(f, name)| match old.remove(&(name.clone(), f.size)) {
+                    Some(mut kept) => {
+                        kept.remote = Some(f.id);
+                        kept
+                    }
+                    None => job_file(name, f.size, f.id),
+                })
+                .collect();
             j.recount();
-        }
-        drop(st);
+            j.x.unsynced = (0..j.files.len()).filter(|&i| j.files[i].done_bytes > 0).collect();
+            old.into_values()
+                .filter(|f| f.handle.is_some() || f.done_bytes > 0)
+                .map(|f| {
+                    if let Some(h) = &f.handle {
+                        h.close();
+                    }
+                    local_path(&j.work_dir, &f.name)
+                })
+                .collect()
+        });
         self.dirty.store(true, Ordering::Relaxed);
+        left.unwrap_or_default()
+    }
+
+    /// Vuelve a trocear un archivo del que el servicio no había dicho el tamaño.
+    fn debrid_resize(&self, id: &str, fi: u32, size: u64) {
+        let mut st = self.st.lock();
+        let Some(j) = st.jobs.iter_mut().find(|j| j.id == id) else { return };
+        let Some(f) = j.files.get_mut(fi as usize).filter(|f| f.bytes == 0) else { return };
+        f.bytes = size;
+        f.handle = None;
+        f.segments = chunk_segments(size);
+        let n = f.segments.len() as u32;
+        // El único trozo que tenía sigue contando como pendiente.
+        f.remaining = n;
+        j.remaining += n - 1;
+        j.total_bytes += size;
+        j.fresh.extend((0..n).map(|i| (fi, i)));
     }
 
     fn debrid_take(&self, id: &str) -> Option<ChunkTask> {
         let mut guard = self.st.lock();
         let st = &mut *guard;
-        if st.paused {
-            return None;
-        }
+        let paused = st.paused;
         let j = st.jobs.iter_mut().find(|j| j.id == id)?;
-        if !j.status.is_download() || j.cancel.is() || j.debrid.as_ref()?.phase != DebridPhase::Fetch {
+        if !moves(paused, j) || j.debrid.as_ref()?.phase != DebridPhase::Fetch {
             return None;
         }
         loop {
@@ -1012,6 +1376,7 @@ impl Engine {
                 ci: si,
                 offset: si as u64 * CHUNK,
                 len: seg.bytes,
+                size: f.bytes,
                 remote,
                 name: f.name.clone(),
             });
@@ -1036,6 +1401,9 @@ impl Engine {
         seg.state = SegState::Done;
         let bytes = seg.bytes;
         j.seg_done(t.fi as usize, bytes);
+        if let Some(d) = &mut j.debrid {
+            d.rechecks = 0;
+        }
         drop(st);
         self.dirty.store(true, Ordering::Relaxed);
     }
@@ -1051,26 +1419,24 @@ impl Engine {
         }
     }
 
-    /// Archivo local abierto (y con su tamaño final reservado). None si el trabajo ya no existe.
-    fn debrid_file(&self, id: &str, fi: u32) -> std::io::Result<Option<Arc<File>>> {
+    /// Archivo local en el que escribir (se abre en la primera escritura). None si el trabajo ya no existe.
+    fn debrid_file(&self, id: &str, fi: u32) -> Option<Arc<OutFile>> {
         let mut st = self.st.lock();
-        let Some(j) = st.jobs.iter_mut().find(|j| j.id == id) else { return Ok(None) };
-        let work_dir = j.work_dir.clone();
-        let Some(f) = j.files.get_mut(fi as usize) else { return Ok(None) };
-        if let Some(h) = &f.handle {
-            return Ok(Some(h.clone()));
+        let j = st.jobs.iter_mut().find(|j| j.id == id)?;
+        let f = j.files.get_mut(fi as usize)?;
+        let path = local_path(&j.work_dir, &f.name);
+        Some(f.handle.get_or_insert_with(|| OutFile::new(path, None, f.bytes, f.done_bytes > 0)).clone())
+    }
+
+    /// Escribe en el disco sin bloquear las demás tareas. Devuelve el búfer.
+    async fn debrid_write(&self, id: &str, fi: u32, file: &Arc<OutFile>, data: Vec<u8>, at: u64) -> std::io::Result<Vec<u8>> {
+        let f = file.clone();
+        let back = tokio::task::spawn_blocking(move || f.write(&data, at).map(|_| data)).await;
+        // Lo que constaba como descargado de este archivo ya no estaba: hay que pedirlo otra vez.
+        if file.was_lost() {
+            self.file_lost(id, fi as usize);
         }
-        let path = local_path(&work_dir, &f.name);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&path)?;
-        if file.metadata().map(|m| m.len()).unwrap_or(0) != f.bytes {
-            file.set_len(f.bytes)?;
-        }
-        let h = Arc::new(file);
-        f.handle = Some(h.clone());
-        Ok(Some(h))
+        back.map_err(|_| std::io::Error::other(t!("dj.writeInterrupted")))?
     }
 
     /// Enlace de descarga de un archivo (se reutiliza mientras no caduque).
@@ -1100,31 +1466,21 @@ impl Engine {
         Ok(url)
     }
 
-    /// Todos los archivos están en el PC: se borra del servicio (si procede) y se post-procesa.
-    fn debrid_finish(self: &Arc<Self>, id: &str, cfg: &DebridConfig, s: &Snap) {
-        let delete = self.settings.read().debrid_delete_after;
-        let ok = self
-            .debrid_mut(id, |j, d| {
-                j.status = JobStatus::Verifying;
-                j.post = Some(PostInfo { stage: "waiting".into(), ..Default::default() });
-                d.remote_state = t!("dj.downloadedFrom", name = s.label);
-                d.notice = None;
-                for f in j.files.iter_mut() {
-                    f.handle = None;
-                }
-                (d.remote_id.clone(), d.remote_folder.clone())
-            });
-        let Some((rid, folder)) = ok else { return };
-        linfo!("{}", t!("log.dj.downloaded", name = s.name, provider = s.label));
-        if delete && !rid.is_empty() {
-            let cfg = cfg.clone();
-            let name = s.name.clone();
-            crate::rt::spawn(async move {
-                if let Err(err) = debrid::remove(&cfg, &rid, &folder).await {
-                    lwarn!("{}", t!("log.dj.removeFailed", name = name, provider = cfg.label(), error = err));
-                }
-            });
+    /// Todos los archivos están en el PC: se post-procesa. Del servicio se borra cuando esté entregado.
+    fn debrid_finish(self: &Arc<Self>, id: &str, s: &Snap) {
+        let ok = self.debrid_mut(id, |j, d| {
+            j.status = JobStatus::Verifying;
+            j.post = Some(PostInfo { stage: "waiting".into(), ..Default::default() });
+            d.remote_state = t!("dj.downloadedFrom", name = s.label);
+            d.notice = None;
+            for f in j.files.iter_mut() {
+                f.handle = None;
+            }
+        });
+        if ok.is_none() {
+            return;
         }
+        linfo!("{}", t!("log.dj.downloaded", name = s.name, provider = s.label));
         self.save_queue();
         self.start_pp(id.to_string());
     }
@@ -1133,7 +1489,11 @@ impl Engine {
         if crate::disk::is_full(&err) {
             return self.disk_full();
         }
-        let msg = t!("err.diskWrite", error = err);
+        self.debrid_hold(id, t!("err.diskWrite", error = err));
+    }
+
+    /// Deja el trabajo en pausa con un error que tiene que arreglar el usuario.
+    fn debrid_hold(&self, id: &str, msg: String) {
         lerror!("{}", msg);
         {
             let mut st = self.st.lock();
@@ -1144,21 +1504,84 @@ impl Engine {
                 }
             }
         }
+        self.dirty.store(true, Ordering::Relaxed);
         self.toast("error", msg);
     }
 
-    /// Borra del servicio la descarga de un trabajo que se ha quitado de la cola.
-    pub fn debrid_forget(&self, d: &DebridJob) {
-        if d.remote_id.is_empty() || !self.settings.read().debrid_delete_after {
-            return;
+    /// Quita del servicio la descarga de un trabajo que ya no está en la cola, si se ha elegido así.
+    pub fn debrid_forget(&self, job: &Job) {
+        let Some(d) = &job.debrid else { return };
+        let r = d.remote(&job.files);
+        if d.phase == DebridPhase::Submit && !r.folder.is_empty() && !self.settings.read().debrid_delete_after {
+            // No se llegó a enviar: la carpeta que se había creado está vacía.
+            return self.debrid_remove(&job.name, &d.provider, r);
         }
-        let Some(cfg) = self.settings.read().debrid.iter().find(|c| c.id == d.provider).cloned() else { return };
-        let (rid, folder) = (d.remote_id.clone(), d.remote_folder.clone());
+        self.debrid_discard(&job.name, &d.provider, r);
+    }
+
+    fn debrid_discard(&self, name: &str, provider: &str, r: Remote) {
+        if self.settings.read().debrid_delete_after && r != Remote::default() && !self.debrid_shared("", provider, &r) {
+            self.debrid_remove(name, provider, r);
+        }
+    }
+
+    fn debrid_remove(&self, name: &str, provider: &str, r: Remote) {
+        let Some(cfg) = self.settings.read().debrid.iter().find(|c| c.id == provider).cloned() else { return };
+        let name = name.to_string();
         crate::rt::spawn(async move {
-            if let Err(err) = debrid::remove(&cfg, &rid, &folder).await {
-                lwarn!("{}", t!("log.dj.removeRemoteFailed", provider = cfg.label(), error = err));
+            if let Err(err) = debrid::remove(&cfg, &r).await {
+                lwarn!("{}", t!("log.dj.removeFailed", name = name, provider = cfg.label(), error = err));
             }
         });
+    }
+
+    /// ¿Hay en la cola otro trabajo (que no sea `id`) con esta misma descarga? El mismo NZB añadido dos
+    /// veces es una sola descarga en el servicio.
+    fn debrid_shared(&self, id: &str, provider: &str, r: &Remote) -> bool {
+        let same = |a: &str, b: &str| !a.is_empty() && a == b;
+        self.st.lock().jobs.iter().any(|j| {
+            j.id != id && j.debrid.as_ref().is_some_and(|d| d.provider == provider && (same(&d.remote_id, &r.id) || same(&d.remote_hash, &r.hash)))
+        })
+    }
+
+    /// Otro método con el que seguir si el servicio de este trabajo no puede con él.
+    fn debrid_other(&self, id: &str) -> Option<Other> {
+        let s = self.settings.read().clone();
+        let st = self.st.lock();
+        let d = st.jobs.iter().find(|j| j.id == id)?.debrid.as_ref()?;
+        let next = || s.debrid.iter().find(|p| p.usable() && p.id != d.provider && !d.tried.contains(&p.id)).cloned();
+        match if d.auto { next() } else { None } {
+            Some(p) => Some(Other::Service(p)),
+            None if s.debrid_fallback_nntp && has_nntp(&s) => Some(Other::Nntp),
+            None => None,
+        }
+    }
+
+    /// ¿Se deja este servicio, que lleva `down` fallando? Sin otro método se le da mucho más tiempo, y sin
+    /// conexión, todo el que haga falta: si tampoco se llega al otro, no es culpa del servicio.
+    async fn debrid_gives_up(&self, id: &str, err: &DebridError, down: Duration) -> bool {
+        if down < PATIENCE {
+            return false;
+        }
+        match self.debrid_other(id) {
+            Some(o) if err.offline() => self.debrid_reachable(&o).await,
+            Some(_) => true,
+            None => !err.offline() && down >= LAST_RESORT,
+        }
+    }
+
+    async fn debrid_reachable(&self, other: &Other) -> bool {
+        let hosts: Vec<(String, u16)> = match other {
+            Other::Service(cfg) => return debrid::reachable(cfg).await,
+            Other::Nntp => self.settings.read().servers.iter().filter(|s| s.enabled).map(|s| (s.host.trim().to_string(), s.port)).collect(),
+        };
+        for (host, port) in hosts {
+            let conn = tokio::net::TcpStream::connect((host.as_str(), port));
+            if matches!(tokio::time::timeout(Duration::from_secs(10), conn).await, Ok(Ok(_))) {
+                return true;
+            }
+        }
+        false
     }
 
     /// Vacía la carpeta temporal antes de volver a empezar con otro método.
@@ -1176,42 +1599,22 @@ impl Engine {
 
     /// El servicio no puede con este NZB: se prueba el siguiente servicio, NNTP o se da por fallido.
     pub async fn debrid_failed(self: &Arc<Self>, id: &str, msg: String) {
-        enum Then {
-            Next(DebridConfig),
-            Nntp,
-            Fail,
-        }
-        let settings = self.settings.read().clone();
-        let found = self.debrid_mut(id, |_, d| {
+        let then = self.debrid_other(id);
+        let found = self.debrid_mut(id, |j, d| {
             if !d.tried.contains(&d.provider) {
                 d.tried.push(d.provider.clone());
             }
-            let next = if d.auto {
-                settings.debrid.iter().find(|p| p.usable() && !d.tried.contains(&p.id)).cloned()
-            } else {
-                None
-            };
-            let then = match next {
-                Some(p) => Then::Next(p),
-                None if settings.debrid_fallback_nntp && has_nntp(&settings) => Then::Nntp,
-                None => Then::Fail,
-            };
-            (then, d.label.clone(), d.provider.clone(), d.remote_id.clone(), d.remote_folder.clone(), d.tried.clone(), d.estimate)
+            (d.label.clone(), d.provider.clone(), d.remote(&j.files), d.tried.clone(), d.estimate, j.name.clone())
         });
-        let Some((then, label, provider, remote_id, folder, tried, estimate)) = found else { return };
-        let name = self.st.lock().jobs.iter().find(|j| j.id == id).map(|j| j.name.clone()).unwrap_or_default();
+        let Some((label, provider, remote, tried, estimate, name)) = found else { return };
         let msg = with_label(&msg, &label);
-        // Lo que quede en el servicio ya no sirve.
-        if !remote_id.is_empty() && settings.debrid_delete_after {
-            if let Some(cfg) = settings.debrid.iter().find(|c| c.id == provider).cloned() {
-                crate::rt::spawn(async move {
-                    let _ = debrid::remove(&cfg, &remote_id, &folder).await;
-                });
-            }
+        // Lo que quede en el servicio ya no sirve (si falla del todo, se quita al sacarlo de la cola).
+        if then.is_some() && self.settings.read().debrid_delete_after && remote != Remote::default() && !self.debrid_shared(id, &provider, &remote) {
+            self.debrid_remove(&name, &provider, remote);
         }
         match then {
-            Then::Fail => self.fail_job(id, msg, "download", false),
-            Then::Next(p) => {
+            None => self.fail_job(id, Failure::new("download", msg)),
+            Some(Other::Service(p)) => {
                 lwarn!("{}", t!("log.dj.tryNext", name = name, error = msg.trim_end_matches('.'), provider = p.label()));
                 self.debrid_clear_work(id).await;
                 let notice = format!("{}. {}", msg.trim_end_matches('.'), t!("dj.tryingNext", name = p.label()));
@@ -1230,7 +1633,7 @@ impl Engine {
                 }
                 self.save_queue();
             }
-            Then::Nntp => {
+            Some(Other::Nntp) => {
                 lwarn!("{}", t!("log.dj.fallbackNntp", name = name, error = msg.trim_end_matches('.')));
                 self.debrid_to_nntp(id, msg).await
             }
@@ -1248,7 +1651,7 @@ impl Engine {
         let nzb = match parsed {
             Ok(n) => n,
             Err(err) => {
-                self.fail_job(id, format!("{} {}", msg, t!("dj.nntpAlsoFailed", error = err)), "download", false);
+                self.fail_job(id, Failure::new("download", format!("{} {}", msg, t!("dj.nntpAlsoFailed", error = err))));
                 return;
             }
         };
@@ -1324,6 +1727,7 @@ mod tests {
         s.servers[0].name = "Principal".into();
         assert_eq!(crate::engine::pinned_server(&s, Some("nntp:s1")), Some(("s1".into(), "Principal".into())));
         assert_eq!(crate::engine::pinned_server(&s, Some("nntp:otro")), None);
+        assert_eq!(crate::engine::pinned_server(&s, Some("s1")).map(|x| x.0).as_deref(), Some("s1"));
         assert_eq!(crate::engine::pinned_server(&s, Some("nntp")), None);
         s.servers[0].enabled = false;
         assert_eq!(crate::engine::pinned_server(&s, Some("nntp:s1")), None);
@@ -1333,6 +1737,63 @@ mod tests {
         assert_eq!(resolve(&s, Some("tb")).map(|(c, _)| c.id), Some("pm".into()));
         s.debrid[1].api_key.clear();
         assert!(resolve(&s, None).is_none());
+    }
+
+    #[test]
+    fn only_what_was_asked_for_is_written() {
+        use reqwest::header::{HeaderMap, HeaderValue, CONTENT_RANGE, CONTENT_TYPE};
+        let t = ChunkTask { fi: 0, ci: 1, offset: 100, len: 50, size: 1000, remote: String::new(), name: "a.mkv".into() };
+        let range = |v: &'static str| {
+            let mut h = HeaderMap::new();
+            h.insert(CONTENT_RANGE, HeaderValue::from_static(v));
+            h
+        };
+        assert_eq!(check_body(&range("bytes 100-149/1000"), true, Some(50), &t, 100), Body::Good { skip: 0 });
+        assert_eq!(check_body(&range("bytes 100-149/*"), true, Some(50), &t, 100), Body::Good { skip: 0 });
+        assert_eq!(check_body(&range("bytes 0-49/1000"), true, Some(50), &t, 100), Body::Wrong);
+        assert_eq!(check_body(&range("bytes 100-149/900"), true, Some(50), &t, 100), Body::OtherSize(900));
+        // Sin la cabecera solo se fía si ocupa lo pedido.
+        assert_eq!(check_body(&HeaderMap::new(), true, Some(50), &t, 100), Body::Good { skip: 0 });
+        assert_eq!(check_body(&HeaderMap::new(), true, Some(1000), &t, 100), Body::Wrong);
+        // Un servidor sin rangos manda el archivo entero.
+        assert_eq!(check_body(&HeaderMap::new(), false, Some(1000), &t, 100), Body::Good { skip: 100 });
+        assert_eq!(check_body(&HeaderMap::new(), false, Some(312), &t, 100), Body::OtherSize(312));
+        let mut page = HeaderMap::new();
+        page.insert(CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"));
+        assert_eq!(check_body(&page, false, Some(1000), &t, 100), Body::Wrong);
+    }
+
+    #[test]
+    fn everyone_waits_when_the_service_asks_for_it() {
+        let g = Gate::default();
+        assert_eq!(g.enter("torbox", "TorBox"), Ok(()));
+        // Va uno a la vez.
+        assert_eq!(g.enter("torbox", "TorBox"), Err(None));
+        g.0.lock().busy = false;
+        let busy = DebridError { after: Some(Duration::from_secs(90)), ..DebridError::new(ErrKind::Busy, "espera") };
+        g.sent(&Err(busy.clone()));
+        let Err(Some((why, left))) = g.enter("torbox", "TorBox") else { panic!("debería esperar") };
+        assert_eq!(why, "espera");
+        assert!(left.as_secs() >= 88 && left.as_secs() <= 90, "{left:?}");
+        // Si no dice cuánto, cada vez más.
+        for want in [120, 240, 480, 900, 900] {
+            g.sent(&Err(DebridError::new(ErrKind::Busy, "espera")));
+            let left = g.0.lock().until.unwrap() - Instant::now();
+            assert!(left.as_secs() + 2 >= want && left.as_secs() <= want, "{left:?} {want}");
+        }
+        g.sent(&Ok(Submitted::default()));
+        g.0.lock().until = None;
+        assert_eq!(g.enter("torbox", "TorBox"), Ok(()));
+        g.0.lock().busy = false;
+        // Sin conexión no cuenta como envío, y a los 60 en una hora TorBox deja de aceptar.
+        let n = g.0.lock().sent.len();
+        g.sent(&Err(DebridError::new(ErrKind::Transient, "sin red").with_code("NET")));
+        assert_eq!(g.0.lock().sent.len(), n);
+        while g.0.lock().sent.len() < 55 {
+            g.sent(&Ok(Submitted::default()));
+        }
+        assert!(matches!(g.enter("torbox", "TorBox"), Err(Some(_))));
+        assert_eq!(g.enter("premiumize", "Premiumize"), Ok(()));
     }
 
     #[test]

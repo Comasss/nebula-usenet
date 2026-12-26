@@ -119,6 +119,8 @@ class MockDebrid:
     def __init__(self, src, key, secs, kbps, fail):
         self.src, self.key, self.secs, self.kbps, self.fail = src, key, secs, kbps, fail
         self.items = {}
+        # Carpetas creadas con folder/create en Premiumize: id -> transferencia que se ha mandado a ella.
+        self.folders = {}
         self.ids = itertools.count(1)
         self.lock = threading.Lock()
         self.files = []
@@ -283,13 +285,15 @@ async def main():
                 print(f"[TorBox] NZB recibido: {name} (id {it['id']}, post_processing={fields.get('post_processing', (None, b''))[1].decode()})")
                 return self._tb({"usenetdownload_id": it["id"], "hash": it["hash"], "auth_id": "mock"},
                                 detail="Found cached usenet download." if cached else "Usenet download added.")
-            if ep == "usenet/mylist":
+            if ep in ("usenet/mylist", "usenet/myitem"):
                 if "id" in q:
                     it = debrid.items.get(int(q["id"]))
                     if not it:
                         return self._tb(error="ITEM_NOT_FOUND", detail="Download not found.", status=404)
                     return self._tb(self._tb_item(it))
                 return self._tb([self._tb_item(it) for it in debrid.items.values()])
+            if ep == "queued/getqueued":
+                return self._tb([])
             if ep == "usenet/requestdl":
                 it = debrid.items.get(int(q.get("usenet_id", "0")))
                 f = debrid.file(int(q.get("file_id", "-1")))
@@ -331,7 +335,7 @@ async def main():
             ep = path.split("/premiumize/api/", 1)[-1].strip("/")
             if q.get("apikey") != debrid.key:
                 return self._pm(error="Not logged in.")
-            form = {k: v[0] for k, v in parse_qs(body.decode(errors="replace")).items()} if method == "POST" and not ep.endswith("create") else {}
+            form = {k: v[0] for k, v in parse_qs(body.decode(errors="replace")).items()} if method == "POST" and ep != "transfer/create" else {}
             if ep == "account/info":
                 return self._pm({"customer_id": 1, "premium_until": int(time.time()) + 30 * 86400, "limit_used": 0.1, "space_used": 0})
             if ep == "transfer/create":
@@ -340,8 +344,16 @@ async def main():
                 if b"<nzb" not in nzb[:4096].lower():
                     return self._pm(error="Invalid file.")
                 it, _ = debrid.add((fname or "descarga.nzb").removesuffix(".nzb"), nzb)
-                print(f"[Premiumize] NZB recibido: {fname} (id {it['id']})")
+                folder = fields.get("folder_id", (None, b""))[1].decode()
+                if folder:
+                    debrid.folders[folder] = it["id"]
+                print(f"[Premiumize] NZB recibido: {fname} (id {it['id']}, carpeta {folder or 'la de siempre'})")
                 return self._pm({"id": f"t{it['id']}", "name": fname, "type": "nzb"})
+            if ep == "folder/create":
+                fid = f"own{next(debrid.ids)}"
+                debrid.folders[fid] = None
+                print(f"[Premiumize] carpeta creada: {form.get('name')} ({fid})")
+                return self._pm({"id": fid})
             if ep == "transfer/list":
                 transfers = []
                 for it in debrid.items.values():
@@ -355,7 +367,12 @@ async def main():
                 return self._pm({"transfers": transfers})
             if ep == "folder/list":
                 fid = q.get("id", "")
-                tid, _, prefix = fid[2:].partition("-")
+                if fid in debrid.folders:
+                    tid, prefix = str(debrid.folders[fid]), ""
+                    if not debrid.folders[fid]:
+                        return self._pm({"content": [], "name": "carpeta"})
+                else:
+                    tid, _, prefix = fid[2:].partition("-")
                 return self._pm({"content": self._pm_content(tid, prefix), "name": "carpeta"})
             if ep == "item/details":
                 _, tid, idx = q.get("id", "i-0-0").split("-", 2)
@@ -366,6 +383,7 @@ async def main():
                                  "link": f"{http_base}/premiumize/dl/{tid}/{idx}/{quote(os.path.basename(f[0]))}"})
             if ep in ("folder/delete", "item/delete", "transfer/delete"):
                 print(f"[Premiumize] {ep} {form.get('id')}")
+                debrid.folders.pop(form.get("id"), None)
                 if ep == "transfer/delete":
                     debrid.items.pop(int(form.get("id", "t0")[1:] or 0), None)
                 return self._pm({})

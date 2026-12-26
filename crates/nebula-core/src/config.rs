@@ -72,6 +72,8 @@ pub struct ServerConfig {
     pub pipelining: u32,
     /// 0 = máxima prioridad (principal). Los números mayores son servidores de respaldo.
     pub priority: u32,
+    /// Prescindible: si se cae, no se le espera para dar por perdido lo que no tengan los demás.
+    pub optional: bool,
     pub enabled: bool,
     /// Días de retención del servidor (0 = desconocido/ilimitado).
     pub retention_days: u32,
@@ -98,6 +100,7 @@ impl Default for ServerConfig {
             connections: 10,
             pipelining: 2,
             priority: 0,
+            optional: false,
             enabled: true,
             retention_days: 0,
             quota_gb: 0.0,
@@ -234,8 +237,10 @@ impl DebridConfig {
 pub struct RssFeed {
     pub id: String,
     pub name: String,
-    /// URL de un feed suelto (vacía en los de indexador).
+    /// URL de un feed suelto (vacía en los de indexador). Suele llevar la API key.
     pub url: String,
+    /// URL cifrada (solo en disco).
+    pub url_enc: String,
     /// Id del indexador si es su feed de novedades.
     pub indexer: String,
     /// Minutos entre consultas (mínimo 5).
@@ -249,6 +254,7 @@ impl Default for RssFeed {
             id: crate::util::new_id(),
             name: String::new(),
             url: String::new(),
+            url_enc: String::new(),
             indexer: String::new(),
             interval_min: crate::rss::DEFAULT_INTERVAL,
             enabled: true,
@@ -423,6 +429,8 @@ pub struct Settings {
     pub close_to_tray: bool,
     pub start_minimized: bool,
     pub start_with_windows: bool,
+    /// En el escritorio, no dejar que el equipo se suspenda solo mientras descarga.
+    pub keep_awake: bool,
     pub associate_nzb: bool,
     /// Ruta de par2 y de 7-Zip. Vacía = automática (la que trae Nebula o la del sistema).
     pub par2_path: String,
@@ -471,6 +479,10 @@ pub struct Settings {
     pub direct_unpack: bool,
     /// Contraseñas que se prueban si la del trabajo no abre el archivo.
     pub extra_passwords: Vec<String>,
+    /// Las mismas, cifradas (solo en disco).
+    pub extra_passwords_enc: String,
+    /// Versión que guardó estos ajustes (vacía hasta la 1.13.2).
+    pub saved_by: String,
     /// Extensiones no deseadas (sin punto) y qué hacer con ellas: "off", "warn", "skip" o "fail".
     pub unwanted_extensions: Vec<String>,
     pub unwanted_action: String,
@@ -522,6 +534,7 @@ impl Default for Settings {
             notify_complete: true,
             notify_failed: true,
             minimize_to_tray: false,
+            keep_awake: true,
             close_to_tray: true,
             start_minimized: false,
             start_with_windows: false,
@@ -556,6 +569,8 @@ impl Default for Settings {
             deobfuscate: true,
             direct_unpack: false,
             extra_passwords: Vec::new(),
+            extra_passwords_enc: String::new(),
+            saved_by: String::new(),
             unwanted_extensions: default_unwanted(),
             unwanted_action: "warn".into(),
             duplicate_action: "warn".into(),
@@ -597,6 +612,9 @@ fn hide(plain: &mut String, enc: &mut String) -> Result<(), String> {
     Ok(())
 }
 
+/// El límite de velocidad más alto que se guarda, 1 TB/s: más es como no tenerlo.
+pub const MAX_SPEED_KBPS: u64 = 1 << 30;
+
 impl Settings {
     /// Lee config.json (y lo recupera de su copia si está dañado). Si no se puede leer no se toca:
     /// quien llama decide si se para o lo aparta y empieza de cero.
@@ -632,6 +650,7 @@ impl Settings {
         v.extend(self.servers.iter_mut().map(|x| (&mut x.password, &mut x.password_enc)));
         v.extend(self.indexers.iter_mut().map(|x| (&mut x.api_key, &mut x.api_key_enc)));
         v.extend(self.debrid.iter_mut().map(|x| (&mut x.api_key, &mut x.api_key_enc)));
+        v.extend(self.rss_feeds.iter_mut().map(|x| (&mut x.url, &mut x.url_enc)));
         for a in &mut self.finish_actions {
             v.push((&mut a.url, &mut a.url_enc));
             v.push((&mut a.token, &mut a.token_enc));
@@ -640,7 +659,14 @@ impl Settings {
     }
 
     fn revealed(mut self) -> Self {
-        let locked = self.secrets().into_iter().map(|(plain, enc)| reveal(plain, enc)).filter(|ok| !ok).count();
+        let mut locked = self.secrets().into_iter().map(|(plain, enc)| reveal(plain, enc)).filter(|ok| !ok).count();
+        // Las contraseñas de reserva van cifradas todas juntas.
+        let mut list = String::new();
+        if !reveal(&mut list, &mut self.extra_passwords_enc) {
+            locked += 1;
+        } else if let Ok(v) = serde_json::from_str(&list) {
+            self.extra_passwords = v;
+        }
         if locked > 0 {
             crate::lwarn!("{}", t!("log.secretsLocked", n = locked));
         }
@@ -656,8 +682,14 @@ impl Settings {
         for (plain, enc) in disk.secrets() {
             hide(plain, enc)?;
         }
+        if !disk.extra_passwords.is_empty() {
+            let mut list = serde_json::to_string(&disk.extra_passwords).map_err(|e| e.to_string())?;
+            hide(&mut list, &mut disk.extra_passwords_enc)?;
+            disk.extra_passwords.clear();
+        }
+        disk.saved_by = env!("CARGO_PKG_VERSION").into();
         let json = serde_json::to_string_pretty(&disk).map_err(|e| e.to_string())?;
-        store::write_backed(&paths.config_file(), json.as_bytes(), false)
+        store::write_backed(&paths.config_file(), json.as_bytes())
     }
 }
 
@@ -684,10 +716,17 @@ mod tests {
         let mut s = Settings { api_key: "clave".into(), ..Default::default() };
         s.servers.push(ServerConfig { id: "a".into(), password: "secreta".into(), ..Default::default() });
         s.servers.push(ServerConfig { id: "b".into(), password: "otra".into(), ..Default::default() });
+        s.rss_feeds.push(RssFeed { id: "f".into(), url: "https://indexador/rss?apikey=milagro".into(), ..Default::default() });
+        s.extra_passwords = vec!["reserva1".into(), "reserva2".into()];
         s.save(&paths).unwrap();
-        // En disco no hay nada en claro.
+        // En disco no hay nada en claro, y solo lo puede leer su dueño.
         let raw = std::fs::read_to_string(paths.config_file()).unwrap();
-        assert!(!raw.contains("secreta") && !raw.contains("\"clave\""));
+        assert!(!["secreta", "\"clave\"", "milagro", "reserva"].iter().any(|x| raw.contains(x)), "{raw}");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(paths.config_file()).unwrap().permissions().mode() & 0o777, 0o600);
+        }
 
         // Una contraseña cifrada con una clave que ya no está (otro equipo, llavero bloqueado).
         let mut disk: serde_json::Value = serde_json::from_str(&raw).unwrap();
@@ -700,6 +739,8 @@ mod tests {
         let Stored::Ok(mut s) = Settings::load(&paths) else { panic!("no se lee") };
         assert_eq!((s.servers[0].password.as_str(), s.servers[1].password.as_str(), s.api_key.as_str()), ("", "otra", "clave"));
         assert!(s.servers[1].password_enc.is_empty() && s.api_key_enc.is_empty());
+        assert_eq!((s.rss_feeds[0].url.as_str(), s.extra_passwords.len()), ("https://indexador/rss?apikey=milagro", 2));
+        assert_eq!(s.saved_by, env!("CARGO_PKG_VERSION"));
         // Guardar otra cosa no la pierde; escribirla de nuevo la sustituye.
         s.history_limit = 7;
         s.save(&paths).unwrap();

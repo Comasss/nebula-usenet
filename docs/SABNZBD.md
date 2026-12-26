@@ -6,7 +6,7 @@ It runs on the same server, port and API key as the [Newznab API](API.md): reque
 
 ## Setting it up
 
-1. In Nebula, open **Settings → Apps and devices → API**, turn on **Enable API** and, if Sonarr/Radarr run on another computer, a NAS or in Docker, **Allow connections from the local network**.
+1. In Nebula, open **Settings → Apps and devices → API**, turn on **Enable API** and, if Sonarr/Radarr run on another computer, a NAS or in Docker, **Allow connections from the local network**. In nebula-server it's already on, at port `5080`.
 2. In **Settings → Downloads → Categories**, create the categories the programs will use (`tv` for Sonarr, `movies` for Radarr…). Like in SABnzbd, a category Nebula doesn't know goes to Default, and Sonarr's **Test** warns about it.
 3. In Sonarr or Radarr: **Settings → Download Clients → + → SABnzbd**
 
@@ -33,13 +33,13 @@ Every call except `version` and `auth` needs `apikey=` (or `nzbkey=`, which take
 | `get_config` | `section` (optional) | `config.misc` (`complete_dir`, `download_dir`, `version`, `pre_check`, sorting off, history retention…) and `config.categories` (`name`, `order`, `dir`, `pp`, `script`, `priority`, `newzbin`). |
 | `get_cats` | — | `{"categories": ["*", "tv", "movies"]}` |
 | `get_scripts` | — | `{"scripts": ["None"]}` |
-| `addfile` | multipart file in the field `name` or `nzbfile`; `cat`, `priority`, `pp`, `nzbname` | `{"status": true, "nzo_ids": ["SABnzbd_nzo_…"]}` |
-| `addurl` | `name` = URL of the `.nzb`; `cat`, `priority`, `pp`, `nzbname` | same as `addfile` (Nebula fetches the NZB before answering) |
+| `addfile` | multipart file in the field `name` or `nzbfile`; `cat`, `priority`, `pp`, `nzbname`, `password` | `{"status": true, "nzo_ids": ["SABnzbd_nzo_…"]}` |
+| `addurl` | `name` = URL of the `.nzb`; `cat`, `priority`, `pp`, `nzbname`, `password` | same as `addfile` (Nebula fetches the NZB before answering) |
 | `queue` | `start`, `limit`, `category`/`cat`, `search`, `nzo_ids` | `queue` with `paused`, `status`, `kbpersec`, `speedlimit`, `speedlimit_abs`, `mb`, `mbleft`, `timeleft`, `noofslots`, `diskspace1` and `slots` (`index`, `nzo_id`, `filename`, `cat`, `status`, `priority`, `mb`, `mbleft`, `size`, `sizeleft`, `percentage`, `timeleft`, `missing`…) |
 | `queue&name=delete` | `value` = ids separated by commas or `all`; `del_files` | `{"status": true, "nzo_ids": [...]}` |
 | `queue&name=pause` / `resume` | `value` = ids (without `value`: the whole queue) | `{"status": true, ...}` |
 | `queue&name=priority` | `value` = id, `value2` = priority | `{"position": n}` |
-| `queue&name=change_cat`, `change_cat` | `value` = id, `value2` = category | `{"status": true}` |
+| `queue&name=change_cat`, `change_cat` | `value` = ids, `value2` = category | `{"status": true}` |
 | `pause` / `resume` | — | pauses or resumes the whole queue |
 | `config&name=speedlimit` | `value` | `{"status": true}` (see the differences below) |
 | `history` | `start`, `limit`, `category`/`cat`, `failed_only`, `search`, `nzo_ids` | `history` with `noofslots`, `total_size`, `ppslots` and `slots` (`nzo_id`, `name`, `nzb_name`, `category`, `status`, `fail_message`, `storage`, `path`, `bytes`, `size`, `download_time`, `completed`, `retry`…) |
@@ -83,8 +83,14 @@ Like SABnzbd, a download leaves the queue when its post-processing starts and sh
 | Repairing | history | `Repairing` |
 | Extracting | history | `Extracting` |
 | Moving | history | `Moving` |
-| Completed | history | `Completed`; `storage` is the final folder (with the job's subfolder if **Create subfolder** is on) |
+| Completed | history | `Completed`; `storage` is where it ended up |
 | Failed | history | `Failed`; `fail_message` is Nebula's error, `storage` the temporary folder |
+
+`storage` is always something that belongs only to that download, because Sonarr and Radarr delete it when they import. Downloads that arrive through this API always get their own subfolder, even if **Create a subfolder for each download** is off. For the others without a subfolder, `storage` is the file itself, never the shared folder.
+
+A download with missing or damaged articles that couldn't be repaired is `Failed`, so Sonarr looks for another release. If it failed because the disk is full, the message is the one Sonarr recognizes: it warns you instead of blaming the release.
+
+Deleting something from the history while it's being extracted cancels it.
 
 The whole queue reports `Paused` when it's paused, `Downloading` when something is downloading and `Idle` otherwise.
 

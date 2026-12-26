@@ -4,8 +4,8 @@
   // Ventana pequeña y siempre encima con la cuenta atrás antes de apagar, suspender o hibernar.
   // La abre el motor cuando la cola se queda vacía; al terminar o cancelar, la cierra él mismo.
   import { invoke, listen } from '../lib/transport.js';
-    import { onMount } from 'svelte';
-  import { t, i18n } from '../lib/i18n.svelte.js';
+  import { onMount } from 'svelte';
+  import { t, useLanguage } from '../lib/i18n.svelte.js';
   import Icon from './Icon.svelte';
 
   let cd = $state(null);
@@ -15,7 +15,7 @@
     const offs = [];
     invoke('get_settings')
       .then((s) => {
-        if (s.language) i18n.lang = s.language;
+        useLanguage(s.language).catch(console.error);
         document.documentElement.dataset.accent = s.accent || 'nebula';
       })
       .catch(() => {});
@@ -47,7 +47,7 @@
   </div>
   <div class="body" data-tauri-drag-region>
     <div class="title" data-tauri-drag-region><Icon name={cd?.mode === 'shutdown' || !cd ? 'power' : 'moon'} size={16} /> {t(`finish.countdown.${cd?.mode ?? 'shutdown'}`)}</div>
-    <div class="sub" data-tauri-drag-region>{cd?.test ? t('finish.countdown.test') : t('finish.countdown.sub', { secs: cd?.remaining ?? 60 })}</div>
+    <div class="sub" data-tauri-drag-region>{cd?.test ? t('finish.countdown.test') : cd?.waiting ? t('finish.countdown.waiting') : t('finish.countdown.sub', { secs: cd?.remaining ?? 60 })}</div>
     <button class="btn primary" onclick={() => invoke('power_cancel')}><Icon name="x" size={15} /> {t('common.cancel')}</button>
   </div>
 </div>

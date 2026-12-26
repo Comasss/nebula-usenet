@@ -1,0 +1,11 @@
+# Las acciones de la CI van fijadas por commit (workflows/): Dependabot propone las versiones nuevas, todas en un
+# mismo PR al mes. Las de Rust y npm no se piden aquí: de sus fallos de seguridad avisa workflows/audit.yml.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      acciones:
+        patterns: ["*"]

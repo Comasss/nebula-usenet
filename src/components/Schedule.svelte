@@ -9,6 +9,7 @@
   import Switch from './Switch.svelte';
   import Select from './Select.svelte';
   import { ui, saveSettings, d } from '../lib/state.svelte.js';
+  import { newId } from '../lib/id.js';
 
   const rules = $derived(ui.settings?.schedule ?? []);
   // 2024-01-01 fue lunes: el motor numera los días de 1 (lunes) a 7 (domingo).
@@ -35,9 +36,10 @@
     const days = rules[i].days ?? [];
     update(i, { days: days.includes(n) ? days.filter((x) => x !== n) : [...days, n].sort() });
   }
+  // Apagada: que no haga nada hasta que se haya puesto a gusto.
   function add() {
-    const id = Math.random().toString(16).slice(2, 10);
-    save([...rules, { id, enabled: true, days: [], time: '01:00', action: 'pause', value: 0 }]);
+    const id = newId().slice(0, 8);
+    save([...rules, { id, enabled: false, days: [], time: '01:00', action: 'pause', value: 0 }]);
   }
   const mbs = (kbps) => (kbps ? +(kbps / 1024).toFixed(1) : 0);
 </script>
@@ -87,7 +89,7 @@
   .speed { display: inline-flex; align-items: center; gap: 6px; }
   .speed .input { width: 74px; }
   .unit { font-size: 12px; color: var(--muted); }
-  .del { margin-left: auto; }
+  .del { margin-inline-start: auto; }
   .empty { padding: 14px 18px; color: var(--muted); font-size: 13px; border-bottom: 1px solid var(--border); }
   .foot { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 12px 18px 8px; }
   .hint { font-size: 12px; color: var(--muted); }

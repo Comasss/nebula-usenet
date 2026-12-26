@@ -19,7 +19,12 @@ docker run -d --name nebula \
   ghcr.io/comasss/nebula:latest
 ```
 
-Open `http://<server>:5080`, create your user and add your Usenet servers. Downloads go to `/downloads` (that is, `/path/to/downloads` on the host).
+Then:
+
+1. `docker logs nebula` shows a link like `http://localhost:5080/#setup=K7QMZ-4XTRP`. Open it with your server's address instead of `localhost` and create your user. The code is there so that nobody else on the network can do it before you; `docker exec nebula nebula-server setup-code` prints it again.
+2. Add your Usenet servers in the wizard. Downloads go to `/downloads` (that is, `/path/to/downloads` on the host).
+
+To use it from outside your home, put it [behind a reverse proxy with HTTPS](HTTPS.md).
 
 ## With Sonarr and Radarr (Compose)
 
@@ -34,7 +39,7 @@ docker compose up -d
 
 Then:
 
-1. In Nebula (`http://<server>:5080`): **Settings → Apps and devices → API**, turn on **Enable API** and copy the key. In **Settings → Downloads → Categories**, create `tv` and `movies`.
+1. In Nebula (`http://<server>:5080`): copy the key in **Settings → Apps and devices → API**. In **Settings → Downloads → Categories**, create `tv` and `movies`.
 2. In Sonarr (`:8989`) and Radarr (`:7878`): **Settings → Download Clients → + → SABnzbd** with host `nebula` (the service name; or the server's IP), port `5080`, the API key and the category (`tv` or `movies`). Press **Test** and **Save**.
 
 More about the SABnzbd API in [SABNZBD.md](SABNZBD.md).
@@ -47,7 +52,8 @@ More about the SABnzbd API in [SABNZBD.md](SABNZBD.md).
 | `UMASK` | `022` | Permissions of what Nebula creates. `002` lets the group write too (handy if Sonarr runs as another user in the same group). |
 | `TZ` | `Etc/UTC` | Time zone (`Europe/Madrid`, `America/New_York`…). The [scheduler](DOWNLOADING.md#scheduler) and the [quota](DOWNLOADING.md#download-quota-per-server) resets use it. |
 | `NEBULA_PORT` | `5080` | Port inside the container. Usually you change only the host side of `-p`. |
-| `NEBULA_DOWNLOAD_DIR` | `/downloads` | Default download folder, used until you choose another one in **Settings → Downloads → Folders**. |
+| `NEBULA_DOWNLOAD_DIR` | `/downloads` | Default download folder. It only counts on the first start; after that, change it in **Settings → Downloads → Folders**. |
+| `NEBULA_FRAME_ANCESTORS` | `'self'` | Other sites that may show Nebula inside a frame, for [dashboards](HTTPS.md#inside-a-dashboard). |
 
 | Volume | What it holds |
 |---|---|
@@ -55,6 +61,18 @@ More about the SABnzbd API in [SABNZBD.md](SABNZBD.md).
 | `/downloads` | Downloads. On first start only the folder itself is given to `PUID:PGID`, never its contents. |
 
 On start, `/config` is given to `PUID:PGID` if it belongs to someone else. Nebula then drops root and runs as that user. Running the container with `--user` also works; then `PUID`/`PGID` are ignored and the folders must already be writable by that user.
+
+## Remote control from the phone
+
+The easiest way is to open Nebula's address in the phone's browser. To use the [Android app](REMOTE.md) instead, publish its port as well and turn on **Settings → Apps and devices → Remote control**:
+
+```bash
+-p 5078:5078/tcp -p 5078:5078/udp
+```
+
+The phone finds computers by asking the whole network, and that doesn't get into a container: type the server's address in **Control a PC → Add by hand** (`192.168.1.20:5078`). With `--network host` it finds it by itself.
+
+For the same reason, Nebula in Docker doesn't offer the QR code to [receive settings](SETTINGS-QR.md) from a phone: on the phone, copy the code and paste it here.
 
 ## The command line
 
@@ -77,7 +95,7 @@ docker compose pull nebula && docker compose up -d nebula
 # or: docker pull ghcr.io/comasss/nebula:latest, then recreate the container
 ```
 
-Your settings, queue and history stay in `/config`. To stay on a version, use its tag (`:v1.10.1`) instead of `latest`.
+Your settings, queue and history stay in `/config`. To stay on a version, use its tag (`:v1.13.3`) instead of `latest`. More in [UPDATING.md](UPDATING.md).
 
 ## Unraid
 
@@ -94,6 +112,8 @@ Your settings, queue and history stay in `/config`. To stay on a version, use it
 | Path | container `/downloads` → host `/mnt/user/downloads` (the same share Sonarr and Radarr see as `/downloads`) |
 | Variable | `PUID` = `99`, `PGID` = `100` (Unraid's `nobody:users`), `UMASK` = `002`, `TZ` = your time zone |
 
+The link to create your user is in the container's **Logs** (click its icon in the Docker tab). Open it with the server's address instead of `localhost`.
+
 ## Synology (DSM 7, Container Manager)
 
 1. In **File Station**, create `docker/nebula` and a downloads folder (for example `downloads` in a shared folder).
@@ -104,7 +124,7 @@ Your settings, queue and history stay in `/config`. To stay on a version, use it
    - Volumes: `docker/nebula` → `/config`, your downloads folder → `/downloads`.
    - Environment: `PUID=1026`, `PGID=100`, `UMASK=002`, `TZ=Europe/Madrid`.
    - Enable auto-restart.
-5. Open `http://<nas>:5080`.
+5. In the container's **Log** tab, find the link to create your user and open it with the NAS's address: `http://<nas>:5080/#setup=…`.
 
 With Sonarr and Radarr on the same NAS, the simplest way is **Container Manager → Project → Create** with [`deploy/docker-compose.yml`](../deploy/docker-compose.yml), changing the folders to `/volume1/docker/…` and the ids to yours.
 
@@ -118,7 +138,7 @@ The [Release](../../../releases) also has `nebula-server_<version>_linux_x64` an
 docker build -t nebula .
 ```
 
-The [`Dockerfile`](../Dockerfile) builds everything in stages: the interface with Node, `nebula-server` and the `nebula` command line as static binaries (musl, with OpenSSL inside), and par2cmdline-turbo and 7-Zip from source (`PAR2_VERSION` and `SEVENZIP_VERSION` are build arguments). The final image is `debian:trixie-slim` with those three programs. To get only the binaries:
+The [`Dockerfile`](../Dockerfile) builds everything in stages: the interface with Node, `nebula-server` and the `nebula` command line as static binaries (musl, with OpenSSL inside), and par2cmdline-turbo and 7-Zip from source, in the versions of [`dev/tools.sh`](../dev/tools.sh). The final image is `debian:trixie-slim` with those programs, and their licenses in `/usr/share/licenses/nebula`. To get only the binaries:
 
 ```bash
 docker buildx build --target server-bin --output type=local,dest=out .

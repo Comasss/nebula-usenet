@@ -10,14 +10,13 @@
 #   dev/desktop-tools.sh                         # Linux, la arquitectura de esta máquina
 #   dev/desktop-tools.sh universal-apple-darwin  # macOS, x86_64 + arm64 en un solo binario
 #
-# Mismas versiones que la imagen de Docker (Dockerfile).
+# Las versiones están en dev/tools.sh.
 set -euo pipefail
 # bash 3.2 de macOS no tiene inherit_errexit.
 shopt -s inherit_errexit 2>/dev/null || true
 
-PAR2_VERSION=${PAR2_VERSION:-v1.5.0}
-SEVENZIP_VERSION=${SEVENZIP_VERSION:-26.06}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+. "$ROOT/dev/tools.sh"
 OUT="$ROOT/src-tauri/bin"
 # Fuera de target/: la caché de Rust de Actions lo guarda y lo restaura a medias.
 WORK=${WORK:-"${TMPDIR:-/tmp}/nebula-desktop-tools"}
@@ -26,8 +25,8 @@ JOBS=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
 
 mkdir -p "$WORK" "$OUT"
 cd "$WORK"
-[ -f par2/automake.sh ] || { rm -rf par2 && git clone --depth 1 --branch "$PAR2_VERSION" https://github.com/animetosho/par2cmdline-turbo.git par2; }
-[ -f 7zip/CPP/7zip/cmpl_gcc.mak ] || { rm -rf 7zip && git clone --depth 1 --branch "$SEVENZIP_VERSION" https://github.com/ip7z/7zip.git 7zip; }
+source_of par2 par2
+source_of 7zip 7zip
 
 # par2 para una arquitectura: build_par2 <carpeta> [opciones de configure]
 build_par2() {
@@ -78,6 +77,7 @@ case "$TRIPLE" in
     ;;
 esac
 
-"$OUT/nebula-par2-$TRIPLE" -V | head -1
-"$OUT/nebula-7zz-$TRIPLE" i | head -3
+# Con `head`, que cierra antes de tiempo, el programa puede acabar por SIGPIPE y parar el script.
+"$OUT/nebula-par2-$TRIPLE" -V | sed -n 1p
+"$OUT/nebula-7zz-$TRIPLE" i | sed -n 1,3p
 ls -la "$OUT"/nebula-*

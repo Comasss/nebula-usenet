@@ -3,9 +3,10 @@
 <script>
   // Descarga automática por RSS: reglas, feeds y registro de capturas. En el escritorio es una
   // pestaña de Indexadores; en Android, una página de Ajustes.
+  import { newId } from '../lib/id.js';
   import { t, tn } from '../lib/i18n.svelte.js';
   import { invoke, listen } from '../lib/transport.js';
-    import { onMount } from 'svelte';
+  import { onMount } from 'svelte';
   import { fly, fade } from 'svelte/transition';
   import Icon from '../components/Icon.svelte';
   import Modal from '../components/Modal.svelte';
@@ -33,7 +34,6 @@
   const s = $derived(ui.settings);
   const rules = $derived(s?.rssRules ?? []);
   const feeds = $derived(status.feeds);
-  const paused = $derived(ui.queue.paused);
   const ruleCats = $derived([{ value: '', label: t('cats.byNewznab') }, { value: '*', label: t('cats.default') }, ...categoryList(s).map((c) => ({ value: c.name, label: c.name }))]);
   const vias = $derived([{ value: '', label: t('rss.viaDefault') }, ...viaOptions(s).map((o) => ({ value: o.value, label: o.child ? `· ${o.label}` : o.label }))]);
 
@@ -83,7 +83,7 @@
 
   function blankRule() {
     return {
-      id: crypto.randomUUID().replaceAll('-', ''),
+      id: newId(),
       name: '',
       enabled: true,
       feeds: [],
@@ -124,11 +124,12 @@
 
   async function saveRule() {
     const r = cleanRule();
+    // La comprueba el motor, que es quien la va a usar: sus expresiones no son las del navegador.
     if (r.regex) {
       try {
-        new RegExp(r.must);
-      } catch {
-        toast('error', t('rss.badRegex'));
+        await invoke('rss_check_rule', { rule: r });
+      } catch (e) {
+        toast('error', String(e));
         return;
       }
     }
@@ -230,7 +231,7 @@
   }
 
   function addFeed() {
-    feedEdit = { id: crypto.randomUUID().replaceAll('-', ''), name: '', url: '', indexer: '', intervalMin: DEFAULT_INTERVAL, enabled: true, isNew: true };
+    feedEdit = { id: newId(), name: '', url: '', indexer: '', intervalMin: DEFAULT_INTERVAL, enabled: true, isNew: true };
   }
 
   function editFeed(f) {
@@ -261,7 +262,8 @@
     if (!res.ok) return;
     await saveSettings({
       rssFeeds: $state.snapshot(s.rssFeeds).filter((x) => x.id !== f.id),
-      rssRules: $state.snapshot(rules).map((r) => ({ ...r, feeds: r.feeds.filter((id) => id !== f.id) })),
+      // A la regla que solo usaba este se le deja apuntado: sin ninguno valdría para todos los feeds.
+      rssRules: $state.snapshot(rules).map((r) => (r.feeds.some((id) => id !== f.id) ? { ...r, feeds: r.feeds.filter((id) => id !== f.id) } : r)),
     });
   }
 
@@ -293,7 +295,7 @@
       <p class="subtitle">{t('rss.subtitle')}</p>
     </div>
     <div class="head-actions">
-      <button class="btn" onclick={checkNow} disabled={checking || status.busy || paused || !rules.length}>
+      <button class="btn" onclick={checkNow} disabled={checking || status.busy || !rules.length}>
         <Icon name={checking || status.busy ? 'loader' : 'refresh'} size={16} class={checking || status.busy ? 'spin' : ''} /> {t('rss.checkNow')}
       </button>
       <button class="btn primary" onclick={addRule}><Icon name="plus" size={16} /> {t('rss.newRule')}</button>
@@ -302,9 +304,6 @@
 
   {#if isAndroid}
     <div class="alert warn note"><Icon name="smartphone" size={16} /><span>{t('rss.androidNote')}</span></div>
-  {/if}
-  {#if paused && rules.length}
-    <div class="alert info note"><Icon name="pause" size={16} /><span>{t('rss.pausedNote')}</span></div>
   {/if}
   {#if !s.featureIndexers && !(s.rssFeeds ?? []).some((f) => !f.indexer)}
     <div class="alert info note"><Icon name="info" size={16} /><span>{t('rss.noFeedsNote')}</span></div>
@@ -577,10 +576,10 @@
   .sub { display: flex; align-items: center; gap: 5px; color: var(--text-2); font-size: 12.5px; min-width: 0; flex-wrap: wrap; }
   .sub.err, .err { color: #f08080; }
   .actions { display: flex; align-items: center; gap: 2px; }
-  .actions :global(.switch) { margin-left: 8px; }
+  .actions :global(.switch) { margin-inline-start: 8px; }
   .ficon { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; background: var(--panel-3); color: #f2a65a; flex-shrink: 0; }
   .ficon.ix { color: var(--accent-2); }
-  .every { display: flex; align-items: center; gap: 4px; margin-right: 6px; color: var(--muted); font-size: 12px; }
+  .every { display: flex; align-items: center; gap: 4px; margin-inline-end: 6px; color: var(--muted); font-size: 12px; }
   .every .input { width: 64px; }
   .empty { padding: 30px 20px; text-align: center; color: var(--text-2); display: flex; flex-direction: column; align-items: center; gap: 6px; }
   .empty.small { padding: 16px; }
@@ -626,8 +625,8 @@
   .pv-title { display: flex; align-items: flex-start; gap: 7px; font-size: 13px; font-weight: 560; word-break: break-word; }
   .pv-title :global(svg) { color: #f08080; flex-shrink: 0; margin-top: 2px; }
   .pv-item.hit .pv-title :global(svg) { color: #5fd38d; }
-  .pv-meta { color: var(--muted); font-size: 11.5px; margin: 3px 0 6px 21px; }
-  .why { display: flex; flex-wrap: wrap; gap: 5px; margin-left: 21px; }
+  .pv-meta { color: var(--muted); font-size: 11.5px; margin: 3px 0 6px; margin-inline: 21px 0; }
+  .why { display: flex; flex-wrap: wrap; gap: 5px; margin-inline-start: 21px; }
   .w { font-size: 11.5px; padding: 2px 8px; border-radius: 999px; background: rgba(240, 128, 128, 0.14); color: #f4a3a3; }
   .w.ok { background: rgba(95, 211, 141, 0.13); color: #8fe0b0; }
   .w.warn { background: rgba(242, 166, 90, 0.15); color: #f5bf86; }

@@ -10,6 +10,7 @@
   import { ui, d } from '../lib/state.svelte.js';
   import { isMobile } from '../lib/platform.js';
   import { haptic } from '../lib/feedback.js';
+  import { holdFocus, pushLayer } from '../lib/layers.js';
 
   const m = $derived(ui.viaMenu);
   const sheet = isMobile || window.matchMedia('(max-width: 700px)').matches;
@@ -29,15 +30,10 @@
     m?.resolve(v);
   }
 
-  function onkey(e) {
-    if (m && e.key === 'Escape') {
-      e.stopPropagation();
-      m.resolve(null);
-    }
-  }
+  $effect(() => {
+    if (m) return pushLayer(() => m.resolve(null));
+  });
 </script>
-
-<svelte:window onkeydown={onkey} />
 
 {#snippet list()}
   <div class="v-head">
@@ -73,13 +69,13 @@
 {#if m}
   {#if sheet}
     <div class="backdrop" transition:fade={{ duration: d(160) }} onclick={() => m.resolve(null)} role="presentation"></div>
-    <div class="sheet glass" role="dialog" transition:fly={{ y: 320, duration: d(320), easing: cubicOut }}>
+    <div class="sheet glass" role="dialog" aria-modal="true" aria-label={t('via.title')} tabindex="-1" use:holdFocus transition:fly={{ y: 320, duration: d(320), easing: cubicOut }}>
       <div class="grip"></div>
       {@render list()}
     </div>
   {:else}
     <div class="backdrop clear" onclick={() => m.resolve(null)} role="presentation"></div>
-    <div class="pop glass" role="dialog" style="left:{pos?.left ?? 0}px; top:{pos?.top ?? 0}px; width:{pos?.w ?? 280}px"
+    <div class="pop glass" role="dialog" aria-modal="true" aria-label={t('via.title')} tabindex="-1" use:holdFocus style="left:{pos?.left ?? 0}px; top:{pos?.top ?? 0}px; width:{pos?.w ?? 280}px"
       transition:scale={{ start: 0.9, duration: d(220), easing: backOut }}>
       {@render list()}
     </div>
@@ -91,7 +87,7 @@
   .backdrop.clear { background: transparent; backdrop-filter: none; }
   .sheet {
     position: fixed;
-    left: 10px; right: 10px;
+    inset-inline-start: 10px; inset-inline-end: 10px;
     bottom: calc(10px + env(safe-area-inset-bottom, 0px));
     z-index: 301;
     max-height: 75vh;
@@ -115,7 +111,7 @@
     width: 100%; min-height: 54px; padding: 8px 10px;
     border: none; border-radius: 14px;
     background: transparent; color: var(--text);
-    text-align: left; cursor: pointer;
+    text-align: start; cursor: pointer;
     transition: background 0.18s, transform 0.15s var(--ease);
     animation: rise 0.34s var(--ease) backwards;
     animation-delay: calc(var(--i) * 35ms);
@@ -123,7 +119,7 @@
   .v-opt:hover { background: rgba(255, 255, 255, 0.06); }
   .v-opt:active { transform: scale(0.98); background: rgba(255, 255, 255, 0.09); }
   .v-opt.sel { background: rgba(var(--accent-rgb), 0.16); }
-  .v-opt.child { padding-left: 26px; min-height: 48px; }
+  .v-opt.child { padding-inline-start: 26px; min-height: 48px; }
   .v-opt > :global(svg) { color: var(--accent-2); flex-shrink: 0; }
   @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
   .o-ic { width: 34px; height: 34px; border-radius: 11px; display: grid; place-items: center; flex-shrink: 0; background: rgba(var(--accent-rgb), 0.16); color: var(--accent-2); }

@@ -3,7 +3,7 @@
 <script>
   // Configuración en el móvil: una portada con las fuentes de descarga, las categorías de ajustes
   // (settingsNav.js) y el registro; cada una se abre como una página con su botón Atrás.
-  import { t, tn } from '../lib/i18n.svelte.js';
+  import { t, tn, side } from '../lib/i18n.svelte.js';
   import { untrack } from 'svelte';
   import { fly } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
@@ -70,7 +70,7 @@
   }
   // Al entrar, la página llega por la derecha; al volver (también con el botón Atrás de Android), por
   // la izquierda.
-  const dir = () => (page && !trail.back ? 1 : -1);
+  const dir = () => (page && !trail.back ? side() : -side());
   $effect(() => {
     if (!page) trail.pages.length = 0;
   });
@@ -185,7 +185,7 @@
   .about {
     display: flex; align-items: center; gap: 14px;
     width: 100%; padding: 16px;
-    color: inherit; font: inherit; text-align: left; cursor: pointer;
+    color: inherit; font: inherit; text-align: start; cursor: pointer;
     background:
       radial-gradient(140% 120% at 0% 0%, rgba(var(--accent-rgb), 0.2), transparent 60%),
       linear-gradient(180deg, rgba(255, 255, 255, 0.03), transparent), var(--panel);
@@ -202,7 +202,7 @@
   .src {
     display: flex; align-items: center; gap: 9px;
     min-width: 0; padding: 12px 10px;
-    color: var(--text-2); font: inherit; text-align: left; cursor: pointer;
+    color: var(--text-2); font: inherit; text-align: start; cursor: pointer;
     transition: background 0.15s;
   }
   .src strong { font-size: 14.5px; letter-spacing: -0.01em; }

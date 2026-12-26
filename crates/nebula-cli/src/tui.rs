@@ -2,7 +2,7 @@
 // Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE.
 
 //! `nebula tui`: la cola de un nebula-server en la terminal, actualizada cada segundo.
-//! Flechas para elegir, p pausa o reanuda la descarga, espacio la cola entera, d la quita y q sale.
+//! Flechas para elegir, p pausa o reanuda la descarga, espacio la cola entera, d dos veces la quita y q sale.
 use crate::client::Client;
 use crate::fmt::{self, num, str};
 use crate::{Fail, Res};
@@ -15,18 +15,52 @@ use ratatui::Frame;
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
+#[derive(Default)]
 struct App {
     queue: Value,
     state: TableState,
+    /// El id de la descarga elegida: cuando la cola se mueve, la selección va con ella.
+    chosen: String,
+    /// La que se quita si se pulsa `d` otra vez.
+    removing: Option<String>,
     message: String,
+    /// El servidor no contesta: el mensaje es ese, hasta que vuelva.
+    lost: bool,
 }
 
 impl App {
     fn jobs(&self) -> Vec<Value> {
         self.queue.get("jobs").and_then(Value::as_array).cloned().unwrap_or_default()
     }
+
     fn selected(&self) -> Option<Value> {
         self.state.selected().and_then(|i| self.jobs().get(i).cloned())
+    }
+
+    /// Una foto nueva de la cola.
+    fn update(&mut self, queue: Value) {
+        self.queue = queue;
+        let at = self.jobs().iter().position(|j| str(j, "id") == self.chosen);
+        // Si ya no está, la que ha ocupado su sitio.
+        self.choose(at.unwrap_or_else(|| self.state.selected().unwrap_or(0)));
+    }
+
+    fn choose(&mut self, at: usize) {
+        let n = self.jobs().len();
+        self.state.select((n > 0).then(|| at.min(n - 1)));
+        self.chosen = self.selected().map(|j| str(&j, "id").to_string()).unwrap_or_default();
+    }
+
+    /// `d`: la primera vez pregunta; la segunda, con la misma descarga, devuelve la que hay que quitar.
+    fn remove(&mut self) -> Option<Value> {
+        let job = self.selected()?;
+        let id = str(&job, "id").to_string();
+        if self.removing.take().as_ref() == Some(&id) {
+            return Some(job);
+        }
+        self.message = t!("cli.tui.confirm", name = str(&job, "name"));
+        self.removing = Some(id);
+        None
     }
 }
 
@@ -34,7 +68,8 @@ pub async fn run(c: Client) -> Res {
     // Antes de tomar la terminal: si no hay servidor, el error se ve normal.
     let queue = c.invoke("get_queue", Value::Null).await?;
     let mut terminal = ratatui::init();
-    let mut app = App { queue, state: TableState::default().with_selected(Some(0)), message: String::new() };
+    let mut app = App::default();
+    app.update(queue);
     let res = event_loop(&c, &mut terminal, &mut app).await;
     ratatui::restore();
     res
@@ -50,16 +85,16 @@ async fn event_loop(c: &Client, terminal: &mut ratatui::DefaultTerminal, app: &m
                 if k.kind != KeyEventKind::Press {
                     continue;
                 }
-                let n = app.jobs().len();
+                let remove = matches!(k.code, KeyCode::Char('d') | KeyCode::Delete);
+                if !remove {
+                    app.removing = None;
+                }
+                app.message.clear();
                 match k.code {
                     KeyCode::Char('q') | KeyCode::Esc => return Ok(()),
                     KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => return Ok(()),
-                    KeyCode::Down | KeyCode::Char('j') if n > 0 => {
-                        app.state.select(Some((app.state.selected().unwrap_or(0) + 1).min(n - 1)));
-                    }
-                    KeyCode::Up | KeyCode::Char('k') => {
-                        app.state.select(Some(app.state.selected().unwrap_or(0).saturating_sub(1)));
-                    }
+                    KeyCode::Down | KeyCode::Char('j') => app.choose(app.state.selected().unwrap_or(0) + 1),
+                    KeyCode::Up | KeyCode::Char('k') => app.choose(app.state.selected().unwrap_or(0).saturating_sub(1)),
                     KeyCode::Char(' ') => {
                         let paused = app.queue.get("paused").and_then(Value::as_bool).unwrap_or(false);
                         app.message = action(c, "set_paused", json!({ "paused": !paused })).await;
@@ -72,8 +107,8 @@ async fn event_loop(c: &Client, terminal: &mut ratatui::DefaultTerminal, app: &m
                             last = Instant::now() - Duration::from_secs(2);
                         }
                     }
-                    KeyCode::Char('d') | KeyCode::Delete => {
-                        if let Some(j) = app.selected() {
+                    _ if remove => {
+                        if let Some(j) = app.remove() {
                             app.message = action(c, "remove_job", json!({ "id": str(&j, "id"), "deleteFiles": false })).await;
                             if app.message.is_empty() {
                                 app.message = t!("cli.removed", name = str(&j, "name"));
@@ -87,14 +122,16 @@ async fn event_loop(c: &Client, terminal: &mut ratatui::DefaultTerminal, app: &m
         }
         if last.elapsed() >= Duration::from_secs(1) {
             match c.invoke("get_queue", Value::Null).await {
-                Ok(q) => app.queue = q,
-                Err(e) => app.message = e.msg,
-            }
-            let n = app.jobs().len();
-            if n == 0 {
-                app.state.select(None);
-            } else if app.state.selected().is_none_or(|i| i >= n) {
-                app.state.select(Some(n - 1));
+                Ok(q) => {
+                    app.update(q);
+                    if std::mem::take(&mut app.lost) {
+                        app.message.clear();
+                    }
+                }
+                Err(e) => {
+                    app.message = e.msg;
+                    app.lost = true;
+                }
             }
             last = Instant::now();
         }
@@ -165,4 +202,40 @@ fn draw(f: &mut Frame, app: &mut App) {
 
     let help = if app.message.is_empty() { t!("cli.tui.help") } else { app.message.clone() };
     f.render_widget(Paragraph::new(help).dim(), bottom);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn queue(ids: &[&str]) -> Value {
+        json!({ "jobs": ids.iter().map(|id| json!({ "id": id, "name": id.to_uppercase() })).collect::<Vec<_>>() })
+    }
+
+    #[test]
+    fn the_choice_follows_the_download() {
+        let mut app = App::default();
+        app.update(queue(&["a", "b", "c"]));
+        app.choose(1);
+        // Acaba la primera: sigue elegida la misma, no la que ahora está en su fila.
+        app.update(queue(&["b", "c"]));
+        assert_eq!((app.state.selected(), app.chosen.as_str()), (Some(0), "b"));
+        app.update(queue(&["c"]));
+        assert_eq!(app.chosen, "c");
+        app.update(queue(&[]));
+        assert_eq!((app.state.selected(), app.chosen.as_str()), (None, ""));
+        assert!(app.remove().is_none());
+    }
+
+    #[test]
+    fn removing_asks_first() {
+        let mut app = App::default();
+        app.update(queue(&["a", "b"]));
+        assert!(app.remove().is_none() && app.message.contains('A'));
+        // Entre medias se va la elegida: la confirmación no vale para otra.
+        app.update(queue(&["b"]));
+        assert!(app.remove().is_none());
+        assert_eq!(app.remove().map(|j| str(&j, "id").to_string()).as_deref(), Some("b"));
+        assert!(app.remove().is_none());
+    }
 }

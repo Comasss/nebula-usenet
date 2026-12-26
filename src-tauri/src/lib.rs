@@ -9,6 +9,8 @@ extern crate nebula_core;
 
 #[cfg(target_os = "android")]
 mod android;
+#[cfg(desktop)]
+mod awake;
 mod commands;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod keychain;
@@ -28,6 +30,7 @@ pub(crate) use nebula_core::{config, engine, finish, i18n, logger, remote, rss, 
 pub(crate) use nebula_core::{lerror, linfo, lwarn};
 
 use engine::{Engine, OpenItem};
+use parking_lot::Mutex;
 use std::sync::Arc;
 #[cfg(desktop)]
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
@@ -110,6 +113,13 @@ pub fn refresh_tray_texts(app: &AppHandle, paused: bool) {
     refresh_tray_power(app);
 }
 
+/// Lo que hay que abrir en cuanto arranque el motor. En macOS, Finder lo manda antes de que esté listo.
+static OPEN_FIRST: Mutex<Vec<OpenItem>> = Mutex::new(Vec::new());
+
+/// Si la ventana se queda escondida al arrancar. No, si Nebula se ha abierto para añadir algo: hay que verlo.
+#[cfg(desktop)]
+struct StartHidden(bool);
+
 /// Convierte argumentos de línea de comandos en elementos a abrir (.nzb o enlaces).
 fn parse_args(args: &[String], cwd: Option<&str>) -> Vec<OpenItem> {
     let mut out = Vec::new();
@@ -144,12 +154,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     let power = CheckMenuItem::with_id(app, "power", t!("tray.power.shutdown"), true, false, None::<&str>)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, "quit", t!("tray.quit"), true, None::<&str>)?;
-    // Apagar, suspender e hibernar solo existen en Windows.
-    let menu = if cfg!(windows) {
-        Menu::with_items(app, &[&show, &pause, &sep, &power, &sep2, &quit])?
-    } else {
-        Menu::with_items(app, &[&show, &pause, &sep, &quit])?
-    };
+    let menu = Menu::with_items(app, &[&show, &pause, &sep, &power, &sep2, &quit])?;
     app.manage(TrayItems { show, pause, power, quit });
     let mut builder = TrayIconBuilder::with_id("main")
         .tooltip("Nebula")
@@ -208,6 +213,10 @@ fn forward_events(app: AppHandle) {
         loop {
             match rx.recv().await {
                 Ok(ev) => {
+                    #[cfg(target_os = "android")]
+                    if !android::window_open() {
+                        continue;
+                    }
                     let _ = app.emit(ev.name(), ev.payload());
                 }
                 Err(RecvError::Lagged(_)) => continue,
@@ -216,6 +225,10 @@ fn forward_events(app: AppHandle) {
         }
     });
 }
+
+/// La carpeta de datos, reservada mientras Nebula esté abierto.
+#[cfg(desktop)]
+struct DataLock(#[allow(dead_code)] Option<std::fs::File>);
 
 /// Carpetas, registro, ajustes, idioma y herramientas: lo que hay que preparar antes del motor.
 fn boot(paths: config::AppPaths) -> (config::AppPaths, config::Settings) {
@@ -289,6 +302,20 @@ pub fn run() {
                 early = Some(boot(config::AppPaths::with(data, android::native_lib_dir())));
             }
             let (paths, settings) = early.take().expect("arranque");
+            // Otro Nebula con esta carpeta (nebula-server, u otro abierto con NEBULA_DATA_DIR): cada uno
+            // pisaría la cola y los ajustes del otro. Sin motor, la ventana no llega a enseñarse.
+            #[cfg(desktop)]
+            match store::lock_dir(&paths.data) {
+                Ok(lock) => {
+                    app.manage(DataLock(lock));
+                }
+                Err(msg) => {
+                    use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+                    lerror!("{}", msg);
+                    app.dialog().message(msg).title("Nebula").kind(MessageDialogKind::Error).show(|_| std::process::exit(1));
+                    return Ok(());
+                }
+            }
             // El motor lanza sus tareas en el runtime de Tauri y avisa por su bus, que se
             // reenvía tal cual como eventos de Tauri.
             nebula_core::rt::set_handle(tauri::async_runtime::handle().inner().clone());
@@ -306,17 +333,24 @@ pub fn run() {
             rss::start(engine.clone());
             os::start_clipboard_monitor(app.handle().clone(), engine.clone());
             let args: Vec<String> = std::env::args().skip(1).collect();
-            engine.open_items(parse_args(&args, None));
-            // Si la interfaz no llega a avisar de que está lista, se muestra la ventana igualmente.
-            let e2 = engine.clone();
-            let minimized = args.iter().any(|a| a == "--minimized") || settings.start_minimized;
-            tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(std::time::Duration::from_secs(6)).await;
-                if !minimized && !e2.ui_ready.load(std::sync::atomic::Ordering::SeqCst) {
-                    lerror!("{}", t!("log.uiTimeout"));
-                    e2.show_main();
-                }
-            });
+            let mut items = parse_args(&args, None);
+            items.append(&mut OPEN_FIRST.lock());
+            let minimized = items.is_empty() && (args.iter().any(|a| a == "--minimized") || settings.start_minimized);
+            engine.open_items(items);
+            #[cfg(desktop)]
+            {
+                app.manage(StartHidden(minimized));
+                // Si la interfaz no llega a avisar de que está lista, se muestra la ventana igualmente.
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(6)).await;
+                    if !minimized && !engine.ui_ready.load(std::sync::atomic::Ordering::SeqCst) {
+                        lerror!("{}", t!("log.uiTimeout"));
+                        engine.show_main();
+                    }
+                });
+            }
+            #[cfg(mobile)]
+            let _ = minimized;
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -415,6 +449,7 @@ pub fn run() {
             commands::remote_pcs,
             commands::remote_pair,
             commands::remote_pair_cancel,
+            commands::remote_pair_confirm,
             commands::remote_forget,
             commands::remote_connect,
             commands::remote_disconnect,
@@ -425,6 +460,8 @@ pub fn run() {
             commands::rss_status,
             commands::rss_check_now,
             commands::rss_preview,
+            commands::rss_check_rule,
+            commands::tools_status,
             commands::rss_clear_log,
             commands::finish_test,
             commands::power_status,
@@ -436,6 +473,8 @@ pub fn run() {
 
     app.run(|app, event| match event {
         RunEvent::Exit => {
+            #[cfg(desktop)]
+            awake::release();
             if let Some(e) = app.try_state::<Arc<Engine>>() {
                 e.shutdown();
             }
@@ -450,9 +489,13 @@ pub fn run() {
                     Err(_) => u.to_string(),
                 })
                 .collect();
-            if let Some(e) = app.try_state::<Arc<Engine>>() {
-                e.show_main();
-                e.open_items(parse_args(&args, None));
+            let items = parse_args(&args, None);
+            match app.try_state::<Arc<Engine>>() {
+                Some(e) => {
+                    e.show_main();
+                    e.open_items(items);
+                }
+                None => OPEN_FIRST.lock().extend(items),
             }
         }
         // Clic en el icono del Dock con la ventana escondida en la bandeja.

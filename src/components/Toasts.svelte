@@ -33,10 +33,12 @@
 
 <svelte:window onpointermove={move} onpointerup={up} onpointercancel={up} />
 
-<div class="toasts" class:top={isMobile}>
+<!-- Se leen en voz alta al salir: por eso el contenedor está siempre. -->
+<div class="toasts" class:top={isMobile} aria-live="polite">
   {#each ui.toasts as t (t.id)}
     <div
       class="toast {t.kind}"
+      role={t.kind === 'error' ? 'alert' : 'status'}
       class:glass={isMobile}
       class:dragging={swipe.id === t.id}
       style={swipe.id === t.id ? `transform: translateX(${swipe.dx}px); opacity: ${1 - Math.min(0.8, Math.abs(swipe.dx) / 220)}` : ''}
@@ -54,7 +56,7 @@
 <style>
   .toasts {
     position: fixed;
-    right: 20px;
+    inset-inline-end: 20px;
     bottom: 20px;
     display: flex;
     flex-direction: column;
@@ -68,7 +70,7 @@
     display: flex;
     align-items: flex-start;
     gap: 10px;
-    padding: 12px 10px 12px 14px;
+    padding: 12px 0; padding-inline: 14px 10px;
     border-radius: 12px;
     background: rgba(24, 27, 37, 0.96);
     border: 1px solid var(--border-2);
@@ -89,9 +91,9 @@
   .toast { transition: transform 0.3s var(--ease), opacity 0.3s; touch-action: pan-y; }
   .toast.dragging { transition: none; }
   @media (max-width: 720px) {
-    .toasts { left: 10px; right: 10px; width: auto; bottom: 74px; }
+    .toasts { inset-inline-start: 10px; inset-inline-end: 10px; width: auto; bottom: 74px; }
   }
   .toasts.top { top: calc(env(safe-area-inset-top, 0px) + 60px); bottom: auto; flex-direction: column-reverse; }
-  .top .toast { border-radius: 20px; padding: 13px 12px 13px 16px; font-size: 13.5px; }
+  .top .toast { border-radius: 20px; padding: 13px 0; padding-inline: 16px 12px; font-size: 13.5px; }
   .top .toast.glass { background: var(--glass-bg); }
 </style>

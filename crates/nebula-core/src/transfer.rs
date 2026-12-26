@@ -8,6 +8,7 @@
 //!   copiar y pegar.
 //! - Recibir: el QR lleva la dirección de este equipo y una clave de un solo uso. El móvil lo
 //!   escanea y manda sus ajustes cifrados con esa clave; aquí se piden confirmar.
+//!
 //! Si la dirección del QR no responde (una VPN o un adaptador virtual en el PC), el móvil pregunta
 //! por difusión quién tiene abierto ese puerto y lo intenta con quien contesta.
 //! Al importar, lo que llega actualiza lo que ya existe y se añade lo nuevo: no se borra nada.
@@ -64,6 +65,7 @@ const LOCAL_KEYS: &[&str] = &[
     "closeToTray",
     "startMinimized",
     "startWithWindows",
+    "keepAwake",
     "associateNzb",
     "clipboardShowWindow",
     "haptics",
@@ -71,6 +73,8 @@ const LOCAL_KEYS: &[&str] = &[
     "featuresChosen",
     "updateSkipped",
     "apiKeyEnc",
+    "extraPasswordsEnc",
+    "savedBy",
     "remoteEnabled",
     "remotePort",
     "par2Path",
@@ -228,10 +232,11 @@ pub fn merge(current: &Settings, code: &str) -> Result<Settings, String> {
         }
     }
     let mut s: Settings = serde_json::from_value(Value::Object(cur)).map_err(|_| t!("transfer.invalid"))?;
-    // Las categorías nuevas solo traen una carpeta relativa (dentro de la de descargas de este
-    // dispositivo); las que ya existen conservan la suya en `keep_local`.
+    // Las categorías nuevas solo traen una carpeta que quede dentro de la de descargas de este
+    // dispositivo; las que ya existen conservan la suya en `keep_local`.
     for c in &mut s.categories {
-        if std::path::Path::new(&c.dir).is_absolute() || crate::categories::is_windows_absolute(&c.dir) {
+        let outside = c.dir.split(['/', '\\']).any(|p| p.trim() == "..") || c.dir.starts_with(['/', '\\']);
+        if outside || std::path::Path::new(&c.dir).is_absolute() || crate::categories::is_windows_absolute(&c.dir) {
             c.dir.clear();
         }
     }
@@ -920,6 +925,17 @@ mod tests {
         s.finish_actions.push(FinishAction { kind: "script".into(), path: "C:\\scripts\\fin.bat".into(), ..Default::default() });
         s.finish_actions.push(FinishAction { kind: "power".into(), on_queue_empty: true, ..Default::default() });
         s
+    }
+
+    /// Un código de otro no puede mandar las descargas fuera de la carpeta de aquí.
+    #[test]
+    fn folders_from_a_code_stay_inside() {
+        let mut src = Settings::default();
+        for (name, dir) in [("a", "../fuera"), ("b", "x/../../y"), ("c", "/etc"), ("d", "..\\fuera"), ("e", "\\raiz"), ("f", "Series/HD")] {
+            src.categories.push(Category { name: name.into(), dir: dir.into(), ..Default::default() });
+        }
+        let out = merge(&Settings::default(), &export(&src).unwrap()).unwrap();
+        assert_eq!(out.categories.iter().map(|c| c.dir.as_str()).collect::<Vec<_>>(), ["", "", "", "", "", "Series/HD"]);
     }
 
     #[test]

@@ -5,9 +5,9 @@
 //! el archivo que corresponde a esta instalación (instalador, ejecutable portable o APK), lo
 //! verifica con SHA256SUMS.txt y lo instala. Sin esa suma no se instala nada.
 //!
-//! Si Nebula se compiló con una clave pública (`NEBULA_UPDATE_KEY`, ver docs/RELEASING.md),
-//! SHA256SUMS.txt tiene que venir además firmado con la privada, que no está en GitHub Releases:
-//! cambiar los archivos de una release no basta para colar otro programa.
+//! SHA256SUMS.txt tiene que venir además firmado con la clave privada de la que hay en
+//! src-tauri/update-key.pub (docs/RELEASING.md). La privada no está en GitHub Releases: cambiar los
+//! archivos de una release no basta para colar otro programa.
 //!
 //! - Windows instalado: se ejecuta el instalador nuevo en modo silencioso, que cierra Nebula,
 //!   la actualiza y la vuelve a abrir.
@@ -31,8 +31,8 @@ use tokio::io::AsyncWriteExt;
 
 const REPO: &str = "Comasss/nebula-usenet";
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
-/// Clave pública Ed25519 (32 bytes en base64) con la que se comprueban las actualizaciones.
-const UPDATE_KEY: Option<&str> = option_env!("NEBULA_UPDATE_KEY");
+/// Clave pública Ed25519 (32 bytes en base64) con la que se comprueban las actualizaciones. Vacía = sin firma.
+const UPDATE_KEY: &str = include_str!("../update-key.pub");
 
 static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
@@ -242,7 +242,8 @@ pub fn cleanup(data: &Path) {
     }
     #[cfg(windows)]
     if let Ok(exe) = std::env::current_exe() {
-        let _ = std::fs::remove_file(old_exe(&exe));
+        let _ = std::fs::remove_file(beside(&exe, ".old"));
+        let _ = std::fs::remove_file(beside(&exe, ".new"));
     }
 }
 
@@ -266,19 +267,26 @@ async fn fetch_small(url: &str) -> Result<Vec<u8>, String> {
     Ok(resp.bytes().await.map_err(net_error)?.to_vec())
 }
 
-/// ¿Está `data` firmado por la clave pública `key`? Los dos, en base64.
-fn signed_by(key: &str, data: &[u8], sig: &str) -> bool {
+/// `N` bytes escritos en base64.
+fn from_base64<const N: usize>(text: &str) -> Option<[u8; N]> {
     use base64::Engine as _;
-    let b64 = base64::engine::general_purpose::STANDARD;
-    let key = b64.decode(key.trim()).ok().and_then(|k| <[u8; 32]>::try_from(k).ok()).and_then(|k| ed25519_dalek::VerifyingKey::from_bytes(&k).ok());
-    let sig = b64.decode(sig.trim()).ok().and_then(|s| <[u8; 64]>::try_from(s).ok()).map(|s| ed25519_dalek::Signature::from_bytes(&s));
-    matches!((key, sig), (Some(k), Some(s)) if k.verify_strict(data, &s).is_ok())
+    base64::engine::general_purpose::STANDARD.decode(text.trim()).ok()?.try_into().ok()
+}
+
+fn public_key(text: &str) -> Option<ed25519_dalek::VerifyingKey> {
+    ed25519_dalek::VerifyingKey::from_bytes(&from_base64(text)?).ok()
+}
+
+/// ¿Está `data` firmado por la clave pública `key`? Las dos, clave y firma, en base64.
+fn signed_by(key: &str, data: &[u8], sig: &str) -> bool {
+    let sig = from_base64(sig).map(|s| ed25519_dalek::Signature::from_bytes(&s));
+    matches!((public_key(key), sig), (Some(k), Some(s)) if k.verify_strict(data, &s).is_ok())
 }
 
 /// La suma que tiene que dar el archivo, sacada de SHA256SUMS.txt. Sin ella (o sin su firma, si se
 /// comprueba) no se instala.
-fn expected_sum(p: &Pending, sums: Option<&[u8]>, key: Option<&str>, sig: Option<&[u8]>) -> Result<String, String> {
-    if let Some(key) = key.filter(|k| !k.trim().is_empty()) {
+fn expected_sum(p: &Pending, sums: Option<&[u8]>, key: &str, sig: Option<&[u8]>) -> Result<String, String> {
+    if !key.trim().is_empty() {
         let ok = sums.zip(sig).is_some_and(|(sums, sig)| signed_by(key, sums, &String::from_utf8_lossy(sig)));
         if !ok {
             return Err(t!("update.badSignature", version = p.version));
@@ -310,7 +318,7 @@ pub async fn download(app: &AppHandle, data: &Path) -> Result<(), String> {
         None => None,
     };
     let sig = match &pending.sig_url {
-        Some(url) if UPDATE_KEY.is_some() => Some(fetch_small(url).await?),
+        Some(url) if !UPDATE_KEY.trim().is_empty() => Some(fetch_small(url).await?),
         _ => None,
     };
     let expected = expected_sum(&pending, sums.as_deref(), UPDATE_KEY, sig.as_deref()).inspect_err(|e| crate::lerror!("{}", e))?;
@@ -447,11 +455,36 @@ pub async fn install(app: &AppHandle) -> Result<InstallResult, String> {
     }
 }
 
-#[cfg(windows)]
-fn old_exe(exe: &Path) -> PathBuf {
+/// `<ejecutable>.old` o `.new`.
+#[cfg(any(windows, test))]
+fn beside(exe: &Path, suffix: &str) -> PathBuf {
     let mut s = exe.as_os_str().to_owned();
-    s.push(".old");
+    s.push(suffix);
     PathBuf::from(s)
+}
+
+/// Pone `file` en el sitio de `exe`, y este en `.old`. La copia, que es lo que tarda y puede quedarse a medias
+/// (sin espacio, un corte de luz), se hace al lado y antes de tocar el que hay.
+#[cfg(any(windows, test))]
+fn replace_exe(file: &Path, exe: &Path) -> std::io::Result<()> {
+    let (old, new) = (beside(exe, ".old"), beside(exe, ".new"));
+    let _ = std::fs::remove_file(&old);
+    let copied = std::fs::copy(file, &new).and_then(|n| {
+        std::fs::File::options().write(true).open(&new)?.sync_all()?;
+        match n == file.metadata()?.len() {
+            true => Ok(()),
+            false => Err(std::io::ErrorKind::UnexpectedEof.into()),
+        }
+    });
+    let swapped = copied.and_then(|_| std::fs::rename(exe, &old)).and_then(|_| {
+        std::fs::rename(&new, exe).inspect_err(|_| {
+            let _ = std::fs::rename(&old, exe);
+        })
+    });
+    if swapped.is_err() {
+        let _ = std::fs::remove_file(&new);
+    }
+    swapped
 }
 
 /// Instalador NSIS de Tauri: /S sin ventanas, /R vuelve a abrir Nebula al terminar y /UPDATE
@@ -471,13 +504,7 @@ fn run_installer(file: &Path) -> Result<(), String> {
 #[cfg(windows)]
 fn swap_portable(file: &Path) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| t!("update.launchFailed", error = e))?;
-    let old = old_exe(&exe);
-    let _ = std::fs::remove_file(&old);
-    std::fs::rename(&exe, &old).map_err(|e| t!("update.replaceFailed", error = e))?;
-    if let Err(e) = std::fs::copy(file, &exe) {
-        let _ = std::fs::rename(&old, &exe);
-        return Err(t!("update.replaceFailed", error = e));
-    }
+    replace_exe(file, &exe).map_err(|e| t!("update.replaceFailed", error = e))?;
     let _ = std::fs::remove_file(file);
     std::process::Command::new(&exe)
         .arg(format!("--after-update={}", std::process::id()))
@@ -593,6 +620,23 @@ mod tests {
         assert_eq!(to_hex(&[0, 15, 255]), "000fff");
     }
 
+    #[test]
+    fn portable_exe_is_replaced_whole_or_not_at_all() {
+        let dir = std::env::temp_dir().join(format!("nebula-portable-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (exe, new) = (dir.join("Nebula.exe"), dir.join("bajado.exe"));
+        std::fs::write(&exe, "vieja").unwrap();
+        // Sin lo descargado, la de siempre sigue en su sitio.
+        assert!(replace_exe(&new, &exe).is_err());
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "vieja");
+        std::fs::write(&new, "nueva").unwrap();
+        replace_exe(&new, &exe).unwrap();
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "nueva");
+        assert_eq!(std::fs::read_to_string(beside(&exe, ".old")).unwrap(), "vieja");
+        assert!(!beside(&exe, ".new").exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     fn pending(version: &str, asset: &str) -> Pending {
         let asset = Asset { name: asset.into(), size: 1, browser_download_url: String::new() };
         Pending { version: version.into(), kind: "installer".into(), asset, sums_url: None, sig_url: None, file: None }
@@ -602,12 +646,12 @@ mod tests {
     fn nothing_is_installed_without_its_checksum() {
         let sums = format!("{}  Nebula_1.6.0_x64-setup.exe\n", "a".repeat(64));
         let p = pending("1.6.0", "Nebula_1.6.0_x64-setup.exe");
-        assert_eq!(expected_sum(&p, Some(sums.as_bytes()), None, None), Ok("a".repeat(64)));
-        assert!(expected_sum(&p, None, None, None).is_err());
-        assert!(expected_sum(&p, Some(b""), None, None).is_err());
-        assert!(expected_sum(&pending("1.6.0", "Nebula_1.6.0_android_arm64.apk"), Some(sums.as_bytes()), None, None).is_err());
+        assert_eq!(expected_sum(&p, Some(sums.as_bytes()), "", None), Ok("a".repeat(64)));
+        assert!(expected_sum(&p, None, "", None).is_err());
+        assert!(expected_sum(&p, Some(b""), "", None).is_err());
+        assert!(expected_sum(&pending("1.6.0", "Nebula_1.6.0_android_arm64.apk"), Some(sums.as_bytes()), "", None).is_err());
         // Una release 9.9.9 con los archivos de la 1.6.0.
-        assert!(expected_sum(&pending("9.9.9", "Nebula_1.6.0_x64-setup.exe"), Some(sums.as_bytes()), None, None).is_err());
+        assert!(expected_sum(&pending("9.9.9", "Nebula_1.6.0_x64-setup.exe"), Some(sums.as_bytes()), "", None).is_err());
     }
 
     /// Una firma hecha con las órdenes de docs/RELEASING.md (OpenSSL), como en la compilación.
@@ -621,10 +665,14 @@ mod tests {
         assert!(!signed_by(key, sums.as_bytes(), "AAAA"));
         assert!(!signed_by("AAAA", sums.as_bytes(), sig));
         let p = pending("1.6.0", "Nebula_1.6.0_x64-setup.exe");
-        assert!(expected_sum(&p, Some(sums.as_bytes()), Some(key), Some(sig.as_bytes())).is_ok());
+        assert!(expected_sum(&p, Some(sums.as_bytes()), key, Some(sig.as_bytes())).is_ok());
         // Con clave, sin firma no hay actualización.
-        assert!(expected_sum(&p, Some(sums.as_bytes()), Some(key), None).is_err());
-        // Una clave vacía (la variable sin definir en la compilación) es no tener clave.
-        assert!(expected_sum(&p, Some(sums.as_bytes()), Some(""), None).is_ok());
+        assert!(expected_sum(&p, Some(sums.as_bytes()), key, None).is_err());
+    }
+
+    /// Con una clave mal copiada, las apps no volverían a aceptar una actualización.
+    #[test]
+    fn the_key_that_goes_in_the_app_is_a_key() {
+        assert!(UPDATE_KEY.trim().is_empty() || public_key(UPDATE_KEY).is_some());
     }
 }

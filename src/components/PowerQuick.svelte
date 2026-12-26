@@ -3,12 +3,15 @@
 <script>
   // Panel de velocidad (app de escritorio): apagar, suspender o hibernar al vaciarse la cola, solo esta vez.
   import { invoke, listen } from '../lib/transport.js';
-    import { onMount } from 'svelte';
+  import { onMount } from 'svelte';
   import { scale } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
   import { t } from '../lib/i18n.svelte.js';
+  import { settingsPath } from '../lib/settingsNav.js';
   import Icon from './Icon.svelte';
   import { ui, toast, d } from '../lib/state.svelte.js';
+  import { call } from '../lib/remote.svelte.js';
+  import { pushLayer } from '../lib/layers.js';
 
   let open = $state(false);
   let cd = $state(null);
@@ -20,6 +23,10 @@
     listen('power-countdown', (e) => (cd = e.payload.remaining > 0 ? e.payload : null)).then((f) => offs.push(f));
     listen('power-cancelled', () => (cd = null)).then((f) => offs.push(f));
     return () => offs.forEach((f) => f());
+  });
+
+  $effect(() => {
+    if (open) return pushLayer(() => (open = false));
   });
 
   async function pick(mode) {
@@ -37,7 +44,7 @@
 
 <div class="pq">
   {#if cd && !cd.test}
-    <button class="pq-btn on" onclick={(e) => { e.stopPropagation(); invoke('power_cancel'); }} title={t('finish.quick.cancel')}>
+    <button class="pq-btn on" onclick={(e) => { e.stopPropagation(); call('power_cancel'); }} title={t('finish.quick.cancel')}>
       <Icon name="x" size={14} /> {t('finish.quick.cancelIn', { secs: cd.remaining })}
     </button>
   {:else}
@@ -59,7 +66,7 @@
           {#if armed?.power === m}<Icon name="check" size={14} />{/if}
         </button>
       {/each}
-      <div class="p-note">{armed && !armed.once ? t('finish.quick.always') : t('finish.quick.once')}</div>
+      <div class="p-note">{armed && !armed.once ? t('finish.quick.always', { path: settingsPath('post', t('settings.section.finish')) }) : t('finish.quick.once')}</div>
     </div>
   {/if}
 </div>
@@ -76,8 +83,8 @@
   .pq-btn:hover { color: var(--text); background: var(--panel-3); }
   .pq-btn.on { border-color: rgba(248, 113, 113, 0.45); color: #fca5a5; background: rgba(248, 113, 113, 0.08); }
   .popover {
-    position: absolute; right: 0; top: 34px; z-index: 30; width: 220px; padding: 6px;
-    background: var(--panel-2); box-shadow: var(--shadow); transform-origin: top right;
+    position: absolute; inset-inline-end: 0; top: 34px; z-index: 30; width: 220px; padding: 6px;
+    background: var(--panel-2); box-shadow: var(--shadow); transform-origin: top var(--end);
   }
   .p-title { padding: 6px 10px 4px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 650; }
   .pop-item {

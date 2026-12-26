@@ -19,7 +19,7 @@ chmod +x Nebula_*_linux_x86_64.AppImage
 ./Nebula_*_linux_x86_64.AppImage
 ```
 
-Keep it in a fixed folder (for example `~/Applications`): the `.nzb` association and "Start with the system" point to where it is, and are rewritten on every start if you move it. On distributions without FUSE 2 (Ubuntu 24.04 and later), install `libfuse2t64` or run it with `--appimage-extract-and-run`.
+Keep it in a fixed folder (for example `~/Applications`): the `.nzb` association and "Start with the system" point to where it is, and are updated when you open it if you've moved it. On distributions without FUSE 2 (Ubuntu 24.04 and later), install `libfuse2t64` or run it with `--appimage-extract-and-run`.
 
 **.deb**:
 
@@ -27,7 +27,7 @@ Keep it in a fixed folder (for example `~/Applications`): the `.nzb` association
 sudo apt install ./Nebula_*_linux_amd64.deb
 ```
 
-It installs `nebula` with `nebula-par2` and `nebula-7zz` in `/usr/bin`, a menu entry and the `.nzb` association. `sudo apt remove nebula` uninstalls it (your data stays).
+It installs `nebula` with `nebula-par2` and `nebula-7zz` in `/usr/bin`, a menu entry and the `.nzb` association. `sudo apt remove nebula` uninstalls it (your data stays). The [command line](CLI.md) is called `nebula` too: if you want both, install it with another name, such as `/usr/local/bin/nebula-cli`.
 
 **macOS**: open the `.dmg` and drag Nebula to Applications. The app isn't signed with an Apple certificate, so the first time macOS refuses to open it: right-click Nebula in Applications → **Open** → **Open**. On macOS 15 and later, if there's no Open button, go to **System Settings → Privacy & Security** and press **Open Anyway** next to Nebula. You only need to do this once.
 
@@ -40,6 +40,7 @@ It installs `nebula` with `nebula-par2` and `nebula-7zz` in `/usr/bin`, a menu e
 | Open `.nzb` with Nebula | **Settings → General → System**. Also declared by the `.deb` | Declared by the app: Finder → Get Info → Open with → Nebula → Change All |
 | Start with the system | `~/.config/autostart/nebula.desktop` | `~/Library/LaunchAgents/com.nebula.downloader.plist` |
 | Shut down, sleep, hibernate on finish | `systemctl poweroff / suspend / hibernate` (hibernate needs swap set up for it) | Shut down asks System Events (macOS asks for permission once); sleep and hibernate both sleep |
+| Keep the computer awake while downloading | Through systemd (`systemd-inhibit`) | Yes |
 | Watch the clipboard | Yes (X11, and Wayland through XWayland) | Yes |
 | Passwords | The encryption key goes to the keyring (GNOME Keyring, KWallet) through the Secret Service | The key goes to the Keychain |
 
@@ -84,4 +85,4 @@ dev/desktop-tools.sh universal-apple-darwin
 npx tauri build --target universal-apple-darwin --config src-tauri/tauri.tools.conf.json
 ```
 
-The `.dmg` ends up in `target/universal-apple-darwin/release/bundle/dmg/`. GitHub Actions builds both (`linux` and `macos` jobs in `.github/workflows/build.yml`) and publishes them in the Release.
+The `.dmg` ends up in `target/universal-apple-darwin/release/bundle/dmg/`. GitHub Actions builds both, the Linux ones in an Ubuntu 22.04 container so that they also work on older distributions, and publishes them in the Release ([RELEASING.md](RELEASING.md)). The versions of par2 and 7-Zip are in `dev/tools.sh`.

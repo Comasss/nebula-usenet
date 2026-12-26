@@ -11,7 +11,9 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::OnceLock;
+use std::time::Duration;
 use tauri::plugin::{Builder, PluginHandle, TauriPlugin};
 use tauri::Wry;
 
@@ -27,9 +29,38 @@ pub fn plugin() -> TauriPlugin<Wry> {
         .build()
 }
 
+/// Cómo está la ventana, que puede cerrarse y volver a abrirse con Nebula en marcha. Lo dice MainActivity.kt.
+static WINDOW: AtomicI32 = AtomicI32::new(OPEN);
+const OPEN: i32 = 0;
+/// Se está abriendo o cerrando. Todo lo que se le pide a Android pasa por un buzón de ocho huecos (el de wry) que
+/// vacía el hilo principal. Si está lleno justo cuando es ese hilo el que tiene que dejar algo en él, la app se
+/// queda parada para siempre: mientras tanto no se le manda nada.
+const BUSY: i32 = 2;
+
+#[no_mangle]
+pub extern "system" fn Java_com_nebula_downloader_WindowState_set(_env: *mut libc::c_void, _class: *mut libc::c_void, state: i32) {
+    WINDOW.store(state, Ordering::SeqCst);
+}
+
+/// Si hay una interfaz a la que mandarle los eventos. Al abrirse otra vez, lo vuelve a pedir todo.
+pub fn window_open() -> bool {
+    WINDOW.load(Ordering::SeqCst) == OPEN
+}
+
+/// Espera a que la ventana acabe de abrirse o cerrarse.
+async fn settled() {
+    for _ in 0..600 {
+        if WINDOW.load(Ordering::SeqCst) != BUSY {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
 /// Llama a un comando del plugin de Kotlin. Nunca desde el hilo principal de Android.
 async fn call<T: DeserializeOwned>(cmd: &str, payload: serde_json::Value) -> Result<T, String> {
     let bridge = BRIDGE.get().ok_or_else(|| "Android bridge not ready".to_string())?;
+    settled().await;
     bridge.run_mobile_plugin_async(cmd, payload).await.map_err(|e| e.to_string())
 }
 
@@ -46,18 +77,37 @@ pub fn notify(title: &str, body: &str) {
     fire("showNotification", json!({ "title": title, "body": body }));
 }
 
-/// Mantiene (o retira) el servicio en primer plano mientras haya descargas activas.
+/// Mantiene (o retira) el servicio en primer plano mientras haya descargas activas. Se le dice a Android de una en
+/// una y siempre lo último: varias a la vez, esperando a que se abra la ventana, llegarían en cualquier orden y el
+/// servicio podría quedarse encendido sin descargas, o al revés.
 pub fn keep_alive(active: bool, text: &str) {
-    static LAST: Mutex<Option<(bool, String)>> = Mutex::new(None);
+    /// Lo que tiene que haber, y si alguien se lo está diciendo ya a Android.
+    static STATE: Mutex<((bool, String), bool)> = Mutex::new(((false, String::new()), false));
     let next = (active, if active { text.to_string() } else { String::new() });
     {
-        let mut last = LAST.lock();
-        if last.as_ref() == Some(&next) {
+        let mut st = STATE.lock();
+        if st.0 == next {
             return;
         }
-        *last = Some(next);
+        st.0 = next;
+        if std::mem::replace(&mut st.1, true) {
+            return;
+        }
     }
-    fire("keepAlive", json!({ "active": active, "text": text }));
+    tauri::async_runtime::spawn(async move {
+        loop {
+            settled().await;
+            let now = STATE.lock().0.clone();
+            if let Err(e) = call::<serde_json::Value>("keepAlive", json!({ "active": now.0, "text": now.1 })).await {
+                crate::lwarn!("Android keepAlive: {}", e);
+            }
+            let mut st = STATE.lock();
+            if st.0 == now {
+                st.1 = false;
+                return;
+            }
+        }
+    });
 }
 
 pub fn open_path(path: &str) -> Result<(), String> {
@@ -98,6 +148,8 @@ struct Resume {
     files: Vec<String>,
     urls: Vec<String>,
     clipboard: String,
+    errors: Vec<String>,
+    more: bool,
 }
 
 #[derive(Serialize, Default)]
@@ -109,14 +161,18 @@ pub struct ResumeInfo {
     pub urls: Vec<String>,
     /// Texto del portapapeles, para buscar enlaces a NZB (solo si está activado).
     pub clipboard: String,
+    /// Por qué no se ha podido leer algún archivo que se ha abierto con Nebula.
+    pub errors: Vec<String>,
     /// Si Nebula puede escribir en el almacenamiento compartido (Descargas…).
     pub storage: bool,
+    /// Aún se está copiando algún archivo: hay que volver a preguntar.
+    pub more: bool,
 }
 
 /// La app vuelve a primer plano: archivos pendientes, portapapeles y permiso de almacenamiento.
 pub async fn resume(read_clipboard: bool) -> ResumeInfo {
     let r: Resume = call("resume", json!({ "clipboard": read_clipboard })).await.unwrap_or_default();
-    ResumeInfo { files: r.files, urls: r.urls, clipboard: r.clipboard, storage: storage_access().await }
+    ResumeInfo { files: r.files, urls: r.urls, clipboard: r.clipboard, errors: r.errors, storage: storage_access().await, more: r.more }
 }
 
 #[derive(Default, Deserialize)]

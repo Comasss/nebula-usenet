@@ -8,8 +8,10 @@
 //! mismo resultado que con NNTP pero a la velocidad de su CDN.
 use crate::config::DebridConfig;
 use md5::{Digest, Md5};
+use parking_lot::Mutex;
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
@@ -88,15 +90,25 @@ pub struct DebridError {
     pub msg: String,
     /// Código de error del servicio (p. ej. DUPLICATE_ITEM), si lo hay.
     pub code: String,
+    /// Cuánto pide el servicio que se espere.
+    pub after: Option<Duration>,
 }
 
 impl DebridError {
     pub fn new(kind: ErrKind, msg: impl Into<String>) -> Self {
-        Self { kind, msg: msg.into(), code: String::new() }
+        Self { kind, msg: msg.into(), code: String::new(), after: None }
     }
-    fn with_code(mut self, code: &str) -> Self {
+    pub fn with_code(mut self, code: &str) -> Self {
         self.code = code.to_string();
         self
+    }
+    /// No ha llegado ninguna respuesta: puede que lo que no funcione sea la conexión a internet.
+    pub fn offline(&self) -> bool {
+        self.code == "NET"
+    }
+    /// La descarga o el archivo ya no están en el servicio.
+    pub fn is_gone(&self) -> bool {
+        matches!(self.code.as_str(), "ITEM_NOT_FOUND" | "not_found")
     }
 }
 
@@ -107,13 +119,26 @@ impl std::fmt::Display for DebridError {
 }
 
 /// NZB aceptado por el servicio. Si queda en su cola todavía no tiene `id`: se localiza por `hash`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Submitted {
     pub id: String,
     pub hash: String,
     /// El NZB llegó entero pero el servicio no confirmó (p. ej. HTTP 504 de su pasarela): puede que lo
     /// esté procesando igualmente, así que hay que comprobarlo por `hash` antes de volver a subirlo.
     pub unconfirmed: bool,
+    /// Ya estaba en la cuenta: puede ser un intento anterior que falló.
+    pub existing: bool,
+}
+
+/// Una descarga en el servicio: lo que hace falta para seguirla y para quitarla.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Remote {
+    pub id: String,
+    pub hash: String,
+    /// Carpeta que Nebula ha creado en el servicio solo para esta descarga (Premiumize).
+    pub folder: String,
+    /// Archivos que no están en una carpeta propia: se borran uno a uno.
+    pub loose: Vec<String>,
 }
 
 /// Archivo ya descargado en el servicio. `path` es relativo (sin la carpeta raíz del release).
@@ -128,8 +153,13 @@ pub struct RemoteFile {
 pub enum RemoteState {
     /// El servicio aún lo está descargando o procesando (o lo tiene en cola).
     Working { percent: f64, speed: u64, eta: u64, state: String },
-    /// Terminado: archivos disponibles. `folder` identifica la carpeta remota (para borrarla después).
-    Ready { files: Vec<RemoteFile>, folder: String },
+    /// Terminado: archivos disponibles. `loose`: no están en una carpeta creada para esta descarga.
+    Ready { files: Vec<RemoteFile>, loose: bool },
+    /// No aparece ni en la lista ni en la cola del servicio. Recién enviado es normal; si dura, es que
+    /// lo han quitado.
+    Missing,
+    /// Ha terminado, pero todavía no enseña ningún archivo.
+    Empty,
     Failed(String),
 }
 
@@ -138,14 +168,14 @@ pub struct Status {
     /// Id descubierto si antes no se conocía (estaba en la cola del servicio).
     pub id: Option<String>,
     pub state: RemoteState,
-    /// Buscado por hash, no aparece ni en la lista ni en la cola del servicio.
-    pub missing: bool,
 }
 
 pub struct Upload<'a> {
     pub nzb: &'a [u8],
     pub name: &'a str,
     pub password: Option<&'a str>,
+    /// Carpeta del servicio en la que dejar la descarga (la de `prepare`).
+    pub folder: &'a str,
     /// Post-procesado de TorBox: -1 por defecto (reparar, extraer y borrar), 0 nada, 1 reparar,
     /// 2 reparar y extraer, 3 reparar, extraer y borrar.
     pub post_processing: i32,
@@ -184,6 +214,15 @@ fn unknown(kind: &str) -> DebridError {
     DebridError::new(ErrKind::Fatal, t!("debrid.unknown", kind = kind))
 }
 
+/// Lo que hay que hacer en el servicio antes de enviar: en Premiumize, crear la carpeta en la que dejará
+/// esta descarga. Devuelve esa carpeta, o nada si no hace falta.
+pub async fn prepare(cfg: &DebridConfig, name: &str) -> Result<String, DebridError> {
+    match cfg.kind.as_str() {
+        "premiumize" => premiumize::prepare(key(cfg)?, name).await,
+        _ => Ok(String::new()),
+    }
+}
+
 /// Envía el NZB al servicio.
 pub async fn submit(cfg: &DebridConfig, up: &Upload<'_>) -> Result<Submitted, DebridError> {
     let k = key(cfg)?;
@@ -200,11 +239,11 @@ pub fn finds_by_hash(cfg: &DebridConfig) -> bool {
 }
 
 /// Estado de una descarga enviada.
-pub async fn status(cfg: &DebridConfig, id: &str, hash: &str) -> Result<Status, DebridError> {
+pub async fn status(cfg: &DebridConfig, r: &Remote) -> Result<Status, DebridError> {
     let k = key(cfg)?;
     match cfg.kind.as_str() {
-        "torbox" => torbox::status(k, id, hash).await,
-        "premiumize" => premiumize::status(k, id).await,
+        "torbox" => torbox::status(k, &r.id, &r.hash).await,
+        "premiumize" => premiumize::status(k, &r.id, &r.folder).await,
         other => Err(unknown(other)),
     }
 }
@@ -219,14 +258,25 @@ pub async fn file_link(cfg: &DebridConfig, id: &str, file_id: &str) -> Result<St
     }
 }
 
-/// Borra la descarga (y sus archivos) del servicio.
-pub async fn remove(cfg: &DebridConfig, id: &str, folder: &str) -> Result<(), DebridError> {
+/// Quita la descarga (y sus archivos) del servicio, aunque siga en su cola.
+pub async fn remove(cfg: &DebridConfig, r: &Remote) -> Result<(), DebridError> {
     let k = key(cfg)?;
     match cfg.kind.as_str() {
-        "torbox" => torbox::remove(k, id).await,
-        "premiumize" => premiumize::remove(k, id, folder).await,
+        "torbox" => torbox::remove(k, r).await,
+        "premiumize" => premiumize::remove(k, r).await,
         other => Err(unknown(other)),
     }
+}
+
+/// ¿Contesta el servicio? Da igual qué diga.
+pub async fn reachable(cfg: &DebridConfig) -> bool {
+    let Ok(k) = key(cfg) else { return false };
+    let res = match cfg.kind.as_str() {
+        "torbox" => torbox::account(k).await,
+        "premiumize" => premiumize::account(k).await,
+        _ => return false,
+    };
+    !matches!(res, Err(e) if e.offline())
 }
 
 /// ¿El servicio ya tiene este NZB en caché (descarga instantánea)? Solo TorBox lo permite.
@@ -272,9 +322,12 @@ fn net(label: &str, e: reqwest::Error) -> DebridError {
     DebridError::new(ErrKind::Transient, msg).with_code("NET")
 }
 
+/// Respuesta que no es del propio servicio (no trae su JSON): normalmente, de la pasarela que tiene delante.
 fn http_status(label: &str, status: u16) -> DebridError {
     let e = match status {
-        401 | 403 => DebridError::new(ErrKind::Auth, t!("debrid.keyRejected", name = label, status = status)),
+        401 => DebridError::new(ErrKind::Auth, t!("debrid.keyRejected", name = label, status = status)),
+        // La clave la rechaza el servicio, con su JSON. Un 403 de la pasarela es un filtro, y se pasa.
+        403 => DebridError::new(ErrKind::Transient, t!("debrid.serverError", name = label, status = status)),
         429 => DebridError::new(ErrKind::Busy, t!("debrid.rateLimited", name = label)),
         500..=599 => DebridError::new(ErrKind::Transient, t!("debrid.serverError", name = label, status = status)),
         200..=299 => DebridError::new(ErrKind::Transient, t!("debrid.badResponse", name = label)),
@@ -289,20 +342,61 @@ fn no_answer(e: &DebridError) -> bool {
     e.kind == ErrKind::Transient && (e.code.starts_with("HTTP_5") || e.code == "NET")
 }
 
+/// Manda una petición y devuelve el estado, el cuerpo y la espera que pide el servicio (`Retry-After`).
+async fn fetch(label: &str, req: reqwest::RequestBuilder) -> Result<(u16, bytes::Bytes, Option<Duration>), DebridError> {
+    let resp = req.send().await.map_err(|e| net(label, e))?;
+    let status = resp.status().as_u16();
+    let after = retry_after(resp.headers());
+    let body = resp.bytes().await.map_err(|e| net(label, e))?;
+    Ok((status, body, after))
+}
+
+fn retry_after(h: &reqwest::header::HeaderMap) -> Option<Duration> {
+    let secs: u64 = h.get(reqwest::header::RETRY_AFTER)?.to_str().ok()?.trim().parse().ok()?;
+    Some(Duration::from_secs(secs.clamp(1, 3600)))
+}
+
+type Listing = Arc<tokio::sync::Mutex<Option<(Instant, Arc<Vec<Value>>)>>>;
+static LISTS: LazyLock<Mutex<HashMap<String, Listing>>> = LazyLock::new(Default::default);
+/// Lo que vale una lista de la cuenta (menos que lo que se espera entre dos consultas).
+const LIST_TTL: Duration = Duration::from_secs(4);
+
+/// Una lista de la cuenta que comparten durante unos segundos todas las descargas: con muchas en marcha,
+/// cada una pediría la misma, y los servicios limitan las peticiones. `fresh`: no vale la que ya hubiera.
+async fn shared<F>(name: String, fresh: bool, load: F) -> Result<Arc<Vec<Value>>, DebridError>
+where
+    F: std::future::Future<Output = Result<Vec<Value>, DebridError>>,
+{
+    let asked = Instant::now();
+    let slot = LISTS.lock().entry(name).or_default().clone();
+    let mut slot = slot.lock().await;
+    if let Some((at, list)) = slot.as_ref() {
+        // La que otra descarga haya traído mientras se esperaba el turno también es nueva.
+        if at.elapsed() < LIST_TTL && (!fresh || *at >= asked) {
+            return Ok(list.clone());
+        }
+    }
+    let at = Instant::now();
+    let list = Arc::new(load.await?);
+    *slot = Some((at, list.clone()));
+    Ok(list)
+}
+
 /// Envía una subida vigilando su avance mediante `sent`: se aborta si se atasca `UPLOAD_STALL` o si, enviado
-/// todo, la respuesta tarda más de `UPLOAD_REPLY`. Devuelve el estado HTTP y el cuerpo.
-async fn upload(label: &str, req: reqwest::RequestBuilder, sent: &AtomicU64, total: u64) -> Result<(u16, bytes::Bytes), DebridError> {
-    let fut = async {
-        let resp = req.send().await?;
-        let status = resp.status().as_u16();
-        Ok::<_, reqwest::Error>((status, resp.bytes().await?))
-    };
+/// todo, la respuesta tarda más de `UPLOAD_REPLY`. Devuelve lo mismo que `fetch`.
+async fn upload(
+    label: &str,
+    req: reqwest::RequestBuilder,
+    sent: &AtomicU64,
+    total: u64,
+) -> Result<(u16, bytes::Bytes, Option<Duration>), DebridError> {
+    let fut = fetch(label, req);
     tokio::pin!(fut);
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     let (mut last, mut since) = (u64::MAX, Instant::now());
     loop {
         tokio::select! {
-            r = &mut fut => return r.map_err(|e| net(label, e)),
+            r = &mut fut => return r,
             _ = tick.tick() => {
                 let now = sent.load(Ordering::Relaxed);
                 if now != last {
@@ -427,10 +521,11 @@ mod torbox {
     }
 
     async fn send(req: reqwest::RequestBuilder) -> Result<Value, DebridError> {
-        let resp = req.send().await.map_err(|e| net(LABEL, e))?;
-        let status = resp.status().as_u16();
-        let body = resp.bytes().await.map_err(|e| net(LABEL, e))?;
-        envelope(status, &body)
+        read(fetch(LABEL, req).await?)
+    }
+
+    fn read((status, body, after): (u16, bytes::Bytes, Option<Duration>)) -> Result<Value, DebridError> {
+        envelope(status, &body).map_err(|e| DebridError { after, ..e })
     }
 
     /// Respuesta de TorBox: {"success": bool, "error": código, "detail": texto, "data": …}
@@ -445,7 +540,17 @@ mod torbox {
     pub(super) fn error_for(status: u16, code: &str, detail: &str) -> DebridError {
         use ErrKind::*;
         let d = if detail.is_empty() { code } else { detail };
-        let e = match code {
+        let mut code = code.to_string();
+        // Un mismo código para dos cosas: ya está en su cola, o en ella no caben más.
+        if code == "DIFF_ISSUE" {
+            let l = detail.to_ascii_lowercase();
+            if l.contains("already queued") {
+                code = "DUPLICATE_ITEM".into();
+            } else if l.contains("maximum") {
+                code = "ACTIVE_LIMIT".into();
+            }
+        }
+        let e = match code.as_str() {
             "NO_AUTH" | "BAD_TOKEN" | "AUTH_ERROR" => {
                 DebridError::new(Auth, t!("debrid.keyRejectedTab", name = "TorBox"))
             }
@@ -472,7 +577,10 @@ mod torbox {
                 _ => DebridError::new(Fatal, format!("TorBox: {}", d)),
             },
         };
-        e.with_code(code)
+        if code.is_empty() {
+            code = format!("HTTP_{}", status);
+        }
+        e.with_code(&code)
     }
 
     pub async fn submit(key: &str, up: &Upload<'_>) -> Result<Submitted, DebridError> {
@@ -486,18 +594,14 @@ mod torbox {
         }
         let req = UPLOAD.post(format!("{}/usenet/createusenetdownload", base())).bearer_auth(key).multipart(form);
         let total = up.nzb.len() as u64;
-        let res = match upload(LABEL, req, &up.sent, total).await {
-            Ok((status, body)) => envelope(status, &body),
-            Err(e) => Err(e),
-        };
-        match res {
+        match upload(LABEL, req, &up.sent, total).await.and_then(read) {
             Ok(data) => Ok(parse_created(&data, &hash)),
             // Ya estaba en la cuenta: se localiza por su hash.
-            Err(e) if e.code == "DUPLICATE_ITEM" => Ok(Submitted { id: String::new(), hash, unconfirmed: false }),
+            Err(e) if e.code == "DUPLICATE_ITEM" => Ok(Submitted { hash, existing: true, ..Default::default() }),
             // Con NZB grandes la pasarela de TorBox corta (HTTP 504) mientras su servidor aún lo analiza y
             // suele acabar añadiéndolo: se busca por su hash en vez de subirlo otra vez en bucle.
             Err(e) if no_answer(&e) && up.sent.load(Ordering::Relaxed) >= total => {
-                Ok(Submitted { id: String::new(), hash, unconfirmed: true })
+                Ok(Submitted { hash, unconfirmed: true, ..Default::default() })
             }
             Err(e) => Err(e),
         }
@@ -509,54 +613,92 @@ mod torbox {
         Submitted {
             id: id_of(data, "usenetdownload_id").unwrap_or_default(),
             hash: if h.is_empty() { hash.to_string() } else { h },
-            unconfirmed: false,
+            ..Default::default()
         }
     }
 
     pub async fn status(key: &str, id: &str, hash: &str) -> Result<Status, DebridError> {
-        let url = format!("{}/usenet/mylist", base());
         if !id.is_empty() {
-            let data = send(API.get(&url).bearer_auth(key).query(&[("id", id), ("bypass_cache", "true")])).await?;
-            let item = match data {
-                Value::Array(a) => a.into_iter().next(),
-                v @ Value::Object(_) => Some(v),
-                _ => None,
-            };
-            return Ok(Status {
-                id: None,
-                state: item.map(|v| parse_item(&v)).unwrap_or_else(|| RemoteState::Failed(t!("debrid.gone", name = "TorBox"))),
-                missing: false,
-            });
+            let state = item(key, id).await?.map_or(RemoteState::Missing, |v| parse_item(&v));
+            return Ok(Status { id: None, state });
         }
-        let data = send(API.get(&url).bearer_auth(key).query(&[("bypass_cache", "true")])).await?;
-        let found = data
-            .as_array()
-            .and_then(|a| a.iter().find(|x| !hash.is_empty() && str_of(x, "hash").eq_ignore_ascii_case(hash)));
-        if let Some(v) = found {
-            return Ok(Status { id: id_of(v, "id"), state: parse_item(v), missing: false });
+        if let Some(v) = find(&list(key, "usenet/mylist", ("files", "false")).await?, hash) {
+            return Ok(Status { id: id_of(v, "id"), state: parse_item(v) });
         }
         // Sin id todavía: o está en la cola de TorBox (sin hueco libre) o aún no lo ha añadido.
-        let queued = match send(API.get(format!("{}/queued/getqueued", base())).bearer_auth(key).query(&[("type", "usenet"), ("bypass_cache", "true")])).await {
-            Ok(Value::Array(a)) => a.iter().any(|x| !hash.is_empty() && str_of(x, "hash").eq_ignore_ascii_case(hash)),
-            _ => false,
+        let queued = find(&list(key, "queued/getqueued", ("type", "usenet")).await?, hash).is_some();
+        let waiting = RemoteState::Working { percent: 0.0, speed: 0, eta: 0, state: t!("remote.queued") };
+        Ok(Status { id: None, state: if queued { waiting } else { RemoteState::Missing } })
+    }
+
+    fn find<'a>(list: &'a [Value], hash: &str) -> Option<&'a Value> {
+        list.iter().find(|x| !hash.is_empty() && str_of(x, "hash").eq_ignore_ascii_case(hash))
+    }
+
+    /// Una descarga de la cuenta, con sus archivos.
+    async fn item(key: &str, id: &str) -> Result<Option<Value>, DebridError> {
+        let ask = |path: &str| API.get(format!("{}/{}", base(), path)).bearer_auth(key).query(&[("id", id), ("bypass_cache", "true")]);
+        let data = match send(ask("usenet/myitem")).await {
+            // Donde aún no existe esa petición, la de antes.
+            Err(e) if e.code == "HTTP_404" || e.code == "ENDPOINT_NOT_FOUND" => send(ask("usenet/mylist")).await,
+            r => r,
         };
-        Ok(Status {
-            id: None,
-            state: RemoteState::Working { percent: 0.0, speed: 0, eta: 0, state: t!("remote.queued") },
-            missing: !queued,
+        Ok(match data {
+            // Si no hiciera caso del id, vendrían todas.
+            Ok(Value::Array(a)) => a.into_iter().find(|v| str_of(v, "id") == id),
+            Ok(v @ Value::Object(_)) => Some(v),
+            Ok(_) => None,
+            Err(e) if e.is_gone() => None,
+            Err(e) => return Err(e),
         })
+    }
+
+    /// Una lista entera de la cuenta: la de descargas o la de lo que espera en su cola.
+    async fn list(key: &str, path: &'static str, extra: (&'static str, &'static str)) -> Result<Arc<Vec<Value>>, DebridError> {
+        const PAGE: usize = 1000;
+        let load = async {
+            let mut out = Vec::new();
+            for page in 0..10 {
+                let offset = (page * PAGE).to_string();
+                let query = [("bypass_cache", "true"), ("offset", &offset), ("limit", "1000"), extra];
+                let n = match send(API.get(format!("{}/{}", base(), path)).bearer_auth(key).query(&query)).await {
+                    Ok(Value::Array(a)) => {
+                        let n = a.len();
+                        out.extend(a);
+                        n
+                    }
+                    Ok(_) => 0,
+                    // Así dice que no hay ninguna.
+                    Err(e) if e.is_gone() => 0,
+                    Err(e) => return Err(e),
+                };
+                if n < PAGE {
+                    break;
+                }
+            }
+            Ok(out)
+        };
+        shared(format!("{} {} {}", base(), path, key), false, load).await
     }
 
     /// Un elemento de /usenet/mylist.
     pub(super) fn parse_item(v: &Value) -> RemoteState {
         let state = str_of(v, "download_state");
         let lower = state.to_ascii_lowercase();
+        // Los archivos ya no están en TorBox, aunque la entrada siga ahí.
+        if lower.contains("expired") || lower.contains("missing") {
+            return RemoteState::Failed(t!("torbox.failed", detail = state));
+        }
         let files = parse_files(v);
-        if bool_of(v, "download_finished") && bool_of(v, "download_present") && !files.is_empty() {
-            return RemoteState::Ready { files, folder: String::new() };
+        let ended = bool_of(v, "download_finished") && bool_of(v, "download_present");
+        if ended && !files.is_empty() {
+            return RemoteState::Ready { files, loose: false };
         }
         if lower.contains("fail") || lower.contains("error") {
             return RemoteState::Failed(t!("torbox.failed", detail = state));
+        }
+        if ended {
+            return RemoteState::Empty;
         }
         RemoteState::Working {
             percent: percent(num(v, "progress")),
@@ -605,7 +747,7 @@ mod torbox {
             t!("remote.moving")
         } else if l.starts_with("fetch") || l.starts_with("grab") || l.starts_with("metadl") || state.is_empty() {
             t!("remote.preparing")
-        } else if l.starts_with("completed") || l.starts_with("cached") {
+        } else if l.starts_with("completed") || l.starts_with("cached") || l.starts_with("process") {
             t!("remote.finishing")
         } else {
             state.to_string()
@@ -626,15 +768,39 @@ mod torbox {
             .ok_or_else(|| DebridError::new(ErrKind::Transient, t!("debrid.noLink", name = "TorBox")))
     }
 
-    pub async fn remove(key: &str, id: &str) -> Result<(), DebridError> {
+    /// Quita una descarga esté donde esté: en la lista, en la cola de TorBox o recién enviada, cuando
+    /// todavía no aparece en ninguna de las dos.
+    pub async fn remove(key: &str, r: &Remote) -> Result<(), DebridError> {
+        if !r.id.is_empty() {
+            return control(key, "usenet/controlusenetdownload", "usenet_id", &r.id).await;
+        }
+        if r.hash.is_empty() {
+            return Ok(());
+        }
+        for wait in [0, 15, 60, 240] {
+            tokio::time::sleep(Duration::from_secs(wait)).await;
+            if let Some(id) = find(&list(key, "usenet/mylist", ("files", "false")).await?, &r.hash).and_then(|v| id_of(v, "id")) {
+                return control(key, "usenet/controlusenetdownload", "usenet_id", &id).await;
+            }
+            if let Some(id) = find(&list(key, "queued/getqueued", ("type", "usenet")).await?, &r.hash).and_then(|v| id_of(v, "id")) {
+                return control(key, "queued/controlqueued", "queued_id", &id).await;
+            }
+        }
+        Ok(())
+    }
+
+    async fn control(key: &str, path: &str, field: &str, id: &str) -> Result<(), DebridError> {
         let Ok(n) = id.parse::<i64>() else { return Ok(()) };
-        let body = serde_json::json!({ "usenet_id": n, "operation": "delete" });
+        let body = serde_json::json!({ field: n, "operation": "delete" });
         let req = API
-            .post(format!("{}/usenet/controlusenetdownload", base()))
+            .post(format!("{}/{}", base(), path))
             .bearer_auth(key)
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(body.to_string());
-        send(req).await.map(|_| ())
+        match send(req).await {
+            Err(e) if !e.is_gone() => Err(e),
+            _ => Ok(()),
+        }
     }
 
     pub async fn cached(key: &str, hash: &str) -> Result<bool, DebridError> {
@@ -696,18 +862,23 @@ mod premiumize {
             .unwrap_or_else(|| "https://www.premiumize.me/api".into())
     }
 
+    /// Las carpetas creadas para una sola descarga se guardan con esta marca. Las que apuntaba la 1.13.2
+    /// no la llevan, y no se borran: podían ser la carpeta donde se había dejado el resultado.
+    const OWN: &str = "own:";
+
     async fn send(req: reqwest::RequestBuilder) -> Result<Value, DebridError> {
-        let resp = req.send().await.map_err(|e| net(LABEL, e))?;
-        let status = resp.status().as_u16();
-        let body = resp.bytes().await.map_err(|e| net(LABEL, e))?;
-        envelope(status, &body)
+        read(fetch(LABEL, req).await?)
     }
 
-    /// Respuesta de Premiumize: {"status": "success" | "error", "message": …, …campos}
+    fn read((status, body, after): (u16, bytes::Bytes, Option<Duration>)) -> Result<Value, DebridError> {
+        envelope(status, &body).map_err(|e| DebridError { after, ..e })
+    }
+
+    /// Respuesta de Premiumize: {"status": "success" | "error", "message": …, "code": …, …campos}
     pub(super) fn envelope(status: u16, body: &[u8]) -> Result<Value, DebridError> {
         let Ok(v) = serde_json::from_slice::<Value>(body) else { return Err(http_status(LABEL, status)) };
         if str_of(&v, "status") == "error" {
-            return Err(error_for(status, &str_of(&v, "message")));
+            return Err(error_for(status, &str_of(&v, "code"), &str_of(&v, "message")));
         }
         if !(200..300).contains(&status) {
             return Err(http_status(LABEL, status));
@@ -715,41 +886,68 @@ mod premiumize {
         Ok(v)
     }
 
-    pub(super) fn error_for(status: u16, message: &str) -> DebridError {
+    pub(super) fn error_for(status: u16, code: &str, message: &str) -> DebridError {
         use ErrKind::*;
         let l = message.to_ascii_lowercase();
-        if l.contains("not logged in") || l.contains("apikey") || l.contains("api key") || status == 401 {
-            DebridError::new(Auth, t!("debrid.keyRejectedTab", name = "Premiumize"))
-        } else if l.contains("already added") {
-            DebridError::new(Fatal, t!("debrid.duplicate", name = "Premiumize")).with_code("DUPLICATE")
-        } else if status == 429 || l.contains("too many") {
-            DebridError::new(Busy, t!("debrid.rateLimited", name = "Premiumize"))
-        } else if status >= 500 {
-            DebridError::new(Transient, t!("debrid.tempError", name = "Premiumize", detail = message))
-        } else if message.is_empty() {
-            http_status(LABEL, status)
-        } else {
-            DebridError::new(Fatal, format!("Premiumize: {}", message))
+        let detail = if message.is_empty() { code } else { message };
+        let rejected = || DebridError::new(Auth, t!("debrid.keyRejectedTab", name = LABEL));
+        let limited = || DebridError::new(Busy, t!("debrid.rateLimited", name = LABEL));
+        let temporary = || DebridError::new(Transient, t!("debrid.tempError", name = LABEL, detail = detail));
+        let e = match code {
+            _ if l.contains("already added") => {
+                return DebridError::new(Fatal, t!("debrid.duplicate", name = LABEL)).with_code("DUPLICATE");
+            }
+            "authentication_failed" => rejected(),
+            "rate_limit_reached" => limited(),
+            // Se han acabado los puntos o las descargas a la vez: pasa con el tiempo.
+            "account_limit_reached" | "service_limit_reached" => DebridError::new(Busy, t!("premiumize.limit", detail = detail)),
+            "transient_error" | "link_generation_failed" | "service_down" | "semi_permanent_error" | "unknown_error" => temporary(),
+            // Sin código, por el texto.
+            "" if l.contains("not logged in") || l.contains("apikey") || l.contains("api key") || status == 401 => rejected(),
+            "" if status == 429 || l.contains("too many") => limited(),
+            _ if status >= 500 => temporary(),
+            _ if detail.is_empty() => http_status(LABEL, status),
+            _ => DebridError::new(Fatal, format!("Premiumize: {}", detail)),
+        };
+        e.with_code(code)
+    }
+
+    /// Crea la carpeta en la que Premiumize dejará esta descarga. Sin ella, `folder_id` es la carpeta donde
+    /// se ha colocado el resultado, que puede ser una con más cosas: borrarla se lo llevaría todo. El nombre
+    /// no se repite para que nunca sea una que ya existía.
+    pub async fn prepare(key: &str, name: &str) -> Result<String, DebridError> {
+        let title = format!("{} [{}]", name, &crate::util::new_id()[..8]);
+        match send(post(key, "folder/create", "name", &title)).await {
+            Ok(v) => Ok(id_of(&v, "id").map(|id| format!("{}{}", OWN, id)).unwrap_or_default()),
+            // Se envía sin carpeta propia, y al acabar se borran solo los archivos que haya dejado.
+            Err(e) if e.kind == ErrKind::Fatal => Ok(String::new()),
+            Err(e) => Err(e),
         }
+    }
+
+    fn post(key: &str, path: &str, field: &str, value: &str) -> reqwest::RequestBuilder {
+        API.post(format!("{}/{}", base(), path)).query(&[("apikey", key)]).form(&[(field, value)])
     }
 
     pub async fn submit(key: &str, up: &Upload<'_>) -> Result<Submitted, DebridError> {
         let hash = nzb_hash(up.nzb);
-        let form = reqwest::multipart::Form::new().part("src", nzb_part(up)?);
+        let mut form = reqwest::multipart::Form::new().part("src", nzb_part(up)?);
+        if let Some(folder) = up.folder.strip_prefix(OWN) {
+            form = form.text("folder_id", folder.to_string());
+        }
+        if let Some(p) = up.password.filter(|p| !p.is_empty()) {
+            form = form.text("password", p.to_string());
+        }
         let req = UPLOAD.post(format!("{}/transfer/create", base())).query(&[("apikey", key)]).multipart(form);
-        let res = match upload(LABEL, req, &up.sent, up.nzb.len() as u64).await {
-            Ok((status, body)) => envelope(status, &body),
-            Err(e) => Err(e),
-        };
-        match res {
+        match upload(LABEL, req, &up.sent, up.nzb.len() as u64).await.and_then(read) {
             Ok(v) => match id_of(&v, "id") {
-                Some(id) => Ok(Submitted { id, hash, unconfirmed: false }),
+                Some(id) => Ok(Submitted { id, hash, ..Default::default() }),
                 None => Err(DebridError::new(ErrKind::Transient, t!("premiumize.noId"))),
             },
             Err(e) if e.code == "DUPLICATE" => {
                 // Ya estaba añadido: se busca la transferencia por nombre.
                 let fname = format!("{}.nzb", up.name);
-                transfers(key)
+                transfers(key, true)
                     .await?
                     .iter()
                     .find(|t| {
@@ -757,46 +955,88 @@ mod premiumize {
                         n == up.name || n == fname
                     })
                     .and_then(|t| id_of(t, "id"))
-                    .map(|id| Submitted { id, hash, unconfirmed: false })
+                    .map(|id| Submitted { id, hash, existing: true, ..Default::default() })
                     .ok_or(e)
             }
             Err(e) => Err(e),
         }
     }
 
-    async fn transfers(key: &str) -> Result<Vec<Value>, DebridError> {
-        let v = send(API.get(format!("{}/transfer/list", base())).query(&[("apikey", key)])).await?;
-        Ok(v.get("transfers").and_then(Value::as_array).cloned().unwrap_or_default())
+    async fn transfers(key: &str, fresh: bool) -> Result<Arc<Vec<Value>>, DebridError> {
+        let load = async {
+            let v = send(API.get(format!("{}/transfer/list", base())).query(&[("apikey", key)])).await?;
+            Ok(v.get("transfers").and_then(Value::as_array).cloned().unwrap_or_default())
+        };
+        shared(format!("{} {}", base(), key), fresh, load).await
     }
 
-    pub async fn status(key: &str, id: &str) -> Result<Status, DebridError> {
-        let list = transfers(key).await?;
-        let Some(t) = list.iter().find(|t| id_of(t, "id").as_deref() == Some(id)) else {
-            return Ok(Status { id: None, state: RemoteState::Failed(t!("premiumize.gone")), missing: false });
-        };
-        let state = match parse_transfer(t) {
-            Transfer::Folder(folder) => {
-                let files = strip_common_root(list_folder(key, &folder).await?);
-                if files.is_empty() {
-                    RemoteState::Failed(t!("premiumize.empty"))
-                } else {
-                    RemoteState::Ready { files, folder }
-                }
+    pub async fn status(key: &str, id: &str, folder: &str) -> Result<Status, DebridError> {
+        let find = |list: Arc<Vec<Value>>| list.iter().find(|t| id_of(t, "id").as_deref() == Some(id)).cloned();
+        let mut found = find(transfers(key, false).await?);
+        if found.is_none() {
+            // La lista compartida puede ser de antes de enviarlo.
+            found = find(transfers(key, true).await?);
+        }
+        let state = match found.as_ref().map(parse_transfer) {
+            None => RemoteState::Missing,
+            Some(Transfer::State(s)) => s,
+            Some(Transfer::Done { file, folder: placed }) => {
+                let name = found.as_ref().map(|t| str_of(t, "name")).unwrap_or_default();
+                result(key, folder, &name, file, placed).await?
             }
-            Transfer::File(file) => {
-                let d = item(key, &file).await?;
-                let name = str_of(&d, "name");
-                let files = vec![RemoteFile { id: file.clone(), path: clean_path(&name), size: num(&d, "size").max(0.0) as u64 }];
-                RemoteState::Ready { files, folder: format!("file:{}", file) }
-            }
-            Transfer::State(s) => s,
         };
-        Ok(Status { id: None, state, missing: false })
+        Ok(Status { id: None, state })
+    }
+
+    /// Los archivos de una transferencia terminada.
+    async fn result(key: &str, own: &str, name: &str, file: Option<String>, placed: Option<String>) -> Result<RemoteState, DebridError> {
+        if let Some(own) = own.strip_prefix(OWN) {
+            let files = strip_common_root(list_folder(key, own).await?);
+            if !files.is_empty() {
+                return Ok(RemoteState::Ready { files, loose: false });
+            }
+        }
+        // No tiene carpeta propia: ya estaba en la cuenta, o se envió con una versión anterior.
+        let files = match (file, placed) {
+            (Some(f), _) => {
+                let d = item(key, &f).await?;
+                vec![RemoteFile { id: f, path: clean_path(&str_of(&d, "name")), size: num(&d, "size").max(0.0) as u64 }]
+            }
+            (None, Some(f)) => strip_common_root(placed_files(key, &f, name).await?),
+            (None, None) => Vec::new(),
+        };
+        Ok(if files.is_empty() { RemoteState::Empty } else { RemoteState::Ready { files, loose: true } })
+    }
+
+    /// Archivos de una transferencia a partir de la carpeta donde se ha colocado: es la suya si se llama
+    /// igual, y si no, la contiene. Lo demás que haya en ella no es de esta descarga.
+    async fn placed_files(key: &str, placed: &str, name: &str) -> Result<Vec<RemoteFile>, DebridError> {
+        let plain = |n: &str| -> String {
+            let n = n.to_lowercase();
+            n.strip_suffix(".nzb").unwrap_or(&n).chars().filter(|c| c.is_alphanumeric()).collect()
+        };
+        let v = folder(key, placed).await?;
+        let own = v
+            .get("content")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .find(|c| str_of(c, "type") == "folder" && plain(&str_of(c, "name")) == plain(name))
+            .and_then(|c| id_of(c, "id"));
+        match own {
+            Some(id) => list_folder(key, &id).await,
+            None if plain(&str_of(&v, "name")) == plain(name) => list_folder(key, placed).await,
+            None => Ok(Vec::new()),
+        }
+    }
+
+    async fn folder(key: &str, id: &str) -> Result<Value, DebridError> {
+        send(API.get(format!("{}/folder/list", base())).query(&[("apikey", key), ("id", id)])).await
     }
 
     pub(super) enum Transfer {
-        Folder(String),
-        File(String),
+        /// Terminada. `file`: si el resultado es un solo archivo. `folder`: dónde se ha colocado.
+        Done { file: Option<String>, folder: Option<String> },
         State(RemoteState),
     }
 
@@ -807,15 +1047,7 @@ mod premiumize {
         let st = str_of(t, "status");
         let msg = str_of(t, "message");
         match st.as_str() {
-            "finished" | "seeding" => {
-                if let Some(f) = id_of(t, "folder_id") {
-                    Transfer::Folder(f)
-                } else if let Some(f) = id_of(t, "file_id") {
-                    Transfer::File(f)
-                } else {
-                    Transfer::State(RemoteState::Failed(t!("premiumize.empty")))
-                }
-            }
+            "finished" | "seeding" => Transfer::Done { file: id_of(t, "file_id"), folder: id_of(t, "folder_id") },
             "error" | "timeout" | "deleted" | "banned" => Transfer::State(RemoteState::Failed(t!(
                 "premiumize.failed",
                 detail = if msg.is_empty() { st.as_str() } else { msg.trim_end_matches('.') }
@@ -847,7 +1079,7 @@ mod premiumize {
         let mut out = Vec::new();
         let mut stack = vec![(root.to_string(), String::new(), 0u32)];
         while let Some((id, prefix, depth)) = stack.pop() {
-            let v = send(API.get(format!("{}/folder/list", base())).query(&[("apikey", key), ("id", id.as_str())])).await?;
+            let v = folder(key, &id).await?;
             for c in v.get("content").and_then(Value::as_array).into_iter().flatten() {
                 let name = str_of(c, "name");
                 let path = if prefix.is_empty() { name } else { format!("{}/{}", prefix, name) };
@@ -876,18 +1108,18 @@ mod premiumize {
         }
     }
 
-    pub async fn remove(key: &str, id: &str, folder: &str) -> Result<(), DebridError> {
-        let post = |path: &str, target: &str| {
-            API.post(format!("{}/{}", base(), path)).query(&[("apikey", key)]).form(&[("id", target)])
-        };
-        if let Some(file) = folder.strip_prefix("file:") {
-            send(post("item/delete", file)).await?;
-        } else if !folder.is_empty() {
-            send(post("folder/delete", folder)).await?;
+    pub async fn remove(key: &str, r: &Remote) -> Result<(), DebridError> {
+        // Primero la transferencia: si sigue en marcha, que no deje nada después. Si ya había terminado
+        // solo es una entrada de la lista, y da igual que falle.
+        if !r.id.is_empty() {
+            let _ = send(post(key, "transfer/delete", "id", &r.id)).await;
         }
-        if !id.is_empty() {
-            // La transferencia terminada solo es una entrada en la lista: si falla, no importa.
-            let _ = send(post("transfer/delete", id)).await;
+        let own = r.folder.strip_prefix(OWN).map(|f| ("folder/delete", f));
+        for (path, target) in own.into_iter().chain(r.loose.iter().map(|f| ("item/delete", f.as_str()))) {
+            match send(post(key, path, "id", target)).await {
+                Err(e) if !e.is_gone() => return Err(e),
+                _ => {}
+            }
         }
         Ok(())
     }
@@ -941,7 +1173,7 @@ mod tests {
         });
         std::env::set_var("NEBULA_TORBOX_URL", format!("http://{}/v1/api", addr));
         let nzb = vec![b'x'; 3 * 1024 * 1024 + 123];
-        let up = Upload { nzb: &nzb, name: "grande", password: None, post_processing: -1, sent: Arc::default() };
+        let up = Upload { nzb: &nzb, name: "grande", password: None, folder: "", post_processing: -1, sent: Arc::default() };
         let r = torbox::submit("k", &up).await.unwrap();
         std::env::remove_var("NEBULA_TORBOX_URL");
         assert!(r.unconfirmed);
@@ -978,9 +1210,9 @@ mod tests {
     #[test]
     fn torbox_envelope() {
         let ok = torbox::envelope(200, br#"{"success":true,"error":null,"detail":"ok","data":{"usenetdownload_id":42,"hash":"abc"}}"#).unwrap();
-        assert_eq!(torbox::parse_created(&ok, "x"), Submitted { id: "42".into(), hash: "abc".into(), unconfirmed: false });
+        assert_eq!(torbox::parse_created(&ok, "x"), Submitted { id: "42".into(), hash: "abc".into(), ..Default::default() });
         let queued = json!({ "queued_id": 7, "hash": "" });
-        assert_eq!(torbox::parse_created(&queued, "h"), Submitted { id: String::new(), hash: "h".into(), unconfirmed: false });
+        assert_eq!(torbox::parse_created(&queued, "h"), Submitted { hash: "h".into(), ..Default::default() });
         let e = torbox::envelope(403, br#"{"success":false,"error":"PLAN_RESTRICTED_FEATURE","detail":"x","data":null}"#).unwrap_err();
         assert_eq!(e.kind, ErrKind::Fatal);
         assert!(e.msg.contains("plan Pro"));
@@ -992,6 +1224,13 @@ mod tests {
         assert_eq!(e.kind, ErrKind::Transient);
         let e = torbox::envelope(400, br#"{"success":false,"error":"DUPLICATE_ITEM","detail":"x"}"#).unwrap_err();
         assert_eq!(e.code, "DUPLICATE_ITEM");
+        let e = torbox::envelope(400, br#"{"success":false,"error":"DIFF_ISSUE","detail":"Download already queued."}"#).unwrap_err();
+        assert_eq!(e.code, "DUPLICATE_ITEM");
+        let e = torbox::envelope(400, br#"{"success":false,"error":"DIFF_ISSUE","detail":"You have reached the maximum queued downloads limit."}"#).unwrap_err();
+        assert_eq!(e.kind, ErrKind::Busy);
+        // Un filtro de la pasarela no es una clave rechazada; un 401, sí.
+        assert_eq!(torbox::envelope(403, b"<html>Just a moment...</html>").unwrap_err().kind, ErrKind::Transient);
+        assert_eq!(torbox::envelope(401, b"").unwrap_err().kind, ErrKind::Auth);
     }
 
     #[test]
@@ -1025,6 +1264,15 @@ mod tests {
         assert!(matches!(torbox::parse_item(&unpacking), RemoteState::Working { .. }));
         let failed = json!({ "download_state": "Failed: not enough repair blocks", "download_finished": false });
         assert!(matches!(torbox::parse_item(&failed), RemoteState::Failed(m) if m.contains("repair blocks")));
+        // Los archivos ya no están, aunque diga que terminó.
+        for state in ["expired", "missing", "reported missing"] {
+            let gone = json!({ "download_state": state, "download_finished": true, "download_present": true,
+                "files": [{ "id": 0, "name": "a/b.mkv", "size": 1 }] });
+            assert!(matches!(torbox::parse_item(&gone), RemoteState::Failed(m) if m.contains(state)), "{state}");
+        }
+        // Terminado sin archivos: no es que siga trabajando.
+        let empty = json!({ "download_state": "completed", "download_finished": true, "download_present": true, "files": [] });
+        assert_eq!(torbox::parse_item(&empty), RemoteState::Empty);
     }
 
     #[test]
@@ -1043,6 +1291,17 @@ mod tests {
         let e = premiumize::envelope(200, br#"{"status":"error","message":"You already added this job."}"#).unwrap_err();
         assert_eq!(e.code, "DUPLICATE");
         assert!(premiumize::envelope(200, br#"{"status":"success","id":"abc"}"#).is_ok());
+        // Manda el código: un tropiezo se reintenta, y sin puntos se espera.
+        let kind = |code: &str| premiumize::envelope(200, format!(r#"{{"status":"error","code":"{code}","message":"x"}}"#).as_bytes()).unwrap_err().kind;
+        for code in ["transient_error", "link_generation_failed", "service_down", "semi_permanent_error"] {
+            assert_eq!(kind(code), ErrKind::Transient, "{code}");
+        }
+        for code in ["rate_limit_reached", "account_limit_reached", "service_limit_reached"] {
+            assert_eq!(kind(code), ErrKind::Busy, "{code}");
+        }
+        assert_eq!(kind("authentication_failed"), ErrKind::Auth);
+        assert_eq!(kind("permanent_error"), ErrKind::Fatal);
+        assert!(premiumize::envelope(200, br#"{"status":"error","code":"not_found","message":"Not found"}"#).unwrap_err().is_gone());
 
         let running = json!({ "id": "t1", "status": "running", "progress": 0.5,
             "message": "Downloading at 63.9 MB/s. 50% of 8.7 GB finished." });
@@ -1054,9 +1313,10 @@ mod tests {
             _ => panic!("estado inesperado"),
         }
         let done = json!({ "id": "t1", "status": "finished", "folder_id": "f9", "file_id": null });
-        assert!(matches!(premiumize::parse_transfer(&done), premiumize::Transfer::Folder(f) if f == "f9"));
-        let single = json!({ "id": "t1", "status": "finished", "folder_id": "", "file_id": "x1" });
-        assert!(matches!(premiumize::parse_transfer(&single), premiumize::Transfer::File(f) if f == "x1"));
+        assert!(matches!(premiumize::parse_transfer(&done), premiumize::Transfer::Done { file: None, folder: Some(f) } if f == "f9"));
+        // Con un solo archivo, la carpeta es donde se ha dejado: puede ser una del usuario.
+        let single = json!({ "id": "t1", "status": "finished", "folder_id": "f9", "file_id": "x1" });
+        assert!(matches!(premiumize::parse_transfer(&single), premiumize::Transfer::Done { file: Some(f), .. } if f == "x1"));
         let err = json!({ "id": "t1", "status": "error", "message": "Not enough parity." });
         assert!(matches!(premiumize::parse_transfer(&err), premiumize::Transfer::State(RemoteState::Failed(m)) if m.contains("parity")));
 

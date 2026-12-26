@@ -25,18 +25,19 @@
   let free = $state(null);
   let form = $state({ name: '', dest: '', password: '', paused: false, top: false, via: 'nntp', options: {}, category: DEFAULT_CAT, priority: 0 });
   let cached = $state([]);
-  let loadedKey = null;
+  // Lo que se está mirando. Al cancelar o pasar al siguiente cambia, y lo que llegue tarde se tira.
+  let seq = 0;
+  let loadedItem = null;
 
   $effect(() => {
     const it = current;
-    if (!it) return;
-    const key = `${it.kind}:${it.value}`;
-    if (key === loadedKey) return;
-    loadedKey = key;
+    if (!it || it === loadedItem) return;
+    loadedItem = it;
     load(it);
   });
 
   async function load(it) {
+    const mine = ++seq;
     phase = 'loading';
     error = '';
     preview = null;
@@ -49,6 +50,7 @@
         : it.kind === 'file'
           ? await invoke('inspect_nzb_file', { path: it.value })
           : await invoke('inspect_nzb_url', { url: it.value });
+      if (mine !== seq) return void invoke('discard_pending', { token: p.token });
       const s = ui.settings;
       preview = p;
       // La categoría (elegida o deducida de las categorías Newznab del resultado) pone la carpeta,
@@ -73,6 +75,7 @@
       }
       updateFree();
     } catch (e) {
+      if (mine !== seq) return;
       error = String(e);
       phase = 'error';
     }
@@ -100,11 +103,9 @@
   const catOptions = $derived(categoryOptions(ui.settings));
 
   async function updateFree() {
-    try {
-      free = await invoke('disk_free', { path: form.dest });
-    } catch {
-      free = null;
-    }
+    const path = form.dest;
+    const left = await invoke('disk_free', { path }).catch(() => null);
+    if (path === form.dest) free = left;
   }
 
   async function browse() {
@@ -182,13 +183,13 @@
   }
 
   function retry() {
-    loadedKey = null;
     if (current) load(current);
   }
 
   function next() {
+    seq++;
     ui.addItems.shift();
-    loadedKey = null;
+    loadedItem = null;
     preview = null;
     phase = 'idle';
   }
@@ -203,6 +204,8 @@
     }
   }
 
+  // Con la barra de la carpeta elegida, que en el navegador es la del servidor.
+  const jobFolder = $derived(`${form.dest.replace(/[\\/]+$/, '')}${/^[a-z]:|\\/i.test(form.dest) ? '\\' : '/'}${form.name}`);
   const needed = $derived(preview ? preview.dataBytes : 0);
   const lowSpace = $derived(free !== null && needed > 0 && free < needed * 1.1);
   const remainingItems = $derived(ui.addItems.length - 1);
@@ -312,7 +315,7 @@
               {t('add.free', { size: f.bytes(free) })}{#if lowSpace} — {t('add.lowSpace')}{/if}
             {/if}
             {#if form.options.createFolder}
-              <span class="path truncate">→ {form.dest.replace(/[\\/]+$/, '')}\{form.name}</span>
+              <span class="path truncate">→ {jobFolder}</span>
             {/if}
           </div>
         </div>
@@ -388,20 +391,20 @@
   .v { font-family: var(--font-display); font-weight: 650; font-size: 15px; margin-top: 2px; }
   .dest { display: flex; gap: 8px; }
   .dest-input, .pw { position: relative; flex: 1; }
-  .dest-input :global(svg:first-child), .pw > :global(svg:first-child) { position: absolute; left: 12px; top: 11px; color: var(--muted); pointer-events: none; }
-  .dest-input .input, .pw .input { padding-left: 38px; }
-  .pw .input { padding-right: 40px; }
-  .eye { position: absolute; right: 3px; top: 3px; }
+  .dest-input :global(svg:first-child), .pw > :global(svg:first-child) { position: absolute; inset-inline-start: 12px; top: 11px; color: var(--muted); pointer-events: none; }
+  .dest-input .input, .pw .input { padding-inline-start: 38px; }
+  .pw .input { padding-inline-end: 40px; }
+  .eye { position: absolute; inset-inline-end: 3px; top: 3px; }
   .dest-hint { display: flex; align-items: center; gap: 6px; min-width: 0; }
   .dest-hint.bad { color: var(--warn); }
-  .path { margin-left: auto; max-width: 60%; opacity: 0.8; }
+  .path { margin-inline-start: auto; max-width: 60%; opacity: 0.8; }
   .via { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
   .via-btn {
     position: relative;
     display: flex; align-items: center; gap: 10px;
     padding: 9px 12px; border-radius: 11px;
     border: 1px solid var(--border-2); background: var(--panel-2);
-    color: var(--text-2); cursor: pointer; text-align: left;
+    color: var(--text-2); cursor: pointer; text-align: start;
     transition: border-color 0.15s, background 0.15s, color 0.15s;
   }
   .via-btn:hover { color: var(--text); background: var(--panel-3); }
@@ -410,7 +413,7 @@
   .via-text { display: flex; flex-direction: column; min-width: 0; }
   .via-text strong { font-size: 13px; font-weight: 620; }
   .via-text small { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .bolt { position: absolute; top: 6px; right: 8px; color: #fcd34d; }
+  .bolt { position: absolute; top: 6px; inset-inline-end: 8px; color: #fcd34d; }
   .cat-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   .opts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 18px; padding: 14px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--border); }
   .opt { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--text-2); cursor: pointer; }

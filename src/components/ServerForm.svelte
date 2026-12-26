@@ -5,6 +5,7 @@
   import { t, locale } from '../lib/i18n.svelte.js';
   import { invoke } from '../lib/transport.js';
   import { ensureLanFor } from '../lib/lan.js';
+  import { tidyServer } from '../lib/servers.js';
   import { fly } from 'svelte/transition';
   import Icon from './Icon.svelte';
   import Switch from './Switch.svelte';
@@ -21,12 +22,10 @@
     if (!v && server.port === 563) server.port = 119;
   }
 
-  export async function test() {
-    if (!server.host.trim()) {
-      result = { ok: false, message: t('server.hostRequired') };
-      return false;
-    }
-    if (!(await ensureLanFor(server.host))) return false;
+  async function test() {
+    const wrong = tidyServer(server);
+    if (wrong) return void (result = { ok: false, message: wrong });
+    if (!(await ensureLanFor(server.host))) return;
     testing = true;
     result = null;
     try {
@@ -36,7 +35,6 @@
     } finally {
       testing = false;
     }
-    return result.ok;
   }
 </script>
 
@@ -124,6 +122,7 @@
     {/if}
     {#if !compact}
       <label class="opt"><Switch checked={server.enabled} onchange={(v) => (server.enabled = v)} /> {t('server.enabled')}</label>
+      <label class="opt"><Switch checked={!!server.optional} onchange={(v) => (server.optional = v)} /> {t('server.optional')}</label>
     {/if}
   </div>
 
@@ -145,18 +144,19 @@
   .grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 14px; }
   .span2 { grid-column: span 2; }
   .pw { position: relative; }
-  .pw .input { padding-right: 40px; }
-  .eye { position: absolute; right: 3px; top: 3px; }
+  .pw .input { padding-inline-end: 40px; }
+  .eye { position: absolute; inset-inline-end: 3px; top: 3px; }
   .with-unit { display: flex; align-items: center; gap: 8px; }
   .with-unit .input { flex: 1; min-width: 0; }
   .unit { font-size: 12px; color: var(--muted); }
-  .val { float: right; color: var(--text); font-variant-numeric: tabular-nums; }
+  .val { float: inline-end; color: var(--text); font-variant-numeric: tabular-nums; }
   .range {
     -webkit-appearance: none; appearance: none;
     width: 100%; height: 6px; margin: 10px 0 4px;
     border-radius: 99px; outline: none;
-    background: linear-gradient(90deg, var(--accent), var(--accent-2)) 0 / var(--p) 100% no-repeat, var(--panel-4);
+    background: linear-gradient(calc(90deg * var(--dir)), var(--accent), var(--accent-2)) var(--start) / var(--p) 100% no-repeat, var(--panel-4);
   }
+  .range:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 8px; }
   .range::-webkit-slider-thumb {
     -webkit-appearance: none; appearance: none;
     width: 18px; height: 18px; border-radius: 50%;

@@ -7,7 +7,7 @@ export const session = $state({
   query: '',
   lastQuery: '',
   searched: false,
-  // Por indexador: { state: 'loading'|'ok'|'error', items, total, offset, count, ms, error }
+  // Por indexador: { state: 'loading'|'ok'|'error', items, total, next, more, ms, error }
   perIndexer: {},
   // Estado de acciones por enlace: 'working' | 'queued' | 'saving' | 'saved' | 'error'
   actions: {},

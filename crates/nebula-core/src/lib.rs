@@ -26,6 +26,7 @@ pub mod finish;
 pub mod indexer;
 pub mod nntp;
 pub mod nzb;
+pub mod par2;
 pub mod platform;
 pub mod postproc;
 pub mod quota;

@@ -7,6 +7,9 @@ license.workspace = true
 repository.workspace = true
 edition.workspace = true
 
+[lints]
+workspace = true
+
 [lib]
 name = "nebula_core"
 
@@ -23,9 +26,12 @@ tokio-native-tls = "0.3"
 native-tls = "0.2"
 bytes = "1"
 futures-util = { version = "0.3", default-features = false }
-roxmltree = "0.20"
+# 0.21.2 en adelante: las anteriores se quedan sin pila con un XML muy anidado.
+roxmltree = "0.21.2"
 crc32fast = "1"
 regex = "1"
+# Las reglas RSS: admite `(?!…)` y compañía, que las expresiones de Sonarr y del navegador también.
+fancy-regex = "0.16"
 uuid = { version = "1", features = ["v4"] }
 dirs = "6"
 flate2 = "1"
@@ -36,7 +42,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 chacha20poly1305 = "0.10"
 # Control remoto desde el móvil: intercambio de claves al emparejar.
-x25519-dalek = { version = "2", features = ["static_secrets"] }
+x25519-dalek = { version = "3", features = ["static_secrets"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [

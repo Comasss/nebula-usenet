@@ -2,7 +2,7 @@
      Nebula Usenet, Copyright (C) 2026 Genis. Additional terms (AGPL section 7) in NOTICE. -->
 <script>
   import { t, tn } from '../lib/i18n.svelte.js';
-  import { invoke } from '../lib/transport.js';
+  import { call } from '../lib/remote.svelte.js';
   import Icon from './Icon.svelte';
   import SpeedGraph from './SpeedGraph.svelte';
   import { ui } from '../lib/state.svelte.js';
@@ -50,7 +50,7 @@
   });
 
   function togglePause() {
-    invoke('set_paused', { paused: !ui.queue.paused });
+    call('set_paused', { paused: !ui.queue.paused });
   }
 </script>
 
@@ -58,7 +58,7 @@
   <div class="nav" style="--h:{ITEM_H}px; --gap:{GAP}px">
     <div class="pill" style="transform: translateY({active * (ITEM_H + GAP)}px)"></div>
     {#each items as it (it.id)}
-      <button class="item" data-nav={it.id} class:active={ui.view === it.id} onclick={() => (ui.view = it.id)}>
+      <button class="item" data-nav={it.id} class:active={ui.view === it.id} aria-current={ui.view === it.id ? 'page' : undefined} onclick={() => (ui.view = it.id)}>
         <Icon name={it.icon} size={18} />
         <span class="label">{t(`nav.${it.id}`)}</span>
         {#if it.id === 'downloads' && queueCount}
@@ -87,7 +87,8 @@
         class="pause-btn"
         class:paused={ui.queue.paused}
         onclick={togglePause}
-        title={ui.queue.paused ? t('sidebar.resumeAll') : t('sidebar.pauseAll')}>
+        title={ui.queue.paused ? t('sidebar.resumeAll') : t('sidebar.pauseAll')}
+        aria-label={ui.queue.paused ? t('sidebar.resumeAll') : t('sidebar.pauseAll')}>
         <Icon name={ui.queue.paused ? 'play' : 'pause'} size={15} stroke={2.4} />
       </button>
     </div>
@@ -114,15 +115,15 @@
     flex-direction: column;
     padding: 14px 12px 14px;
     background: var(--bg);
-    border-right: 1px solid rgba(255, 255, 255, 0.035);
+    border-inline-end: 1px solid rgba(255, 255, 255, 0.035);
   }
   .nav { position: relative; display: flex; flex-direction: column; gap: var(--gap); }
   .pill {
     position: absolute;
-    left: 0; right: 0; top: 0;
+    inset-inline-start: 0; inset-inline-end: 0; top: 0;
     height: var(--h);
     border-radius: 11px;
-    background: linear-gradient(90deg, rgba(var(--accent-rgb), 0.2), rgba(var(--accent-rgb), 0.06));
+    background: linear-gradient(calc(90deg * var(--dir)), rgba(var(--accent-rgb), 0.2), rgba(var(--accent-rgb), 0.06));
     border: 1px solid rgba(var(--accent-rgb), 0.28);
     transition: transform 0.42s var(--ease);
     pointer-events: none;
@@ -130,7 +131,7 @@
   .pill::before {
     content: '';
     position: absolute;
-    left: -1px; top: 10px; bottom: 10px;
+    inset-inline-start: -1px; top: 10px; bottom: 10px;
     width: 3px;
     border-radius: 3px;
     background: var(--grad-diag);
@@ -149,7 +150,7 @@
     color: var(--text-2);
     font-weight: 550;
     cursor: pointer;
-    text-align: left;
+    text-align: start;
     transition: color 0.2s, background 0.2s;
   }
   .item:hover:not(.active) { background: rgba(255, 255, 255, 0.035); color: var(--text); }

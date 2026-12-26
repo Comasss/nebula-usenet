@@ -26,12 +26,11 @@ pub fn eta(secs: u64) -> String {
     }
 }
 
-/// Fecha local corta (AAAA-MM-DD hh:mm) de un instante unix.
+/// Fecha corta (AAAA-MM-DD hh:mm) de un instante unix, en UTC.
 pub fn date(secs: u64) -> String {
     if secs == 0 {
         return "—".into();
     }
-    // Sin dependencias de zona horaria: UTC, que es lo que entiende cualquier script.
     let days = (secs / 86400) as i64;
     let (y, m, d) = civil(days);
     format!("{:04}-{:02}-{:02} {:02}:{:02}", y, m, d, (secs % 86400) / 3600, (secs % 3600) / 60)

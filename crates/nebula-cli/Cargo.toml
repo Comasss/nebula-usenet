@@ -7,6 +7,9 @@ license.workspace = true
 repository.workspace = true
 edition.workspace = true
 
+[lints]
+workspace = true
+
 # El ejecutable se llama nebula-cli para no chocar con la app de escritorio (nebula.exe). En
 # Linux y Docker se publica como `nebula`.
 [[bin]]
@@ -29,8 +32,16 @@ clap_complete = "4"
 indicatif = "0.17"
 toml = "0.8"
 dirs = "6"
+# Contraseñas escritas en la terminal sin que se vean.
+rpassword = "7"
+sha2.workspace = true
+base64.workspace = true
 uuid = { version = "1", features = ["v4"] }
 ratatui = { version = "0.29", optional = true }
+
+[dev-dependencies]
+# Servidor NNTP simulado para las pruebas de extremo a extremo.
+nntp-bench = { path = "../../dev/nntp-bench" }
 
 # Igual que nebula-server: con musl (Linux estático), OpenSSL va dentro.
 [target.'cfg(target_env = "musl")'.dependencies]

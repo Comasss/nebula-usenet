@@ -3,11 +3,12 @@
 <script>
   import { isDesktopApp } from '../lib/platform.js';
   import { t } from '../lib/i18n.svelte.js';
-  import { invoke } from '../lib/transport.js';
+  import { call } from '../lib/remote.svelte.js';
   import { tick } from 'svelte';
   import Icon from '../components/Icon.svelte';
   import { ui, toast } from '../lib/state.svelte.js';
   import { clock } from '../lib/format.js';
+  import { copyText } from '../lib/clipboard.js';
 
   let level = $state('all');
   let search = $state('');
@@ -27,7 +28,7 @@
   });
 
   $effect(() => {
-    shown.length;
+    shown.at(-1)?.n;
     if (follow && box) tick().then(() => (box.scrollTop = box.scrollHeight));
   });
 
@@ -37,12 +38,11 @@
 
   async function copy() {
     const text = shown.map((l) => `${new Date(l.ts).toISOString()} [${l.level.toUpperCase()}] ${l.msg}`).join('\n');
-    await navigator.clipboard.writeText(text);
-    toast('success', t('logs.copied'), 2000);
+    if (await copyText(text)) toast('success', t('logs.copied'), 2000);
   }
 
   async function clear() {
-    await invoke('clear_logs');
+    await call('clear_logs');
     ui.logs = [];
   }
 </script>
@@ -55,7 +55,7 @@
     </div>
     <div class="actions">
       <button class="btn sm" onclick={copy}><Icon name="copy" size={14} /> {t('logs.copy')}</button>
-      {#if isDesktopApp}<button class="btn sm" onclick={() => invoke('open_path', { path: ui.info.logDir })}><Icon name="folder" size={14} /> {t('logs.openFolder')}</button>{/if}
+      {#if isDesktopApp}<button class="btn sm" onclick={() => call('open_path', { path: ui.info.logDir })}><Icon name="folder" size={14} /> {t('logs.openFolder')}</button>{/if}
       <button class="btn ghost sm" onclick={clear}><Icon name="trash" size={14} /> {t('common.clear')}</button>
     </div>
   </header>
@@ -72,7 +72,7 @@
   </div>
 
   <div class="log card selectable" bind:this={box} onscroll={onScroll}>
-    {#each shown as l, i (l.ts + ':' + i)}
+    {#each shown as l (l.n)}
       <div class="line {l.level}">
         <span class="ts">{clock(l.ts)}</span>
         <span class="lvl">{t(`logs.level.${l.level}`)}</span>
@@ -100,8 +100,8 @@
   .fchip.warn.sel { background: rgba(251, 191, 36, 0.14); border-color: rgba(251, 191, 36, 0.4); }
   .fchip.error.sel { background: rgba(248, 113, 113, 0.14); border-color: rgba(248, 113, 113, 0.4); }
   .search { position: relative; width: 220px; }
-  .search :global(svg) { position: absolute; left: 11px; top: 10px; color: var(--muted); }
-  .search .input { height: 32px; padding-left: 32px; font-size: 13px; }
+  .search :global(svg) { position: absolute; inset-inline-start: 11px; top: 10px; color: var(--muted); }
+  .search .input { height: 32px; padding-inline-start: 32px; font-size: 13px; }
   .log { flex: 1; overflow-y: auto; padding: 8px 0; font-family: var(--mono); font-size: 12.5px; min-height: 0; }
   .line { display: grid; grid-template-columns: 74px 52px 1fr; gap: 10px; padding: 3px 16px; line-height: 1.5; }
   .line:hover { background: rgba(255, 255, 255, 0.025); }
@@ -112,7 +112,7 @@
   .error .msg { color: #fecaca; }
   .msg { word-break: break-word; color: var(--text-2); }
   .empty { padding: 30px; text-align: center; color: var(--muted); font-family: var(--font); }
-  .jump { position: absolute; right: 50px; bottom: 44px; box-shadow: var(--shadow); }
+  .jump { position: absolute; inset-inline-end: 50px; bottom: 44px; box-shadow: var(--shadow); }
 
   @media (max-width: 720px) {
     .view { padding: 16px 14px 14px; }
@@ -124,6 +124,6 @@
     .search :global(svg) { top: 12px; }
     .line { grid-template-columns: 60px 1fr; padding: 4px 10px; font-size: 11.5px; }
     .msg { grid-column: 1 / -1; }
-    .jump { right: 18px; bottom: 24px; }
+    .jump { inset-inline-end: 18px; bottom: 24px; }
   }
 </style>

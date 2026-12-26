@@ -10,7 +10,8 @@
   import * as f from '../lib/format.js';
   import { locale } from '../lib/i18n.svelte.js';
 
-  // `imported`: lo que devuelve import_preview. Todo empieza marcado salvo lo que ya existe.
+  // `imported`: lo que devuelve import_preview. Todo empieza marcado salvo lo que ya existe y los ajustes
+  // que pisarían algo elegido por el usuario o que llevan a una carpeta que aquí no existe (`kept`).
   let { imported, onclose } = $props();
 
   const KEYS = ['downloadDir', 'incompleteDir', 'speedLimitKbps', 'precheck', 'duplicateAction', 'par2Enabled', 'extractEnabled', 'directUnpack', 'deleteArchives', 'deletePar2', 'deobfuscate', 'abortHopeless', 'unwantedExtensions', 'unwantedAction'];
@@ -18,12 +19,15 @@
   const sameServer = (a, b) => a.host.trim().toLowerCase() === b.host.trim().toLowerCase() && a.port === b.port && a.username.trim() === b.username.trim();
   const serverExists = (s) => (ui.settings.servers ?? []).some((x) => sameServer(x, s));
   const catExists = (c) => (ui.settings.categories ?? []).some((x) => x.name.toLowerCase() === c.name.toLowerCase());
-  const settingKeys = Object.keys(imported.settings ?? {}).sort((a, b) => KEYS.indexOf(a) - KEYS.indexOf(b));
+  // La ventana se abre con un archivo ya leído, que no cambia mientras está abierta.
+  // svelte-ignore state_referenced_locally
+  const file = imported;
+  const settingKeys = Object.keys(file.settings ?? {}).sort((a, b) => KEYS.indexOf(a) - KEYS.indexOf(b));
 
-  let servers = $state(Object.fromEntries(imported.servers.map((s) => [s.id, !serverExists(s)])));
-  let cats = $state(Object.fromEntries(imported.categories.map((c) => [c.name, !catExists(c)])));
-  let settings = $state(Object.fromEntries(settingKeys.map((k) => [k, true])));
-  let schedule = $state(imported.schedule.length > 0);
+  let servers = $state(Object.fromEntries(file.servers.map((s) => [s.id, !serverExists(s)])));
+  let cats = $state(Object.fromEntries(file.categories.map((c) => [c.name, !catExists(c)])));
+  let settings = $state(Object.fromEntries(settingKeys.map((k) => [k, !file.kept?.[k]])));
+  let schedule = $state(file.schedule.length > 0);
   let busy = $state(false);
 
   const count = $derived(Object.values(servers).filter(Boolean).length + Object.values(cats).filter(Boolean).length + Object.values(settings).filter(Boolean).length + (schedule ? imported.schedule.length : 0));
@@ -37,8 +41,8 @@
     if (k === 'speedLimitKbps') return v ? f.speed(v * 1024) : t('import.noLimit');
     if (k === 'unwantedAction') return t(`settings.unwantedAction.${v}`);
     if (k === 'duplicateAction') return t(`settings.duplicateAction.${v}`);
-    if (Array.isArray(v)) return v.join(' ');
-    return String(v);
+    if (Array.isArray(v)) return v.join(' ') || t('import.empty');
+    return String(v) || t('import.empty');
   }
 
   function rule(r) {
@@ -110,6 +114,10 @@
           <div class="main">
             <div class="name">{label(k)}</div>
             <div class="sub mono">{value(k, imported.settings[k])}</div>
+            {#if imported.kept?.[k]}
+              <div class="sub">{t('import.now', { value: value(k, imported.kept[k].current) })}</div>
+              {#if imported.kept[k].noFolder}<div class="sub warn">{t('import.noFolder')}</div>{/if}
+            {/if}
           </div>
           <Switch checked={settings[k]} onchange={(v) => (settings[k] = v)} label={label(k)} />
         </div>
@@ -140,7 +148,8 @@
   .main { flex: 1; min-width: 0; }
   .name { font-size: 13.5px; font-weight: 500; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
   .sub { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+  .sub.warn { color: var(--warn); }
   .mono { font-family: var(--mono, ui-monospace, monospace); }
-  .alert ul { margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 3px; }
+  .alert ul { margin: 0; padding-inline-start: 16px; display: flex; flex-direction: column; gap: 3px; }
   .alert { align-items: flex-start; }
 </style>

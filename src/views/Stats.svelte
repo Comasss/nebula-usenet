@@ -7,7 +7,8 @@
 
 <script>
   import { t, tn, num, locale } from '../lib/i18n.svelte.js';
-  import { call } from '../lib/remote.svelte.js';
+  import { remote, call } from '../lib/remote.svelte.js';
+  import { listen } from '../lib/transport.js';
   import { fly, fade } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
   import Icon from '../components/Icon.svelte';
@@ -36,26 +37,35 @@
   const idx = $derived(!!ui.settings?.featureIndexers);
   const tab = $derived(sel.tab === 'indexers' && idx ? 'indexers' : sel.tab === 'downloads' && nntp ? 'downloads' : nntp ? 'downloads' : 'indexers');
 
-  async function load() {
-    const [r, e] = await Promise.all([call('get_stats').catch(() => []), call('get_indexer_stats').catch(() => [])]);
-    records = r ?? [];
-    events = e ?? [];
-    loaded = true;
+  // Hasta dónde llega el periodo: lo que se haya sabido por última vez.
+  let now = $state(Date.now() / 1000);
+
+  async function loadRecords() {
+    records = (await call('get_stats').catch(() => null)) ?? records;
+    now = Date.now() / 1000;
+  }
+  async function loadEvents() {
+    events = (await call('get_indexer_stats').catch(() => null)) ?? events;
+    now = Date.now() / 1000;
   }
 
-  // Se recargan cuando termina una descarga (el historial cambia a la vez) y cada poco
-  // mientras la vista está abierta, para incluir las búsquedas nuevas.
-  // En Android la vista sigue montada al cambiar de pestaña: solo se recarga mientras está a la
-  // vista, y al volver a ella se recarga en el acto.
+  // Pueden ser muchos miles: solo se vuelven a pedir cuando hay algo nuevo. Al terminar una descarga
+  // cambia el historial, y de las búsquedas avisa el motor (un PC controlado no: se le pregunta).
+  // En Android la vista sigue montada al cambiar de pestaña: solo se recarga mientras está a la vista.
   const shown = $derived(!isAndroid || ui.view === 'stats');
   $effect(() => {
     ui.history;
-    if (shown) load();
+    if (shown) loadRecords().then(() => (loaded = true));
   });
   $effect(() => {
     if (!shown) return;
-    const id = setInterval(load, 15000);
-    return () => clearInterval(id);
+    loadEvents();
+    if (remote.active) {
+      const id = setInterval(loadEvents, 60000);
+      return () => clearInterval(id);
+    }
+    const off = listen('stats', loadEvents);
+    return () => off.then((f) => f());
   });
 
   const ymd = (date) => {
@@ -78,7 +88,6 @@
   }
 
   const period = $derived.by(() => {
-    const now = Date.now() / 1000;
     if (sel.range === 'custom') {
       const a = parseDay(sel.from, false);
       const b = parseDay(sel.to, true);
@@ -317,7 +326,7 @@
   .tab { position: relative; height: 40px; padding: 0 14px; border: none; background: none; color: var(--text-2); font-weight: 560; cursor: pointer; display: flex; align-items: center; gap: 8px; }
   .tab:hover, .tab.sel { color: var(--text); }
   .tab.sel :global(svg) { color: var(--accent-2); }
-  .underline { position: absolute; left: 10px; right: 10px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--grad); animation: grow 0.3s var(--ease); }
+  .underline { position: absolute; inset-inline-start: 10px; inset-inline-end: 10px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--grad); animation: grow 0.3s var(--ease); }
   @keyframes grow { from { transform: scaleX(0.3); opacity: 0; } }
   .seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: 11px; background: var(--panel); border: 1px solid var(--border); }
   .seg-btn {
@@ -331,7 +340,7 @@
   .seg-btn:hover:not(.sel) { background: var(--panel-3); color: var(--text); }
   .seg-btn.sel {
     color: var(--text);
-    background: linear-gradient(90deg, rgba(var(--accent-rgb), 0.22), rgba(var(--accent-rgb), 0.08));
+    background: linear-gradient(calc(90deg * var(--dir)), rgba(var(--accent-rgb), 0.22), rgba(var(--accent-rgb), 0.08));
     border-color: rgba(var(--accent-rgb), 0.35);
   }
   .seg-btn.sel :global(svg) { color: var(--accent-2); }
@@ -347,10 +356,10 @@
   .kpi .bar { margin-top: 6px; }
 
   .bar { position: relative; height: 6px; border-radius: 99px; background: var(--panel-3); overflow: hidden; flex: 1; }
-  .bar > span { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 99px; transition: width 0.6s var(--ease); }
-  .bar > .ok { background: linear-gradient(90deg, #10b981, var(--ok)); }
-  .bar > .warn { background: linear-gradient(90deg, #f59e0b, var(--warn)); }
-  .bar > .err { background: linear-gradient(90deg, #ef4444, var(--err)); }
+  .bar > span { position: absolute; inset-inline-start: 0; top: 0; bottom: 0; border-radius: 99px; transition: width 0.6s var(--ease); }
+  .bar > .ok { background: linear-gradient(calc(90deg * var(--dir)), #10b981, var(--ok)); }
+  .bar > .warn { background: linear-gradient(calc(90deg * var(--dir)), #f59e0b, var(--warn)); }
+  .bar > .err { background: linear-gradient(calc(90deg * var(--dir)), #ef4444, var(--err)); }
   .bar > .muted { background: transparent; }
 
   section { margin-top: 28px; }
@@ -373,11 +382,11 @@
   .tr:first-child { border-top: none; }
   .tr:not(.th):hover { background: rgba(255, 255, 255, 0.02); }
   .th { padding-top: 10px; padding-bottom: 10px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); font-weight: 650; background: rgba(255, 255, 255, 0.015); }
-  .r { text-align: right; }
+  .r { text-align: end; }
   .num { font-variant-numeric: tabular-nums; }
   .name { display: flex; align-items: center; gap: 8px; min-width: 0; font-weight: 600; }
   .rate { display: flex; align-items: center; gap: 10px; }
-  .pct { width: 58px; text-align: right; font-weight: 650; }
+  .pct { width: 58px; text-align: end; font-weight: 650; }
   .ok-t { color: #6ee7b7; }
   .err-t { color: #fca5a5; }
 
@@ -402,7 +411,7 @@
     section { margin-top: 22px; }
     .table { overflow-x: auto; }
     .tr { min-width: 660px; padding: 11px 12px; }
-    .tr > :first-child { position: sticky; left: -12px; margin-left: -12px; padding-left: 12px; align-self: stretch; display: flex; align-items: center; background: var(--panel); z-index: 1; box-shadow: 8px 0 12px -8px rgba(0, 0, 0, 0.6); }
+    .tr > :first-child { position: sticky; inset-inline-start: -12px; margin-inline-start: -12px; padding-inline-start: 12px; align-self: stretch; display: flex; align-items: center; background: var(--panel); z-index: 1; box-shadow: 8px 0 12px -8px rgba(0, 0, 0, 0.6); }
     .th > :first-child { background: #12141c; }
   }
 </style>

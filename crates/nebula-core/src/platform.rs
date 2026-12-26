@@ -11,10 +11,16 @@ pub trait Platform: Send + Sync {
     fn notify_power(&self, _title: &str, _body: &str, _cancel: &str) {}
     /// Estado de la cola: el tooltip de la bandeja o la notificación permanente de Android.
     fn queue_status(&self, _active: usize, _text: String) {}
+    /// Mientras haya algo en marcha, que el equipo no se suspenda solo. Se llama cada pocos segundos.
+    fn keep_awake(&self, _on: bool) {}
     /// La cola se pausó o se reanudó (texto del menú de la bandeja).
     fn tray_paused(&self, _paused: bool) {}
     /// Cambiaron los ajustes o la cuenta atrás de apagado (marca del menú de la bandeja).
     fn refresh_power(&self) {}
+    /// El programa ya sirve las APIs en su propio puerto (nebula-server): no hay que abrir otro.
+    fn serves_api(&self) -> bool {
+        false
+    }
     /// Muestra la ventana principal.
     fn show_main(&self) {}
     /// Abre o cierra la ventana de la cuenta atrás de apagado.

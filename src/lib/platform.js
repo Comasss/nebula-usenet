@@ -19,8 +19,22 @@ export const isAndroid = isTauri && /android/i.test(navigator.userAgent);
 export const isDesktopApp = isTauri && !isAndroid;
 /** La app de escritorio en Windows. */
 export const isWindows = isDesktopApp && /windows/i.test(navigator.userAgent);
-/** Diseño móvil: la app de Android o el navegador en una pantalla estrecha. */
-export const isMobile = isAndroid || (isServer && window.matchMedia('(max-width: 760px)').matches);
+const narrow = window.matchMedia('(max-width: 760px)');
+// Un teléfono lo sigue siendo en horizontal. Se mira la pantalla y no la ventana: el teclado la encoge.
+const phone = window.matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) <= 500;
+const mobileNow = () => isAndroid || (isServer && (narrow.matches || phone));
+/** Diseño móvil: la app de Android, un teléfono o el navegador en una ventana estrecha. */
+export let isMobile = mobileNow();
+
+/** `fn` se llama cuando hay que cambiar de diseño: la interfaz se vuelve a montar (main.js). */
+export function onLayoutChange(fn) {
+  narrow.addEventListener('change', () => {
+    // Con una ventana abierta se perdería lo que se esté escribiendo.
+    if (mobileNow() === isMobile || document.querySelector('[role="dialog"]')) return;
+    isMobile = mobileNow();
+    fn();
+  });
+}
 
 /** Elige una carpeta. Fuera del escritorio abre el selector propio de Nebula (FolderPicker). */
 export function pickFolder({ defaultPath, title } = {}) {
@@ -54,6 +68,17 @@ export async function pickNzbFiles({ title, filterName } = {}) {
 export async function importNzbFiles(files) {
   const paths = [];
   for (const file of files) {
+    if (isAndroid) {
+      // En Android Tauri no pasa datos binarios: van en base64.
+      const url = await new Promise((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(r.result);
+        r.onerror = () => reject(r.error);
+        r.readAsDataURL(file);
+      });
+      paths.push(await invoke('import_nzb', { name: file.name, data: url.slice(url.indexOf(',') + 1) }));
+      continue;
+    }
     const data = new Uint8Array(await file.arrayBuffer());
     paths.push(await invoke('import_nzb', data, { headers: { 'x-name': encodeURIComponent(file.name) } }));
   }
